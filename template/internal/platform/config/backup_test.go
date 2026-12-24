@@ -36,8 +36,18 @@ func TestLoadBackup(t *testing.T) {
 	b := c.Backup
 	if b == nil || b.Storage.Endpoint != "https://s3.example.com" || b.Storage.Region != "eu-1" || b.Storage.Bucket != "shop-backups" ||
 		b.Storage.AccessKey != "access" || b.Storage.SecretKey != "s3cret" || b.PublicKey != publicKey ||
-		b.PGDump != "/usr/bin/pg_dump" || b.AlertEmail != "Ana <ana@example.com>" {
+		b.Host != "app.example.com" || b.PGDump != "/usr/bin/pg_dump" || b.AlertEmail != "Ana <ana@example.com>" {
 		t.Errorf("Backup = %+v", b)
+	}
+}
+
+func TestHostOf(t *testing.T) {
+	for address, want := range map[string]string{
+		"https://App.example.com:8443/x": "app.example.com", "http://[::1]:8080": "_1", "https://trgovina-š.example": "trgovina-_.example", "": "unknown",
+	} {
+		if got := hostOf(address); got != want {
+			t.Errorf("hostOf(%q) = %q, want %q", address, got, want)
+		}
 	}
 }
 

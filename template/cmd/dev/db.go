@@ -265,30 +265,24 @@ func resetQuestion(local db.Local) string {
 	return fmt.Sprintf("Delete everything in the database %s on %s:%s?", local.Name, local.Host, local.Port)
 }
 
-// confirm takes only y and yes as a yes.
+// confirm takes only y and yes as a yes. A read cannot be stopped, so it is left
+// behind when ctx ends.
 func confirm(ctx context.Context, in io.Reader, out io.Writer, question string) bool {
-	answer := strings.ToLower(answerTo(ctx, in, out, question+" [y/N] "))
-	return answer == "y" || answer == "yes"
-}
-
-// answerTo returns the line that a person types, or nothing when ctx ends. A read
-// cannot be stopped, so it is left behind then.
-func answerTo(ctx context.Context, in io.Reader, out io.Writer, question string) string {
-	fmt.Fprint(out, question)
+	fmt.Fprint(out, question, " [y/N] ")
 	answers := make(chan string, 1)
 	go func() {
 		answer, _ := bufio.NewReader(in).ReadString('\n')
-		answers <- strings.TrimSpace(answer)
+		answers <- strings.ToLower(strings.TrimSpace(answer))
 	}()
 	select {
 	case answer := <-answers:
 		if c, ok := out.(*console); ok {
 			c.open = false // whoever answered has ended the line
 		}
-		return answer
+		return answer == "y" || answer == "yes"
 	case <-ctx.Done():
 		fmt.Fprintln(out)
-		return ""
+		return false
 	}
 }
 

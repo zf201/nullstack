@@ -64,6 +64,33 @@ func EmptyDatabase(t testing.TB) string {
 	return at(t, name)
 }
 
+// DatabaseOfOwnUser is EmptyDatabase with a superuser of the test's own in the address,
+// for tests that change users, which all databases of a server share. It has the name of
+// the database.
+func DatabaseOfOwnUser(t testing.TB) string {
+	t.Helper()
+	u, err := url.Parse(EmptyDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := dial(t)
+	defer conn.Close(context.Background())
+	name, password := strings.TrimPrefix(u.Path, "/"), rand.Text()
+	execute(t, conn, "CREATE ROLE "+name+" LOGIN SUPERUSER PASSWORD '"+password+"'")
+	t.Cleanup(func() {
+		conn := dial(t)
+		defer conn.Close(context.Background())
+		execute(t, conn, dropUsers(name))
+	})
+	u.User = url.UserPassword(name, password)
+	return u.String()
+}
+
+// dropUsers also drops the user that db.CreateLimited makes for the first one.
+func dropUsers(name string) string {
+	return "DROP ROLE IF EXISTS " + pgx.Identifier{name}.Sanitize() + ", " + pgx.Identifier{name + "_restored"}.Sanitize()
+}
+
 // create keeps a connection until the database is dropped. Its lock tells
 // DropLeftovers that the test still runs.
 func create(t testing.TB, name, options string) {
@@ -78,6 +105,10 @@ func create(t testing.TB, name, options string) {
 func testName() string {
 	return testPrefix + strings.ToLower(rand.Text())
 }
+
+// testOf returns the name of the test's database for one that was made next to it, as a
+// restored backup is, whose name starts the same.
+func testOf(name string) string { return name[:min(len(name), len(testPrefix)+len(rand.Text()))] }
 
 // template returns the name of an up to date template database, creating it first
 // if needed. The caller holds the template lock.

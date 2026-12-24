@@ -98,7 +98,8 @@ const (
 
 // Backups of the database
 const (
-	// BackupName is what the name of each backup starts with.
+	// BackupName is what the name of each backup starts with. The host of BASE_URL
+	// follows, because the app counts only its own backups.
 	BackupName = "nullapp"
 	// BackupTime is when the daily backup is made. Between 1:00 and 3:00 the clocks
 	// change on some Sundays. BackupCheckTime is when the app looks whether the last
@@ -115,6 +116,9 @@ const (
 	BackupDailyDays  = 7
 	BackupWeeklyDays = 70
 	BackupOtherDays  = 70
+	// BackupReplacedDays is how long a bucket that keeps versions of its files has those
+	// that were replaced or deleted.
+	BackupReplacedDays = 7
 )
 
 // BackupWithoutRows are the tables whose rows are not in a backup: what is of use only
@@ -139,9 +143,11 @@ const (
 	StoragePartSize = 8 << 20 // 8 MB
 	// StorageTimeout is how long one part, or another request, may take.
 	StorageTimeout = 2 * time.Minute
-	// StorageAbortTimeout is how long an upload may take to clean up after itself
-	// when it fails. It has to be shorter than JobInterruptTimeout.
-	StorageAbortTimeout = time.Second
+	// StorageAbortTimeout is how long an upload may take to clean up after itself when
+	// it fails, and StorageStopTimeout the same while the app stops, which has to be
+	// shorter than JobInterruptTimeout.
+	StorageAbortTimeout = 30 * time.Second
+	StorageStopTimeout  = time.Second
 )
 
 // Log file, when LOG_FILE is set. It takes at most LogFileSize * LogFiles of disk.

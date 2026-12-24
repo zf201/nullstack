@@ -78,11 +78,11 @@ The region that the provider names, such as `eu-1`. It is part of the signature,
 
 ### `BACKUP_BUCKET`
 
-The name of the bucket. Each app has its own.
+The name of the bucket. Each app has its own, and so has each server of it: never copy these settings from production to a test server.
 
 ### `BACKUP_ACCESS_KEY`
 
-The name of the app's key for the bucket. It should be allowed to [add and read, but not to delete](backups.md#set-it-up).
+The name of the app's key for the bucket. It should be allowed to [add and list files, but not to read or delete them](backups.md#set-it-up).
 
 ### `BACKUP_SECRET_KEY`
 

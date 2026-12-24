@@ -157,12 +157,12 @@ func TestLongBackupIsNotStartedTwice(t *testing.T) {
 func TestSundaysBackupIsTheWeeklyOne(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ planned, now, want string }{
-		{"2027-03-27", "2027-03-27T04:00:00+01:00", "daily/nullapp-20270327T030000Z"},
-		{"2027-03-28", "2027-03-28T04:00:00+02:00", "weekly/nullapp-20270328T020000Z"}, // the clocks changed an hour ago
-		{"2027-10-31", "2027-10-31T04:00:00+01:00", "weekly/nullapp-20271031T030000Z"}, // and back
-		{"2027-03-28", "2027-03-29T01:30:00+02:00", "weekly/nullapp-20270328T233000Z"}, // repeated after midnight
-		{"2027-03-29", "2027-03-29T04:00:00+02:00", "daily/nullapp-20270329T020000Z"},
-		{"2027-03-28", "2027-03-27T23:00:00Z", "weekly/nullapp-20270327T230000Z"}, // still Saturday in UTC
+		{"2027-03-27", "2027-03-27T04:00:00+01:00", "daily/nullapp-app.example.com-20270327T030000Z"},
+		{"2027-03-28", "2027-03-28T04:00:00+02:00", "weekly/nullapp-app.example.com-20270328T020000Z"}, // the clocks changed an hour ago
+		{"2027-10-31", "2027-10-31T04:00:00+01:00", "weekly/nullapp-app.example.com-20271031T030000Z"}, // and back
+		{"2027-03-28", "2027-03-29T01:30:00+02:00", "weekly/nullapp-app.example.com-20270328T233000Z"}, // repeated after midnight
+		{"2027-03-29", "2027-03-29T04:00:00+02:00", "daily/nullapp-app.example.com-20270329T020000Z"},
+		{"2027-03-28", "2027-03-27T23:00:00Z", "weekly/nullapp-app.example.com-20270327T230000Z"}, // still Saturday in UTC
 	} {
 		maker, storage, _ := newMaker(t, testkit.ServerURL(), fake(t, good))
 		now, err := time.Parse(time.RFC3339, c.now)
@@ -197,7 +197,7 @@ func TestLastFailureRaisesTheAlarm(t *testing.T) {
 	}
 	mails := outbox.Sent()
 	if len(mails) != 1 || mails[0].To != "ana@example.com" || mails[0].Subject != "nullapp: the daily backup failed" ||
-		!strings.Contains(mails[0].Text, "is gone") || strings.Contains(mails[0].Text, "eva@example.com") {
+		!strings.Contains(mails[0].Text, "is gone") || !strings.Contains(mails[0].Text, "nullapp at app.example.com") || strings.Contains(mails[0].Text, "eva@example.com") {
 		t.Errorf("sent %+v, want one with the reason, and no address in it", mails)
 	}
 
@@ -211,7 +211,7 @@ func TestLastFailureRaisesTheAlarm(t *testing.T) {
 
 func TestOldBackupRaisesTheAlarm(t *testing.T) {
 	t.Parallel()
-	const last = "daily/shop-20270130T030000Z-v1.4.0.dump.age"
+	const last = "daily/" + settings.BackupName + "-app.example.com-20270130T030000Z-v1.4.0.dump.age"
 	made := time.Date(2027, 1, 30, 3, 0, 0, 0, time.UTC)
 	long := time.Now().Add(-2 * settings.BackupTimeout)
 	for name, c := range map[string]struct {
@@ -224,11 +224,11 @@ func TestOldBackupRaisesTheAlarm(t *testing.T) {
 	}{
 		"fresh":                       {last, made.Add(47 * time.Hour), rivertype.JobRow{ID: 1, CreatedAt: long}, nil, "", false},
 		"old":                         {last, made.Add(49 * time.Hour), rivertype.JobRow{ID: 1, CreatedAt: long}, nil, last, false},
-		"none":                        {"", made, rivertype.JobRow{ID: 1, CreatedAt: long}, nil, "there is no backup yet", false},
-		"none, by hand":               {"", made, rivertype.JobRow{CreatedAt: time.Now()}, nil, "there is no backup yet", false},
+		"none":                        {"", made, rivertype.JobRow{ID: 1, CreatedAt: long}, nil, "there is no backup of this app yet", false},
+		"none, by hand":               {"", made, rivertype.JobRow{CreatedAt: time.Now()}, nil, "there is no backup of this app yet", false},
 		"none, but it may be made":    {"", made, rivertype.JobRow{ID: 1, CreatedAt: time.Now()}, nil, "", true},
-		"storage refuses":             {last, made, rivertype.JobRow{ID: 1, Attempt: 1, MaxAttempts: 10}, answer("GET", 403, ""), "", true},
-		"storage refuses for the end": {last, made, rivertype.JobRow{ID: 1, Attempt: 10, MaxAttempts: 10}, answer("GET", 403, ""), "403 Forbidden", true},
+		"storage refuses":             {last, made, rivertype.JobRow{ID: 1, Attempt: 1, MaxAttempts: 10}, answer("GET", 403), "", true},
+		"storage refuses for the end": {last, made, rivertype.JobRow{ID: 1, Attempt: 10, MaxAttempts: 10}, answer("GET", 403), "403 Forbidden", true},
 	} {
 		maker, storage, _ := newMaker(t, "", "")
 		storage.Before = c.before

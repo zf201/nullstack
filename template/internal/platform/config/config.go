@@ -130,7 +130,7 @@ func Load(getenv func(string) string) (Config, error) {
 		problem("CACHE_URL", "CACHE_URL "+err.Error())
 	}
 
-	c.Backup = loadBackup(getenv, c.Env == "production", problem)
+	c.Backup = loadBackup(getenv, c.BaseURL, c.Env == "production", problem)
 
 	if len(problems) > 0 {
 		return Config{}, errors.Join(problems...)
