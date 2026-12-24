@@ -19,6 +19,9 @@ import (
 // archives is where GitHub has the repository at each released version.
 var archives = "https://codeload.github.com/zf201/nullstack/tar.gz/refs/tags/cli/"
 
+// transport lets a test trust the certificate of its own server.
+var transport = http.DefaultTransport
+
 const downloadTimeout = 2 * time.Minute
 
 type limits struct {
@@ -29,21 +32,14 @@ type limits struct {
 // usual is far more than the repository has.
 var usual = limits{bytes: 64 << 20, fileBytes: 8 << 20, files: 10_000}
 
-var (
-	release = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
-	// commitVersion is what Go calls a build of a commit that has no tag.
-	commitVersion = regexp.MustCompile(`[-.]\d{14}-[0-9a-f]{12}$`)
-)
+// commitVersion is what Go calls a commit that has no tag.
+var commitVersion = regexp.MustCompile(`[-.]\d{14}-[0-9a-f]{12}$`)
 
-// IsRelease reports whether version has a tag in the repository of nullstack.
-func IsRelease(version string) bool {
-	return release.MatchString(version) && !commitVersion.MatchString(version)
-}
-
-// FromGitHub downloads the template of a released version into the folder dir.
+// FromGitHub downloads the template of a version into the folder dir. The version
+// is as selfupdate.Current returns it; only a release has a template there.
 func FromGitHub(ctx context.Context, version, dir string) (fs.FS, error) {
-	if !IsRelease(version) {
-		return nil, errors.New("this null is a local build, which has no released template: add --from and the template folder of your copy of nullstack")
+	if !strings.HasPrefix(version, "v") || commitVersion.MatchString(version) {
+		return nil, errors.New("this null is not a release, so there is no template to download for it: add --from and the template folder of your copy of nullstack")
 	}
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
@@ -51,7 +47,7 @@ func FromGitHub(ctx context.Context, version, dir string) (fs.FS, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(r)
+	res, err := (&http.Client{Transport: transport, CheckRedirect: onlyHTTPS}).Do(r)
 	if err != nil {
 		return nil, fmt.Errorf("download the template: %w", err)
 	}
@@ -67,6 +63,16 @@ func FromGitHub(ctx context.Context, version, dir string) (fs.FS, error) {
 		return nil, fmt.Errorf("download the template: %w", err)
 	}
 	return os.DirFS(dir), nil
+}
+
+func onlyHTTPS(r *http.Request, via []*http.Request) error {
+	if r.URL.Scheme != "https" {
+		return errors.New("GitHub leads to an address without HTTPS")
+	}
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	return nil
 }
 
 var errTooLarge = errors.New("the archive is too large")
@@ -163,8 +169,8 @@ func unpackEntry(root *os.Root, name string, entry *tar.Header, content io.Reade
 	return errors.Join(err, file.Close())
 }
 
-// FromFolder uses the template folder of a copy of nullstack. The version is its
-// commit.
+// FromFolder uses the template folder of a copy of nullstack. The version is the
+// commit of that copy, or "unknown" if it has no repository of its own.
 func FromFolder(ctx context.Context, dir string) (src fs.FS, version string, err error) {
 	isTemplate := func(dir string) bool {
 		mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
@@ -176,6 +182,9 @@ func FromFolder(ctx context.Context, dir string) (src fs.FS, version string, err
 		}
 		return nil, "", fmt.Errorf("%s is not the template folder of nullstack", dir)
 	}
+	if !inOwnRepository(ctx, dir) {
+		return os.DirFS(dir), "unknown", ctx.Err()
+	}
 	version, err = git(ctx, dir, "rev-parse", "--short=12", "HEAD")
 	if err != nil {
 		return os.DirFS(dir), "unknown", ctx.Err()
@@ -184,4 +193,23 @@ func FromFolder(ctx context.Context, dir string) (src fs.FS, version string, err
 		version += "+changes"
 	}
 	return os.DirFS(dir), version, ctx.Err()
+}
+
+// inOwnRepository reports whether the repository around the template is the one of
+// nullstack, and not one that somebody has put a copy into.
+func inOwnRepository(ctx context.Context, template string) bool {
+	root, err := git(ctx, template, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return false
+	}
+	here, err := os.Stat(template)
+	if err != nil {
+		return false
+	}
+	there, err := os.Stat(filepath.Join(root, "template"))
+	if err != nil || !os.SameFile(here, there) {
+		return false
+	}
+	mod, err := os.ReadFile(filepath.Join(root, "cli", "go.mod"))
+	return err == nil && strings.HasPrefix(string(mod), "module github.com/zf201/nullstack/cli\n")
 }

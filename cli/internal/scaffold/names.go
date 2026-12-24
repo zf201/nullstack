@@ -1,6 +1,8 @@
 package scaffold
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -18,6 +20,7 @@ const (
 	templateModule   = "example.com/app"
 	templateName     = "nullapp"
 	templateTitle    = "Nullapp"
+	templatePassword = "nullapp-password"
 	templatePostgres = "127.0.0.1:55432"
 	templateRedis    = "127.0.0.1:55379"
 )
@@ -25,9 +28,14 @@ const (
 type replacer interface{ Replace(string) string }
 
 // renames replaces the names of the template with those of the project. Where two
-// of them fit, the first one counts.
+// of them fit, the first one counts. What decides which database the project gets
+// is random, so that a project never gets into that of another one, even if both
+// have the same name. It is committed, so the copies of one project share theirs.
 func (o Options) renames() (replacer, error) {
-	postgres, redis, err := ports(o.Name, portIsFree)
+	random := make([]byte, 3)
+	rand.Read(random) // never fails
+	suffix := hex.EncodeToString(random)
+	postgres, redis, err := ports(suffix, portIsFree)
 	if err != nil {
 		return nil, err
 	}
@@ -36,9 +44,8 @@ func (o Options) renames() (replacer, error) {
 	database := strings.ReplaceAll(o.Name, "-", "_")
 	return strings.NewReplacer(
 		templateModule, o.module(),
-		// Not the name alone: that is what Docker takes for any other project in a
-		// folder of this name, whose database it would then use.
-		"nullstack-"+templateName, "nullstack-"+o.Name,
+		"nullstack-"+templateName, "nullstack-"+o.Name+"-"+suffix,
+		templatePassword, rand.Text(),
 		templateName+"__test_", testPrefix(database)+"__test_",
 		templateName+"__template_", testPrefix(database)+"__template_",
 		templateName, database,
@@ -95,10 +102,11 @@ var commonPorts = []int{
 }
 
 // ports returns the ports of the project's Postgres and Redis. They come from the
-// name, so that projects rarely share one, and move on when one is taken.
-func ports(name string, free func(port int) bool) (postgres, redis int, err error) {
+// project's suffix, so that projects rarely share one, and move on when one is
+// taken.
+func ports(suffix string, free func(port int) bool) (postgres, redis int, err error) {
 	usable := func(port int) bool { return !slices.Contains(commonPorts, port) && free(port) }
-	start := int(hash(name) % portPairs)
+	start := int(hash(suffix) % portPairs)
 	for i := range 100 {
 		postgres = firstPort + 2*((start+i)%portPairs)
 		if usable(postgres) && usable(postgres+1) {
@@ -139,6 +147,8 @@ func (o Options) Check() error {
 		return fmt.Errorf("the name %s does not work: it is the one of the template itself", o.Name)
 	case slices.Contains([]string{"postgres", "template0", "template1", "public", "none"}, o.Name) || strings.HasPrefix(o.Name, "pg-"):
 		return fmt.Errorf("the name %s does not work: Postgres keeps it for itself, and the database is named like the project", o.Name)
+	case isDeviceName(o.Name):
+		return fmt.Errorf("the name %s does not work: %w", o.Name, errDeviceName)
 	}
 	if err := checkModule(o.module()); err != nil {
 		if o.Module == "" {
@@ -156,6 +166,12 @@ var goNames = strings.Fields(`all archive arena bufio builtin bytes cmd cmp comp
 	math mime net os path plugin reflect regexp runtime simd slices sort std strconv strings structs sync
 	syscall testdata testing text time tool unicode unique unsafe uuid vendor weak work`)
 
+var errDeviceName = errors.New("Go refuses names that mean a device on Windows, such as con, aux, nul or com1")
+
+var deviceName = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)`)
+
+func isDeviceName(element string) bool { return deviceName.MatchString(element) }
+
 func checkModule(module string) error {
 	if len(module) > 200 {
 		return errors.New("it is longer than 200 characters")
@@ -164,6 +180,9 @@ func checkModule(module string) error {
 	for _, element := range elements {
 		if !validElement.MatchString(element) {
 			return errors.New("use a path such as github.com/you/shop, of letters, digits and . _ - only")
+		}
+		if isDeviceName(element) {
+			return fmt.Errorf("%s: %w", element, errDeviceName)
 		}
 		if element == "vendor" {
 			return errors.New("Go keeps the folder name vendor for itself")

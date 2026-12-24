@@ -59,7 +59,7 @@ func TestNewSaysWhatToDoNext(t *testing.T) {
 	})
 	parent := t.TempDir()
 	code, stdout, stderr := finish(t, null(t, parent, "new", "shop", "--from", templateFolder(t), "--module=github.com/ana/shop"))
-	want := regexp.MustCompile(`^Made shop from nullstack [0-9a-f]{12}(\+changes)?\.
+	want := regexp.MustCompile(`^Made shop from nullstack ([0-9a-f]{12}(\+changes)?|unknown)\.
 Next, with Docker running for the database:
   cd shop && npm ci --prefix web
   null dev

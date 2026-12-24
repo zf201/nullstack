@@ -51,16 +51,22 @@ func packed(name, content string) entry {
 func serve(t *testing.T, status int, body []byte) *[]string {
 	t.Helper()
 	var asked []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = append(asked, r.URL.Path)
 		w.WriteHeader(status)
 		w.Write(body)
 	}))
 	t.Cleanup(server.Close)
-	before := archives
-	archives = server.URL + "/tags/cli/"
-	t.Cleanup(func() { archives = before })
+	use(t, server)
 	return &asked
+}
+
+// use makes server the place of the archives. Its certificate is only trusted here.
+func use(t *testing.T, server *httptest.Server) {
+	t.Helper()
+	address, before := archives, transport
+	archives, transport = server.URL+"/tags/cli/", server.Client().Transport
+	t.Cleanup(func() { archives, transport = address, before })
 }
 
 func TestFromGitHub(t *testing.T) {
@@ -171,18 +177,44 @@ func TestDownloadFails(t *testing.T) {
 }
 
 func TestOnlyReleasesAreDownloaded(t *testing.T) {
-	for version, want := range map[string]bool{
-		"v0.1.0": true, "v1.20.3": true, "v0.2.0-rc.1": true,
-		"": false, "(devel)": false, "v0.0.0-20261224101500-92daf33a1b2c": false, "v0.1.1-0.20261224101500-92daf33a1b2c": false,
-		"v0.2.0-rc.1.0.20261224101500-92daf33a1b2c": false, "v0.1.0+dirty": false, "v1": false, "v1.0.0/../x": false,
-	} {
-		if got := IsRelease(version); got != want {
-			t.Errorf("IsRelease(%q) = %t, want %t", version, got, want)
+	asked := serve(t, http.StatusOK, nil)
+	for _, version := range []string{"dev", "v0.0.0-20261224101500-92daf33a1b2c", "v0.1.1-0.20261224101500-92daf33a1b2c"} {
+		if _, err := FromGitHub(t.Context(), version, t.TempDir()); err == nil || !strings.Contains(err.Error(), "--from") || len(*asked) > 0 {
+			t.Errorf("%s = %v after asking for %q, want the flag to use and no download", version, err, *asked)
 		}
 	}
-	asked := serve(t, http.StatusOK, nil)
-	if _, err := FromGitHub(t.Context(), "(devel)", t.TempDir()); err == nil || !strings.Contains(err.Error(), "--from") || len(*asked) > 0 {
-		t.Errorf("a local build = %v after asking for %q, want the flag to use and no download", err, *asked)
+}
+
+func TestRedirects(t *testing.T) {
+	body := archive(t, packed("n/template/go.mod", "module example.com/app\n"))
+	plainAsked := false
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		plainAsked = true
+		w.Write(body)
+	}))
+	t.Cleanup(plain.Close)
+	to := ""
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/archive" {
+			w.Write(body)
+			return
+		}
+		http.Redirect(w, r, to, http.StatusFound)
+	}))
+	t.Cleanup(secure.Close)
+	use(t, secure)
+
+	to = secure.URL + "/archive"
+	if _, err := FromGitHub(t.Context(), "v1.2.3", t.TempDir()); err != nil {
+		t.Errorf("a redirect to HTTPS: %v", err)
+	}
+	to = plain.URL + "/archive"
+	if _, err := FromGitHub(t.Context(), "v1.2.3", t.TempDir()); err == nil || !strings.Contains(err.Error(), "HTTPS") || plainAsked {
+		t.Errorf("a redirect to HTTP = %v, asked there: %t; want a refusal", err, plainAsked)
+	}
+	to = secure.URL + "/again"
+	if _, err := FromGitHub(t.Context(), "v1.2.3", t.TempDir()); err == nil || !strings.Contains(err.Error(), "redirect") {
+		t.Errorf("endless redirects = %v, want an end", err)
 	}
 }
 
@@ -200,6 +232,12 @@ func TestFromFolder(t *testing.T) {
 
 	gitOutput(t, repository, "init", "--quiet")
 	gitOutput(t, repository, "add", "--all")
+	gitOutput(t, repository, "commit", "--quiet", "-m", "not of nullstack")
+	if _, version, _ = FromFolder(t.Context(), template); version != "unknown" {
+		t.Errorf("version in another repository = %q, want unknown", version)
+	}
+	write(t, filepath.Join(repository, "cli", "go.mod"), "module github.com/zf201/nullstack/cli\n")
+	gitOutput(t, repository, "add", "--all")
 	gitOutput(t, repository, "commit", "--quiet", "-m", "x")
 	commit := gitOutput(t, repository, "rev-parse", "--short=12", "HEAD")
 	if _, version, _ = FromFolder(t.Context(), template); version != commit {
@@ -208,6 +246,16 @@ func TestFromFolder(t *testing.T) {
 	write(t, filepath.Join(template, "new.txt"), "")
 	if _, version, _ = FromFolder(t.Context(), template); version != commit+"+changes" {
 		t.Errorf("version = %q, want the commit and that there are changes", version)
+	}
+
+	// A copy of nullstack without its own .git, in somebody's repository.
+	inner := filepath.Join(repository, "third_party", "nullstack")
+	if err := os.CopyFS(filepath.Join(inner, "template"), small()); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(inner, "cli", "go.mod"), "module github.com/zf201/nullstack/cli\n")
+	if _, version, _ = FromFolder(t.Context(), filepath.Join(inner, "template")); version != "unknown" {
+		t.Errorf("version of a copy in another repository = %q, want unknown", version)
 	}
 
 	for _, wrong := range []string{t.TempDir(), filepath.Join(repository, "missing")} {

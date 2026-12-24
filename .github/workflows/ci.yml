@@ -138,8 +138,12 @@ jobs:
       - run: echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: null new demo-app --from "$GITHUB_WORKSPACE/template"
         working-directory: ${{ runner.temp }}
-      - name: It is committed, and nothing is left over
-        run: test -z "$(git status --porcelain)" && git log --stat --oneline -1 | tail -1
+      - name: It is committed, and a clone of it builds
+        run: |
+          git rev-parse HEAD
+          test -z "$(git status --porcelain)"
+          git clone . "$RUNNER_TEMP/clone"
+          go -C "$RUNNER_TEMP/clone" build ./...
         working-directory: ${{ runner.temp }}/demo-app
       - run: npm ci --prefix web
         working-directory: ${{ runner.temp }}/demo-app

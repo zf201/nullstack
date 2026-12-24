@@ -14,7 +14,7 @@ cd shop && npm ci --prefix web
 null dev
 ```
 
-Every project has its own database, with its own port and login. The version of nullstack that it came from is in `.nullstack-version`. Until there is a release, add `--from` and the path of `template/` in your clone of this repository.
+Every project has its own database, with its own port and password, also when two have the same name. The version of nullstack that it came from is in `.nullstack-version`. Until there is a release, add `--from` and the path of `template/` in your clone of this repository.
 
 ## The `null` command
 

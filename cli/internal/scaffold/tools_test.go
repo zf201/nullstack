@@ -42,20 +42,29 @@ func TestMissingTools(t *testing.T) {
 		"go.mod":           {Data: []byte("module shop\n\ngo 1.27.5\n")},
 		"web/package.json": {Data: []byte(`{"engines": {"node": "^24.15.0"}}`)},
 	}
-	good := map[string]string{"go": "echo go1.27.5; echo local", "node": "echo v24.16.0", "docker": "echo 2.30.0"}
+	good := map[string]string{"go": "echo go1.27.5; echo local", "node": "echo v24.16.0", "docker": "echo 2.1.1"}
 	for name, c := range map[string]struct {
 		change map[string]string
 		want   []string // the parts of the only note; none if all is well
 	}{
-		"all there":           {nil, nil},
-		"no Go":               {map[string]string{"go": ""}, []string{"Go 1.27.5", "https://go.dev/dl"}},
-		"old Go":              {map[string]string{"go": "echo go1.27.4; echo local"}, []string{"Go 1.27.5", "1.27.4", "https://go.dev/dl"}},
-		"old Go that updates": {map[string]string{"go": "echo go1.26.2; echo auto"}, nil},
-		"unknown Go":          {map[string]string{"go": "echo devel; echo local"}, nil},
-		"no Node":             {map[string]string{"node": ""}, []string{"Node.js", "https://nodejs.org"}},
-		"old Node":            {map[string]string{"node": "echo v23.0.0"}, []string{"Node.js", "23.0.0", "https://nodejs.org"}},
-		"no Docker":           {map[string]string{"docker": ""}, []string{"Docker", "https://docs.docker.com"}},
-		"no compose":          {map[string]string{"docker": "exit 1"}, []string{"Docker", "Compose", "https://docs.docker.com"}},
+		"all there":                  {nil, nil},
+		"no Go":                      {map[string]string{"go": ""}, []string{"Go 1.27.5", "https://go.dev/dl"}},
+		"old Go":                     {map[string]string{"go": "echo go1.27.4; echo local"}, []string{"Go 1.27.5", "1.27.4", "https://go.dev/dl"}},
+		"old Go that updates":        {map[string]string{"go": "echo go1.26.2; echo auto"}, nil},
+		"old Go pinned but updating": {map[string]string{"go": "echo go1.26.2; echo go1.26.2+auto"}, nil},
+		"old Go only from PATH":      {map[string]string{"go": "echo go1.26.2; echo path"}, []string{"Go 1.27.5", "1.26.2"}},
+		"old Go pinned":              {map[string]string{"go": "echo go1.26.2; echo go1.26.2"}, []string{"Go 1.27.5", "1.26.2"}},
+		"Go that cannot update":      {map[string]string{"go": "echo go1.20.14; echo"}, []string{"Go 1.27.5", "1.20.14"}},
+		"new Go pinned":              {map[string]string{"go": "echo go1.28.0; echo go1.28.0"}, nil},
+		"old Compose":                {map[string]string{"docker": "echo v2.1.0"}, []string{"Docker Compose 2.1.1", "2.1.0", "https://docs.docker.com"}},
+		"Compose 1":                  {map[string]string{"docker": "echo 1.29.2"}, []string{"Docker Compose 2.1.1", "1.29.2"}},
+		"Compose of the desktop":     {map[string]string{"docker": "echo 2.20.2-desktop.1"}, nil},
+		"unknown Compose":            {map[string]string{"docker": "echo dev"}, nil},
+		"unknown Go":                 {map[string]string{"go": "echo devel; echo local"}, nil},
+		"no Node":                    {map[string]string{"node": ""}, []string{"Node.js", "https://nodejs.org"}},
+		"old Node":                   {map[string]string{"node": "echo v23.0.0"}, []string{"Node.js", "23.0.0", "https://nodejs.org"}},
+		"no Docker":                  {map[string]string{"docker": ""}, []string{"Docker", "https://docs.docker.com"}},
+		"no compose":                 {map[string]string{"docker": "exit 1"}, []string{"Docker", "Compose", "https://docs.docker.com"}},
 	} {
 		tools := map[string]string{}
 		for tool, script := range good {

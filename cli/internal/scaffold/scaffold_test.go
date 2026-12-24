@@ -29,6 +29,11 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	cache, err := exec.Command("go", "env", "GOCACHE").Output() // below the home folder
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("GOCACHE", strings.TrimSpace(string(cache)))
 	for _, entry := range os.Environ() {
 		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, "GIT_") || name == "EMAIL" {
 			os.Unsetenv(name)
@@ -77,8 +82,8 @@ func small() fstest.MapFS {
 	return fstest.MapFS{
 		"go.mod":              {Data: []byte("module example.com/app\n\ngo 1.26.0\n")},
 		"cmd/dev/main.go":     {Data: []byte("package main\n")},
-		"compose.yaml":        {Data: []byte("name: \"nullstack-nullapp\"\n")},
-		".env.example":        {Data: []byte("DATABASE_URL=postgres://nullapp:nullapp@127.0.0.1:55432/nullapp\n")},
+		"compose.yaml":        {Data: []byte("name: \"nullstack-nullapp\"\n# \"nullapp-password\" \"127.0.0.1:55432:5432\" \"127.0.0.1:55379:6379\"\n")},
+		".env.example":        {Data: []byte("DATABASE_URL=postgres://nullapp:nullapp-password@127.0.0.1:55432/nullapp\n")},
 		".gitignore":          {Data: []byte(".env\n")},
 		"web/package.json":    {Data: []byte(`{"engines": {"node": ">=1.0.0"}}`)},
 		"web/dist/.gitkeep":   {},
@@ -147,7 +152,7 @@ var leftover = regexp.MustCompile(`(?i)null[^a-z0-9]?app|example\.com/app\b|\b(5
 
 // Where the word nullstack is right in a project.
 var ofNullstack = map[string]string{
-	"compose.yaml":             `name: "nullstack-demo-shop"`,
+	"compose.yaml":             `name: "nullstack-demo-shop-`,
 	"cmd/dev/packages.go":      `"User-Agent", "nullstack"`,
 	"cmd/dev/packages_test.go": `User-Agent`,
 }
@@ -182,18 +187,15 @@ func TestCreateRenames(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir, _ := create(t, src, Options{Name: "demo-shop", Module: "github.com/ana/demo-shop"})
-	postgres, redis, err := ports("demo-shop", portIsFree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := fmt.Sprintf("postgres://demo_shop:demo_shop@127.0.0.1:%d/demo_shop?sslmode=disable", postgres)
+	own := identityOf(t, dir)
+	address := fmt.Sprintf("postgres://demo_shop:%s@127.0.0.1:%s/demo_shop?sslmode=disable", own.password, own.postgres)
 	for file, wants := range map[string][]string{
 		"go.mod":                                {"module github.com/ana/demo-shop\n"},
 		"tools/go.mod":                          {"module github.com/ana/demo-shop/tools\n"},
 		"cmd/app/app.go":                        {`"github.com/ana/demo-shop/internal/platform/config"`},
 		".golangci.yml":                         {`"github.com/ana/demo-shop/internal/modules"`, `"github.com/ana/demo-shop/"`},
-		".env.example":                          {"DATABASE_URL=" + address + "\n", "MAIL_FROM=Demo Shop <", fmt.Sprintf("redis://127.0.0.1:%d", redis)},
-		"compose.yaml":                          {`name: "nullstack-demo-shop"`, `POSTGRES_DB: "demo_shop"`, fmt.Sprintf(`"127.0.0.1:%d:5432"`, postgres), fmt.Sprintf(`"127.0.0.1:%d:6379"`, redis)},
+		".env.example":                          {"DATABASE_URL=" + address + "\n", "MAIL_FROM=Demo Shop <", "redis://127.0.0.1:" + own.redis},
+		"compose.yaml":                          {`POSTGRES_USER: "demo_shop"`, `POSTGRES_DB: "demo_shop"`, `POSTGRES_PASSWORD: "` + own.password + `"`},
 		"web/index.html":                        {"<title>Demo Shop</title>"},
 		versionFile:                             {"v1.2.3\n"},
 		"internal/platform/testkit/database.go": {`"` + address + `"`, `"demo_shop__test_"`, `"demo_shop__template_"`},
@@ -211,6 +213,48 @@ func TestCreateRenames(t *testing.T) {
 	info, err := os.Stat(filepath.Join(dir, ".env"))
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf(".env has mode %v, %v; want it for this user only", info.Mode(), err)
+	}
+}
+
+// ownIdentity is what keeps a project's database apart from all others.
+type ownIdentity struct{ compose, password, postgres, redis string }
+
+func identityOf(t *testing.T, dir string) ownIdentity {
+	t.Helper()
+	compose := read(t, dir, "compose.yaml")
+	one := func(content, expression string) string {
+		found := regexp.MustCompile(expression).FindStringSubmatch(content)
+		if found == nil {
+			t.Fatalf("%s is not in %q", expression, content)
+		}
+		return found[1]
+	}
+	return ownIdentity{
+		compose:  one(compose, `(?m)^name: "(\S+)"$`),
+		password: one(read(t, dir, ".env"), `(?m)^DATABASE_URL=postgres://\w+:(\w+)@`),
+		postgres: one(compose, `"127\.0\.0\.1:(\d+):5432"`),
+		redis:    one(compose, `"127\.0\.0\.1:(\d+):6379"`),
+	}
+}
+
+// Otherwise the second one would take over the container and the data of the first.
+func TestProjectsOfTheSameNameAreSeparate(t *testing.T) {
+	seen := map[string]bool{}
+	for range 2 {
+		dir, _ := create(t, small(), Options{Name: "shop"})
+		own := identityOf(t, dir)
+		if !regexp.MustCompile(`^nullstack-shop-[0-9a-f]{6}$`).MatchString(own.compose) {
+			t.Errorf("compose name = %q, want the name and a suffix", own.compose)
+		}
+		if len(own.password) < 20 {
+			t.Errorf("password = %q, want a random one", own.password)
+		}
+		for _, value := range []string{own.compose, own.password, own.postgres, own.redis} {
+			if seen[value] {
+				t.Errorf("both projects have %s", value)
+			}
+			seen[value] = true
+		}
 	}
 }
 
@@ -297,6 +341,9 @@ func TestBadNames(t *testing.T) {
 		"time":                  "--module",
 		"cmd":                   "--module",
 		"all":                   "--module",
+		"con":                   "Windows",
+		"com1":                  "Windows",
+		"lpt9":                  "Windows",
 	} {
 		o := Options{Name: name, Version: "v1.2.3"}
 		if err := o.Check(); err == nil || !strings.Contains(err.Error(), reason) {
@@ -307,10 +354,13 @@ func TestBadNames(t *testing.T) {
 		}
 	}
 	onlyEntry(t, parent)
+	if err := (Options{Name: "aux"}).Check(); err == nil || strings.Contains(err.Error(), "/aux") {
+		t.Errorf("Check(aux) = %v, want no path suggested that Go refuses too", err)
+	}
 }
 
 func TestUsualWordsAreNames(t *testing.T) {
-	for _, name := range []string{"app", "test", "user", "order", "select", "null", "true", "main", "web", "customers"} {
+	for _, name := range []string{"app", "test", "user", "order", "select", "null", "true", "main", "web", "customers", "con-shop", "com10", "lpt"} {
 		if err := (Options{Name: name}).Check(); err != nil {
 			t.Errorf("Check(%q) = %v", name, err)
 		}
@@ -349,6 +399,7 @@ func TestModulePaths(t *testing.T) {
 	for _, module := range []string{
 		" ", "a b", ".shop", "/shop", "shop/", "a//b", "a/../b", "a/./b", "../shop", "a/.b", "a/b.", "-shop", "a\\b", "šop",
 		"a\"b", "a\nb", "https://github.com/ana/shop", "a@v1", strings.Repeat("a", 201), "internal/shop", "github.com/vendor/shop",
+		"github.com/ana/con", "NUL/shop", "github.com/Aux.go/shop", "github.com/ana/com1.x.y", "a/lpt9", "a/prn",
 	} {
 		if err := (Options{Name: "shop", Module: module}).Check(); err == nil || !strings.Contains(err.Error(), "module") {
 			t.Errorf("module %q = %v, want a refusal", module, err)

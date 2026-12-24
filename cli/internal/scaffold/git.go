@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,31 +17,35 @@ import (
 
 // firstCommit makes the project in dir a git repository with one commit, as the
 // user would: with their settings and hooks. The project works without, so the
-// notes only say what is left to do. parent is where the project will be.
-func firstCommit(ctx context.Context, dir, parent string, o Options) (notes []string) {
-	if repository := repositoryAround(parent); repository != "" {
-		return []string{fmt.Sprintf("It is inside the git repository %s, so it has none of its own, and is not committed yet.", repository)}
-	}
+// notes only say what is left to do. files are what belongs in the commit, and
+// parent is where the project will be.
+func firstCommit(ctx context.Context, dir, parent string, files []string, o Options) (notes []string) {
+	// What the user ignores everywhere, such as dist or .env*, can be a part of the
+	// project that a clone does not work without.
+	const add = "git -c core.excludesFile=/dev/null add ."
 	message := fmt.Sprintf("Start %s from nullstack %s", o.Name, o.Version)
-	byHand := fmt.Sprintf("git add --all && git commit -m %q", message)
+	commit := fmt.Sprintf("git commit -m %q", message)
+	if repository := repositoryAround(parent); repository != "" {
+		return []string{fmt.Sprintf("It is inside the git repository %s, so it has none of its own, and is not committed yet. Then: %s && %s", repository, add, commit)}
+	}
 	if _, err := exec.LookPath("git"); err != nil {
-		return []string{"There is no first commit, because git is not installed: https://git-scm.com/downloads. Then: git init && " + byHand}
+		return []string{"There is no first commit, because git is not installed: https://git-scm.com/downloads. Then: git init && " + add + " && " + commit}
 	}
 	if _, err := git(ctx, dir, "init", "--quiet"); err != nil {
 		return []string{fmt.Sprintf("There is no git repository: %v", err)}
 	}
+	paths := strings.NewReader(strings.Join(files, "\x00"))
+	if _, err := gitWithInput(ctx, dir, paths, "--literal-pathspecs", "add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+		return []string{fmt.Sprintf("There is no first commit: %v\nThen: %s && %s", err, add, commit)}
+	}
 	// Otherwise git may make up an address from the name of the computer.
 	for _, ident := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
 		if _, err := git(ctx, dir, "-c", "user.useConfigOnly=true", "var", ident); err != nil {
-			return []string{"There is no first commit, because git does not know who you are. Set it with git config --global user.name and user.email. Then: " + byHand}
+			return []string{"There is no first commit, because git does not know who you are. Set it with git config --global user.name and user.email. Then: " + commit}
 		}
 	}
-	_, err := git(ctx, dir, "add", "--all")
-	if err == nil {
-		_, err = git(ctx, dir, "commit", "--quiet", "-m", message)
-	}
-	if err != nil {
-		return []string{fmt.Sprintf("There is no first commit: %v\nThen: %s", err, byHand)}
+	if _, err := git(ctx, dir, "commit", "--quiet", "-m", message); err != nil {
+		return []string{fmt.Sprintf("There is no first commit: %v\nThen: %s", err, commit)}
 	}
 	return nil
 }
@@ -64,9 +69,13 @@ func repositoryAround(dir string) string {
 // git runs git in the repository in dir and returns what it prints. The error is
 // what it says when it fails.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitWithInput(ctx, dir, nil, args...)
+}
+
+func gitWithInput(ctx context.Context, dir string, stdin io.Reader, args ...string) (string, error) {
 	// The monitor would keep running for a folder that is renamed or removed.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false"}, args...)...)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Stdin = dir, stdin
 	// Set in a hook of another repository, these lead to that one.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")

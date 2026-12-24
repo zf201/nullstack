@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func gitOutput(t *testing.T, dir string, args ...string) string {
@@ -65,6 +66,79 @@ func TestNoCommitWithoutIdentity(t *testing.T) {
 	if !hasNote(notes, "user.name", "user.email", "git commit") {
 		t.Errorf("notes = %q, want what to do", notes)
 	}
+}
+
+// A clone lacks what the first commit lacks. What the user never wants to commit
+// elsewhere is part of this project.
+func TestCloneIsComplete(t *testing.T) {
+	excludes := filepath.Join(t.TempDir(), "ignore")
+	write(t, excludes, "dist/\n.env*\n*.json\n.nullstack-version\n")
+	src := small()
+	src["web/embed.go"] = &fstest.MapFile{Data: []byte("package web\n\nimport \"embed\"\n\n//go:embed all:dist\nvar Files embed.FS\n")}
+	src["cmd/dev/main.go"] = &fstest.MapFile{Data: []byte("package main\n\nimport _ \"example.com/app/web\"\n\nfunc main() {}\n")}
+	src["web/[x]*.txt"] = &fstest.MapFile{} // not a pattern
+	settings := "[core]\n\texcludesFile = " + excludes + "\n"
+
+	complete := func(t *testing.T, dir, repository, inside string) {
+		t.Helper()
+		clone := filepath.Join(t.TempDir(), "clone")
+		gitOutput(t, dir, "clone", "--quiet", repository, clone)
+		clone = filepath.Join(clone, inside)
+		want := slices.DeleteFunc(files(t, dir), func(name string) bool { return name == ".env" })
+		if got := files(t, clone); !slices.Equal(got, want) {
+			t.Errorf("the clone has %q\nwant %q", got, want)
+		}
+		build := exec.Command("go", "build", "./...")
+		build.Dir = clone
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Errorf("the clone does not build: %v\n%s", err, out)
+		}
+	}
+	// byHand does what the note says.
+	byHand := func(t *testing.T, dir string, notes []string) {
+		t.Helper()
+		for _, note := range notes {
+			if _, command, found := strings.Cut(note, "Then: "); found {
+				cmd := exec.Command("sh", "-c", command)
+				cmd.Dir = dir
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("%s: %v\n%s", command, err, out)
+				}
+				return
+			}
+		}
+		t.Fatalf("notes = %q, want a command", notes)
+	}
+
+	t.Run("by null", func(t *testing.T) {
+		gitConfig(t, identity+settings)
+		dir, _ := create(t, src, Options{Name: "shop"})
+		complete(t, dir, dir, "")
+	})
+	t.Run("without identity", func(t *testing.T) {
+		gitConfig(t, settings)
+		dir, notes := create(t, src, Options{Name: "shop"})
+		gitConfig(t, identity+settings)
+		byHand(t, dir, notes)
+		complete(t, dir, dir, "")
+	})
+	t.Run("without git", func(t *testing.T) {
+		gitConfig(t, identity+settings)
+		path := os.Getenv("PATH")
+		t.Setenv("PATH", t.TempDir())
+		dir, notes := create(t, src, Options{Name: "shop"})
+		os.Setenv("PATH", path)
+		byHand(t, dir, notes)
+		complete(t, dir, dir, "")
+	})
+	t.Run("in another repository", func(t *testing.T) {
+		gitConfig(t, identity+settings)
+		outer := t.TempDir()
+		gitOutput(t, outer, "init", "--quiet")
+		dir, notes := create(t, src, Options{Name: "shop", Dir: filepath.Join(outer, "shop")})
+		byHand(t, dir, notes)
+		complete(t, dir, outer, "shop")
+	})
 }
 
 func TestNoRepositoryWithoutGit(t *testing.T) {

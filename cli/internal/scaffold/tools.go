@@ -26,8 +26,7 @@ func missingTools(ctx context.Context, project fs.FS) (notes []string) {
 		switch {
 		case err != nil:
 			notes = append(notes, fmt.Sprintf("Go %s is missing: %s", need, goPage))
-		// Otherwise Go downloads the version that go.mod asks for.
-		case toolchain == "local" && version.IsValid(have) && version.Compare(have, "go"+need) < 0:
+		case version.IsValid(have) && version.Compare(have, "go"+need) < 0 && !updatesItself(have, toolchain):
 			notes = append(notes, fmt.Sprintf("Go %s or newer is needed, and here is %s: %s", need, strings.TrimPrefix(have, "go"), goPage))
 		}
 	}
@@ -44,10 +43,20 @@ func missingTools(ctx context.Context, project fs.FS) (notes []string) {
 
 	if _, err := exec.LookPath("docker"); err != nil {
 		notes = append(notes, "Docker is missing, in which the database runs: "+dockerPage)
-	} else if _, err := toolOutput(ctx, "docker", "compose", "version"); err != nil {
+	} else if have, err := toolOutput(ctx, "docker", "compose", "version", "--short"); err != nil {
 		notes = append(notes, "Docker has no Compose, which starts the database: "+dockerPage)
+	} else if !inRange(have, ">="+oldestCompose) {
+		notes = append(notes, fmt.Sprintf("Docker Compose %s or newer is needed, and here is %s: %s", oldestCompose, strings.TrimPrefix(have, "v"), dockerPage))
 	}
 	return notes
+}
+
+// oldestCompose is the first version with "up --wait", which null db up uses.
+const oldestCompose = "2.1.1"
+
+// updatesItself reports whether this Go downloads the version that go.mod asks for.
+func updatesItself(have, toolchain string) bool {
+	return version.Compare(have, "go1.21") >= 0 && (toolchain == "auto" || strings.HasSuffix(toolchain, "+auto"))
 }
 
 func toolOutput(ctx context.Context, args ...string) (string, error) {

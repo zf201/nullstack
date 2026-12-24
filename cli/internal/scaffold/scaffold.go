@@ -87,7 +87,11 @@ func Create(ctx context.Context, src fs.FS, o Options) (notes []string, err erro
 		return nil, err
 	}
 
-	notes = append(firstCommit(ctx, dir, filepath.Dir(target), o), missingTools(ctx, os.DirFS(dir))...)
+	committed := []string{versionFile} // not .env
+	for _, f := range files {
+		committed = append(committed, f.name)
+	}
+	notes = append(firstCommit(ctx, dir, filepath.Dir(target), committed, o), missingTools(ctx, os.DirFS(dir))...)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

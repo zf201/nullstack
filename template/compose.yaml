@@ -6,7 +6,9 @@ services:
     image: postgres:13-alpine
     environment:
       POSTGRES_USER: "nullapp"
-      POSTGRES_PASSWORD: "nullapp"
+      # In git for everyone to see: it only keeps projects from using the wrong
+      # database by mistake.
+      POSTGRES_PASSWORD: "nullapp-password"
       POSTGRES_DB: "nullapp"
     ports:
       - "127.0.0.1:55432:5432"

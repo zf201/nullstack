@@ -9,10 +9,10 @@ import (
 	"io/fs"
 	"os"
 	"os/signal"
-	"runtime/debug"
 	"syscall"
 
 	"github.com/zf201/nullstack/cli/internal/scaffold"
+	"github.com/zf201/nullstack/cli/internal/selfupdate"
 )
 
 const newHelp = `usage: null new <name> [--module <path>] [--from <folder>]
@@ -100,21 +100,11 @@ func create(ctx context.Context, o *scaffold.Options, from string) (notes []stri
 			return nil, err
 		}
 		defer os.RemoveAll(download)
-		o.Version = installedVersion()
+		o.Version = selfupdate.Current()
 		src, err = scaffold.FromGitHub(ctx, o.Version, download)
 	}
 	if err != nil {
 		return nil, err
 	}
 	return scaffold.Create(ctx, src, *o)
-}
-
-// installedVersion is the released version that go install has built, or
-// something else for a local build.
-func installedVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return ""
-	}
-	return info.Main.Version
 }

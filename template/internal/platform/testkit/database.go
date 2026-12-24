@@ -32,8 +32,8 @@ const (
 	unfinishedSuffix = "_new"
 
 	// defaultServerURL is the database of compose.yaml.
-	defaultServerURL = "postgres://nullapp:nullapp@127.0.0.1:55432/nullapp?sslmode=disable" //nolint:gosec // the local database, for tests only
-	templateLock     = 0x74656d706c617465                                                   // "template"
+	defaultServerURL = "postgres://nullapp:nullapp-password@127.0.0.1:55432/nullapp?sslmode=disable" //nolint:gosec // the local database, for tests only
+	templateLock     = 0x74656d706c617465                                                            // "template"
 )
 
 // Database returns a pool for a new migrated database of the test's own, which is
