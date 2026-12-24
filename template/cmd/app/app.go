@@ -138,6 +138,10 @@ func runJob(ctx context.Context, kind string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer app.close()
+	if kind == "" {
+		fmt.Fprintln(stdout, strings.Join(app.jobs.Kinds(), "\n"))
+		return nil
+	}
 	if err := app.jobs.Run(ctx, kind); err != nil {
 		return err
 	}

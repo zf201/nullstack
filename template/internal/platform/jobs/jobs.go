@@ -121,13 +121,16 @@ func (c *Client) Stop(ctx context.Context) error {
 	return nil
 }
 
+// Kinds are the names of the jobs that this app has.
+func (c *Client) Kinds() []string { return slices.Sorted(maps.Keys(c.run)) }
+
 // Run works a job of this kind at once, in this process, without saving it. It is
 // for development and tests. It takes the arguments of the newest saved job of the
 // kind; a regular job needs none.
 func (c *Client) Run(ctx context.Context, kind string) error {
 	run, ok := c.run[kind]
 	if !ok {
-		return fmt.Errorf("there is no job %q, only: %s", kind, strings.Join(slices.Sorted(maps.Keys(c.run)), ", "))
+		return fmt.Errorf("there is no job %q, only: %s", kind, strings.Join(c.Kinds(), ", "))
 	}
 	args := []byte("{}")
 	if _, regular := c.regular[kind]; !regular {

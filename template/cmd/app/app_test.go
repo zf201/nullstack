@@ -137,7 +137,7 @@ func TestHandlerServesCustomers(t *testing.T) {
 }
 
 func TestRunRejectsUnknownCommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run"}, {"job", "run", "a", "extra"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run", "a", "extra"}} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), args, &bytes.Buffer{}, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "serve") {
@@ -303,6 +303,9 @@ func TestRunJob(t *testing.T) {
 	}
 	if stdout.String() != "" {
 		t.Errorf("output = %q, want none yet", stdout.String())
+	}
+	if code := run(t.Context(), []string{"job", "run"}, &stdout, &stderr); code != 0 || !strings.HasSuffix(stdout.String(), "\n"+kind+"\n") {
+		t.Errorf("no job: run = %d, %q, %q; want a list", code, stdout.String(), stderr.String())
 	}
 	if code := run(t.Context(), []string{"job", "run", kind}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Subject: New customer: Ana\n") {
 		t.Errorf("run = %d, %q, %q; want 0 and the mail", code, stdout.String(), stderr.String())
