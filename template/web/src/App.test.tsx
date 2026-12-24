@@ -13,10 +13,20 @@ function open(url: string) {
   renderWithQueries(<App />);
 }
 
-test("leads from / to the customers, and marks them in the navigation", async () => {
-  serve(() => json({ items: [ana] }));
+test("shows the next steps at / during development", async () => {
   open("/");
+  await screen.findByRole("heading", { name: `${appName} is running` });
+});
+
+test("leads from / to the customers in production, and marks them in the navigation", async () => {
+  serve(() => json({ items: [ana] }));
+  vi.stubEnv("DEV", false);
+  vi.resetModules();
+  const { App: Production } = await import("./App");
+  history.replaceState(null, "", "/");
+  renderWithQueries(<Production />);
   await screen.findByRole("heading", { name: "Customers" });
+  vi.unstubAllEnvs();
   expect(location.pathname).toBe("/customers");
   expect(document.title).toBe(`Customers · ${appName}`);
   expect(screen.getByRole("link", { name: "Customers" }).getAttribute("aria-current")).toBe("page");

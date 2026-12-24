@@ -12,13 +12,14 @@ const user = import.meta.env.DEV ? { name: "Developer", email: "dev@example.com"
 
 // The build leaves out what is only for development.
 const Components = import.meta.env.DEV ? lazy(() => import("./pages/dev/ComponentsPage").then((page) => page.ComponentsPage)) : NotFoundPage;
+const Start = import.meta.env.DEV ? lazy(() => import("./pages/dev/StartPage").then((page) => page.StartPage)) : Home;
 
 export function App() {
   return (
     <LocationProvider>
       <AppShell nav={nav} user={user}>
         <Router>
-          <Route path="/" component={Home} />
+          <Route path="/" component={Start} />
           <Route path="/customers" component={CustomersPage} />
           <Route path="/customers/:id" component={CustomerPage} />
           <Route path="/dev/ui" component={Components} />
@@ -29,7 +30,7 @@ export function App() {
   );
 }
 
-/** Leads to the first page, until the app has a page of its own here. */
+/** Leads to the first page, in production and until the app has a page of its own here. */
 function Home() {
   const { route } = useLocation();
   useEffect(() => route("/customers", true), [route]);
