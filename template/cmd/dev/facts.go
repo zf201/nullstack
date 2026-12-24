@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -36,6 +38,22 @@ func findSettings() settingsFacts {
 	return s
 }
 
+// change says where to change a setting: where its value comes from.
+func (s settingsFacts) change(name string) string {
+	file, _ := config.ReadDotEnv(s.file)
+	_, named := file[name]
+	_, exported := os.LookupEnv(name)
+	switch {
+	case exported && named:
+		return "unset " + name // then the one in the file counts
+	case exported || !isFile(s.file):
+		return "change " + name + " in the environment"
+	case s.file != ".env":
+		return "copy " + s.file + " to .env, and change " + name + " there"
+	}
+	return "change " + name + " in .env"
+}
+
 // settingNames are all settings that .env.example explains.
 func settingNames() ([]string, error) {
 	example, err := config.ReadDotEnv(".env.example")
@@ -52,11 +70,12 @@ type databaseFacts struct {
 	fix      string
 	settings bool // the problem is in the settings
 	stopped  bool // nothing answers, so null db up may be all it needs
+	passing  bool // it goes away by itself
 }
 
 func findDatabase(ctx context.Context, s settingsFacts) (d databaseFacts) {
 	if s.err != nil {
-		return databaseFacts{problem: "the settings cannot be read", settings: true}
+		return databaseFacts{problem: "the settings cannot be read: " + s.err.Error(), settings: true}
 	}
 	theirs, ours, err := otherDatabase(s.file)
 	if err == nil && theirs != "" {
@@ -65,14 +84,14 @@ func findDatabase(ctx context.Context, s settingsFacts) (d databaseFacts) {
 			fix:     "unset DATABASE_URL",
 		}
 	}
-	const correct = "correct DATABASE_URL in .env"
+	change := s.change("DATABASE_URL")
 	address := s.getenv("DATABASE_URL")
 	if address == "" {
 		return databaseFacts{problem: "DATABASE_URL is not set", settings: true}
 	}
 	local, err := db.ParseLocal(address)
 	if err != nil {
-		return databaseFacts{problem: err.Error(), fix: correct}
+		return databaseFacts{problem: err.Error(), fix: change}
 	}
 
 	limited, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -82,23 +101,30 @@ func findDatabase(ctx context.Context, s settingsFacts) (d databaseFacts) {
 		d.pending, err = db.Pending(limited, address)
 	}
 	refused, answered := errors.AsType[*pgconn.PgError](err)
-	const noDatabase = "3D000"
+	const noDatabase, startsOrStops, loginClass, again = "3D000", "57P03", "28", "try again in a moment"
 	switch {
 	case err == nil:
 	case answered && refused.Code == noDatabase:
 		d.problem, d.fix = refused.Message, "null db reset --yes"
+	case answered && refused.Code == startsOrStops:
+		d.problem, d.fix, d.passing = refused.Message, again, true
 	case answered:
-		d.problem, d.fix = "it refuses: "+refused.Message, correct
+		d.problem = "it refuses: " + refused.Message
+		if strings.HasPrefix(refused.Code, loginClass) {
+			d.fix = change
+		}
 	case errors.Is(err, syscall.ECONNREFUSED):
 		d.problem, d.fix, d.stopped = fmt.Sprintf("nothing answers on %s:%s", local.Host, local.Port), "null db up", true
+	case errors.Is(err, context.DeadlineExceeded) && d.version != "":
+		d.problem, d.fix, d.passing = d.name+" is busy: it does not say which migrations it has", again, true
 	case errors.Is(err, context.DeadlineExceeded):
 		d.problem = fmt.Sprintf("no Postgres answers on %s:%s, although a program listens there", local.Host, local.Port)
-		if user, _ := portUser(ctx, local.Port); user != "" {
-			d.problem += ": " + user
+		if user := findPortUser(ctx, local.Port); user.name != "" {
+			d.problem += ": " + user.name
 		}
 		d.fix = "null db up" // which says where the port can be changed
 	default: // such as a server without TLS
-		d.problem, d.fix = strings.Join(strings.Fields(err.Error()), " "), correct
+		d.problem, d.fix = strings.Join(strings.Fields(err.Error()), " "), change
 	}
 	return d
 }
@@ -130,6 +156,28 @@ func firstLine(err error) string {
 		first, _, _ = strings.Cut(rest, "\n")
 	}
 	return first
+}
+
+var errNotDownloaded = errors.New("the Go modules are not downloaded yet")
+
+// offline runs Go without a network. The error is only what Go says went wrong:
+// some of its commands also print results when they fail.
+func offline(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := newCommand(ctx, "", append([]string{"env", "GOPROXY=off", "go"}, args...)...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := runCommand(cmd)
+	if err == nil {
+		return stdout.Bytes(), nil
+	}
+	said := stderr.String()
+	if strings.Contains(said, "disabled by GOPROXY=off") {
+		return nil, errNotDownloaded
+	}
+	if said = strings.TrimSpace(said); said != "" {
+		err = errors.New(said)
+	}
+	return nil, err
 }
 
 var versionNumber = regexp.MustCompile(`\d+(\.\w+)+\S*`)

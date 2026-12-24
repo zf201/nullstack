@@ -170,7 +170,7 @@ type Order struct{ Name string }
 	if err != nil {
 		t.Fatal(err)
 	}
-	const advice = ", but a job may hold only IDs, numbers and times, because it stays in the database and its backups: read the rest when it runs"
+	const advice = ", but a job may hold only IDs, numbers and times, because it stays in the database and its backups: read the rest when it runs. If the type cannot hold personal data, add it to harmless in boundaries_test.go"
 	want := []string{
 		"internal/modules/orders: sentJob holds Email string" + advice,
 		"internal/modules/orders: sentJob holds Order" + advice,
@@ -296,7 +296,7 @@ func jobsWithText(root string) (problems []string, err error) {
 				for _, name := range field.Names {
 					names = append(names, name.Name+" ")
 				}
-				problems = append(problems, fmt.Sprintf("internal/modules/%s: %s holds %s%s, but a job may hold only IDs, numbers and times, because it stays in the database and its backups: read the rest when it runs",
+				problems = append(problems, fmt.Sprintf("internal/modules/%s: %s holds %s%s, but a job may hold only IDs, numbers and times, because it stays in the database and its backups: read the rest when it runs. If the type cannot hold personal data, add it to harmless in boundaries_test.go",
 					filepath.Base(dir), job, strings.Join(names, ""), kind))
 			}
 		}

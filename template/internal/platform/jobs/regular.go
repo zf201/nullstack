@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -24,7 +25,7 @@ import (
 func Every[A river.JobArgs](c *Client, interval time.Duration, w river.Worker[A]) {
 	if interval < time.Second || interval >= settings.JobRetention {
 		panic(fmt.Sprintf("a job cannot run every %v, only from each second to less than settings.JobRetention; "+
-			"for a longer time use jobs.Daily, with a worker that does nothing unless day.Today() is the right day", interval))
+			"for a longer time use jobs.Daily, with a worker that does nothing unless jobs.PlannedDay is the right day", interval))
 	}
 	add(c, w, 1, func(t time.Time) (last string, next time.Time) {
 		begun := t.UTC().Truncate(interval)
@@ -37,8 +38,8 @@ func Every[A river.JobArgs](c *Client, interval time.Duration, w river.Worker[A]
 const dailyAttempts = 10
 
 // Daily registers the worker of a job that runs each day at a time such as "07:00"
-// in settings.TimeZone. A failed attempt is repeated, for about four hours. Changing
-// the time does not run it twice on one day. Apart from that it is as Every.
+// in settings.TimeZone. A failed attempt is repeated, for about four hours. Each
+// day is planned once, also if the time changes. Apart from that it is as Every.
 func Daily[A river.JobArgs](c *Client, at string, w river.Worker[A]) {
 	clock, err := time.Parse("15:04", at)
 	if err != nil {
@@ -104,3 +105,20 @@ type planned struct {
 }
 
 func (p planned) Kind() string { return p.kind }
+
+// PlannedDay returns the day for which a regular job was planned. That may be before
+// day.Today(), if the job is made up for or repeated after midnight. For a job that
+// was run by hand it is today.
+func PlannedDay[A river.JobArgs](job *river.Job[A]) time.Time {
+	var p planned
+	if err := json.Unmarshal(job.EncodedArgs, &p); err != nil {
+		return day.Today()
+	}
+	if d, err := time.Parse(time.DateOnly, p.For); err == nil { // of Daily
+		return d
+	}
+	if begun, err := time.Parse(time.RFC3339Nano, p.For); err == nil { // of Every
+		return day.Of(begun)
+	}
+	return day.Today()
+}

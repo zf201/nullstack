@@ -89,6 +89,26 @@ func TestAboutSaysWhatIsNotKnown(t *testing.T) {
 	}
 }
 
+func TestAboutWithoutSettings(t *testing.T) {
+	h := newHealthy(t)
+	program(t, h.bin, "go", aboutGo)
+	write(t, h.root, ".env", h.env+"s3cret\n")
+	facts, text := aboutJSON(t, h)
+	problem, _ := facts["database"].(map[string]any)["problem"].(string)
+	if facts["settings"] != nil || facts["environment"] != "unknown" || facts["operations"] != 2.0 || !strings.Contains(problem, "line 8") || strings.Contains(text, "s3cret") {
+		t.Errorf("broken .env: facts = %s", text)
+	}
+
+	write(t, h.root, ".env", h.env)
+	h.remove(t, ".env.example")
+	if facts, text = aboutJSON(t, h); facts["settings"] != nil || facts["environment"] != "development" {
+		t.Errorf("no .env.example: facts = %s", text)
+	}
+	if _, stdout, _ := runIn(t, h.root, "about"); !strings.Contains(stdout, "  not set   unknown\n") {
+		t.Errorf("about does not say that the settings are unknown:\n%s", stdout)
+	}
+}
+
 func TestAboutListsPendingMigrations(t *testing.T) {
 	h := newHealthy(t)
 	program(t, h.bin, "go", aboutGo)
