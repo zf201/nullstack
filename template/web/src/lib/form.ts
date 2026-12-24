@@ -63,13 +63,18 @@ export function useForm<Values extends object, Saved>({ initial, save, onSaved, 
     setStart(next);
   };
 
+  const isUnsaved = useRef((): boolean => false);
+  isUnsaved.current = () => names.some((name) => !isSame(latest.current[name], latestStart.current[name]));
+
   useEffect(() => {
     element.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
   }, [problem]);
 
   useEffect(() => {
     if (!isChanged) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    const warn = (event: BeforeUnloadEvent) => {
+      if (isUnsaved.current()) event.preventDefault(); // it may just have been saved
+    };
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
   }, [isChanged]);
@@ -152,7 +157,7 @@ export function useForm<Values extends object, Saved>({ initial, save, onSaved, 
       return isSending.current;
     },
     get isChanged() {
-      return names.some((name) => !isSame(latest.current[name], latestStart.current[name]));
+      return isUnsaved.current();
     },
     props: {
       ref: element,

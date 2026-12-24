@@ -2,6 +2,8 @@ import { useEffect, useRef } from "preact/hooks";
 
 const open: { onBack: () => void }[] = []; // the topmost last
 let isTakingAway = false; // history.back() works later, and says so with a popstate
+let isLeavingApp = false;
+const waiting: (() => void)[] = [];
 
 /** Reports whether the current entry of the history is the one that useBack added. */
 export const isBackEntry = () => (history.state as { isBackEntry?: boolean } | null)?.isBackEntry === true;
@@ -10,8 +12,24 @@ function addEntry() {
   if (!isBackEntry()) history.pushState({ isBackEntry: true }, "");
 }
 
+/** Reports whether a step back is on its way. It would undo what changes the address now. */
+export const isGoingBack = () => isTakingAway;
+
+/** Runs something that changes the address: at once, or after the step back. */
+export function afterGoingBack(run: () => void) {
+  if (isTakingAway) waiting.push(run);
+  else run();
+}
+
+/** Leaves the app, for goToSite. */
+export function leaveApp(address: string) {
+  isLeavingApp = true; // a step back would cancel it
+  afterGoingBack(() => (isBackEntry() ? location.replace(address) : location.assign(address)));
+}
+addEventListener("pageshow", () => (isLeavingApp = false)); // somebody came back
+
 function takeEntryAway() {
-  if (open.length > 0 || isTakingAway || !isBackEntry()) return;
+  if (open.length > 0 || isTakingAway || isLeavingApp || !isBackEntry()) return;
   isTakingAway = true;
   history.back();
 }
@@ -19,6 +37,7 @@ function takeEntryAway() {
 addEventListener("popstate", () => {
   const wasOurs = isTakingAway;
   isTakingAway = false;
+  setTimeout(() => waiting.splice(0).forEach((run) => run())); // the router reads the address first
   const top = open.at(-1);
   if (!top) return;
   addEntry(); // for the next time

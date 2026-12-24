@@ -85,7 +85,7 @@ export function OrderForm({ onClose }: { onClose: () => void }) {
 }
 ```
 
-The server decides what is valid. Its message appears at the field with the same name, and the focus moves there. Everything else appears at the top of the form. So name each value as the API does, and give each a `Field`. A form is sent once, however often somebody clicks, and asks before it drops text that is not saved, also when somebody goes back or follows a link. For that, use links and the `route` of `useLocation`, not `location.href`.
+The server decides what is valid. Its message appears at the field with the same name, and the focus moves there. Everything else appears at the top of the form. So name each value as the API does, and give each a `Field`. A form is sent once, however often somebody clicks, and asks before it drops text that is not saved, also when somebody goes back or follows a link. For that, use links and the `route` of `useLocation`, not `location.href`. To go to another site, such as a payment, use `goToSite(address)` from `lib/leave.ts`: it also works in `onSaved`, right after the form has closed.
 
 A request ends after 30 seconds without an answer, so that nobody waits forever. An upload has no limit. Give a slow operation more time with `makeReportMutation({ meta: { timeout: 120_000 } })`.
 

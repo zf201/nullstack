@@ -1,4 +1,6 @@
 import { useEffect, useRef } from "preact/hooks";
+import { leaveApp } from "./back";
+import { safeHref } from "./links";
 
 type Unsaved = {
   /** Reports whether there is something to lose now. */
@@ -20,13 +22,28 @@ export function useAskToLeave(unsaved: Unsaved) {
   }, []);
 }
 
-/** Reports whether going to this address would lose something. Another search on the same page does not. */
+/** Reports whether the address is another page, and not only another search on this one. */
+export const isOtherPage = (url: string): boolean => new URL(url, location.href).pathname !== location.pathname;
+
+/** Reports whether going to this address would lose something. */
 export function losesUnsaved(url: string): boolean {
-  const isSamePage = new URL(url, location.href).pathname === location.pathname;
-  return !isSamePage && [...open].some(({ isUnsaved }) => isUnsaved());
+  return isOtherPage(url) && [...open].some(({ isUnsaved }) => isUnsaved());
 }
 
 export async function askToLeave(): Promise<boolean> {
   for (const { isUnsaved, ask } of open) if (isUnsaved() && !(await ask())) return false;
   return true;
+}
+
+/**
+ * Goes to another site, such as a payment or a sign-in, also right after a form was
+ * saved, where location.href can fail. Takes only complete http and https addresses.
+ *
+ * @example
+ * onSaved: (order) => goToSite(order.paymentUrl),
+ */
+export function goToSite(address: string) {
+  const href = safeHref(address);
+  if (!href || href.startsWith("mailto:")) throw new Error("goToSite needs a complete http or https address");
+  leaveApp(href);
 }

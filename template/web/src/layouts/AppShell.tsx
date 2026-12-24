@@ -2,9 +2,9 @@ import { type ComponentChildren, Fragment } from "preact";
 import { LocationProvider, useLocation } from "preact-iso";
 import { useEffect, useErrorBoundary, useMemo, useRef, useState } from "preact/hooks";
 import { appName } from "../lib/app";
-import { isBackEntry } from "../lib/back";
+import { afterGoingBack, isBackEntry, isGoingBack } from "../lib/back";
 import { cx } from "../lib/cx";
-import { askToLeave, losesUnsaved } from "../lib/leave";
+import { askToLeave, isOtherPage, losesUnsaved } from "../lib/leave";
 import { useShortcut } from "../lib/shortcuts";
 import { remember, remembered } from "../lib/storage";
 import { texts } from "../lib/texts";
@@ -111,6 +111,7 @@ function Boundary({ path, children }: { path: string; children: ComponentChildre
     console.error(reason);
     setBrokenPath(path);
   });
+  if (brokenPath !== undefined && brokenPath !== path) setBrokenPath(undefined); // the page may work next time
   if (brokenPath !== path) return <>{children}</>;
   return (
     <Notice tone="danger" title={texts.pageBroke} action={{ label: texts.tryAgain, icon: "rotate-cw", onClick: () => setBrokenPath(undefined) }}>
@@ -124,8 +125,15 @@ function useSafeLocation() {
   const location = useLocation();
   const safe = useMemo(() => {
     const route = (url: string, replace?: boolean) => {
-      // The entry that useBack added for the form gives way to the next page.
-      const go = () => location.route(url, replace || isBackEntry());
+      const go = () =>
+        afterGoingBack(() => {
+          // The entry that useBack added for a form gives way to the next page, which
+          // starts at its top. The router sees to that only for a new entry.
+          const isInstead = !replace && isBackEntry();
+          const startsAtTop = isInstead && isOtherPage(url);
+          location.route(url, replace || isInstead);
+          if (startsAtTop) window.scrollTo(0, 0);
+        });
       if (!losesUnsaved(url)) return go();
       void askToLeave().then((yes) => yes && go());
     };
@@ -136,10 +144,13 @@ function useSafeLocation() {
     const onClick = (event: MouseEvent) => {
       const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>("a[href]");
       const isElsewhere = event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey; // such as a new tab
-      if (!link || isElsewhere || link.target || link.download || link.origin !== window.location.origin || !losesUnsaved(link.href)) return;
+      if (!link || isElsewhere || link.target || link.download || link.origin !== window.location.origin) return;
+      if (link.getAttribute("href")?.startsWith("#")) return; // a place on this page
+      // Everything else is for the router, which knows nothing of forms and their entries.
+      if (!losesUnsaved(link.href) && !isGoingBack() && !(isBackEntry() && isOtherPage(link.href))) return;
       event.preventDefault();
       event.stopPropagation(); // the router listens on the window
-      safe.route(link.pathname + link.search);
+      safe.route(link.pathname + link.search + link.hash);
     };
     document.addEventListener("click", onClick);
     return () => document.removeEventListener("click", onClick);

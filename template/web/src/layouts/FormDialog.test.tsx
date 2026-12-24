@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { useForm } from "../lib/form";
-import { losesUnsaved } from "../lib/leave";
+import { goToSite, losesUnsaved } from "../lib/leave";
 import { invalid } from "../lib/problem";
 import { Confirmer } from "../ui/Confirm";
 import { Field } from "../ui/Field";
@@ -208,6 +208,7 @@ test("asks on Back, too, and leaves the history as it was", async () => {
   history.back();
   await userEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
   expect(input("Name").value).toBe("Ana");
+  expect(history.state).toEqual({ isBackEntry: true }); // for the next Back
   history.back();
   await userEvent.click(await screen.findByRole("button", { name: "Discard" }));
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
@@ -235,11 +236,27 @@ test("two forms that close together take one step back", async () => {
   back.mockRestore();
 });
 
-test("a page may be opened after saving, without a question", async () => {
-  const isUnsaved: boolean[] = [];
-  render(<Example save={() => Promise.resolve("Ana")} onSaved={() => isUnsaved.push(losesUnsaved("/elsewhere"))} />);
+test("a page or another site may be opened after saving, without a question", async () => {
+  const asks: boolean[] = [];
+  const onSaved = () => {
+    const leave = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leave);
+    asks.push(losesUnsaved("/elsewhere"), leave.defaultPrevented);
+  };
+  render(<Example save={() => Promise.resolve("Ana")} onSaved={onSaved} />);
   await userEvent.type(input("Name"), "Ana");
   expect(losesUnsaved("/elsewhere")).toBe(true);
   await userEvent.click(button());
-  await waitFor(() => expect(isUnsaved).toEqual([false]));
+  await waitFor(() => expect(asks).toEqual([false, false]));
+});
+
+test("has something to lose while it saves, even if nothing was typed", async () => {
+  render(<Example save={() => new Promise(() => {})} />);
+  expect(losesUnsaved("/elsewhere")).toBe(false);
+  await userEvent.click(button());
+  expect(losesUnsaved("/elsewhere")).toBe(true);
+});
+
+test("goToSite takes only addresses of the web", () => {
+  for (const address of ["javascript:alert(1)", "mailto:ana@example.com", "/orders"]) expect(() => goToSite(address), address).toThrow("http");
 });
