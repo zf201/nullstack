@@ -2,6 +2,9 @@ module example.com/app
 
 go 1.27.5
 
+// Some npm packages contain Go files.
+ignore ./web/node_modules
+
 require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/google/uuid v1.6.0

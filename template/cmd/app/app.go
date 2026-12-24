@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -21,11 +22,13 @@ import (
 	"example.com/app/internal/platform/log"
 	"example.com/app/internal/platform/mail"
 	"example.com/app/internal/settings"
+	"example.com/app/web"
 )
 
-// newApp connects the modules. It returns every route, so tests can call the app
+// newApp connects the modules, and serves files as the web app. It returns every
+// route, so tests can call the app
 // without a port, and the jobs, which the caller may start.
-func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, l *slog.Logger) (http.Handler, *jobs.Client, error) {
+func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, files fs.FS, l *slog.Logger) (http.Handler, *jobs.Client, error) {
 	// Services save jobs, and jobs call services. So the client is made first,
 	// with a registry that is still empty, then the services, and last the
 	// workers. They only have to be registered before the jobs start.
@@ -40,8 +43,20 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, l *slog.L
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
 	api := httpx.NewAPI(mux, version, cfg.AllowedOrigins, authenticator(cfg.Env), l)
-	customers.RegisterHTTP(api, customerService)
+	registerHTTP(api, services{customers: customerService})
+	mux.Handle("/", httpx.Web(files))
 	return httpx.SecurityHeaders(cfg.Env == "production", mux), jobClient, nil
+}
+
+// services are what the operations of the modules call.
+type services struct {
+	customers *customers.Service
+}
+
+// registerHTTP adds the operations of every module. It must not call the
+// services: for the OpenAPI document there are none.
+func registerHTTP(api *httpx.API, s services) {
+	customers.RegisterHTTP(api, s.customers)
 }
 
 // serve writes the log to stdout, and also mail if there is no mail server.
@@ -60,7 +75,7 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) error {
 	}
 	l := log.New(stdout)
 	defer closePool(pool, l)
-	handler, jobClient, err := newApp(cfg, pool, sender, l)
+	handler, jobClient, err := newApp(cfg, pool, sender, web.Files(), l)
 	if err != nil {
 		return err
 	}
@@ -135,6 +150,21 @@ func migrationStatus(ctx context.Context, stdout io.Writer) error {
 	}
 	pending, err := db.Pending(ctx, cfg.DatabaseURL)
 	printLines(stdout, pending)
+	return err
+}
+
+// openAPIVersion is fixed, so that api/openapi.json changes only with the API.
+const openAPIVersion = "1.0.0"
+
+// openAPI prints the document from which the web client is generated.
+func openAPI(stdout io.Writer) error {
+	api := httpx.NewAPI(http.NewServeMux(), openAPIVersion, nil, signedOut{}, slog.New(slog.DiscardHandler))
+	registerHTTP(api, services{})
+	document, err := api.OpenAPI()
+	if err != nil {
+		return err
+	}
+	_, err = stdout.Write(document)
 	return err
 }
 

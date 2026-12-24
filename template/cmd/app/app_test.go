@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,17 +22,23 @@ import (
 	"example.com/app/internal/platform/testkit"
 )
 
+// builtWeb stands in for the web app, which need not be built for these tests.
+var builtWeb = fstest.MapFS{
+	"index.html":       {Data: []byte("<!doctype html>")},
+	"assets/app-x1.js": {Data: []byte("run()")},
+}
+
 func newTestApp(t *testing.T, env string, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
 	cfg := config.Config{Env: env, MailFrom: "app@example.com"}
-	h, _, err := newApp(cfg, pool, mail.NewConsole(io.Discard), slog.New(slog.DiscardHandler))
+	h, _, err := newApp(cfg, pool, mail.NewConsole(io.Discard), builtWeb, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return h
 }
 
-func TestHandlerAnswersHealth(t *testing.T) {
+func TestHandlerRoutes(t *testing.T) {
 	h := newTestApp(t, "test", testkit.Database(t))
 	for _, c := range []struct {
 		method, path string
@@ -39,8 +46,14 @@ func TestHandlerAnswersHealth(t *testing.T) {
 	}{
 		{"GET", "/health", http.StatusOK},
 		{"POST", "/health", http.StatusMethodNotAllowed},
-		{"GET", "/nope", http.StatusNotFound},
+		{"GET", "/customers", http.StatusOK},
+		{"POST", "/customers", http.StatusMethodNotAllowed},
+		{"GET", "/assets/app-x1.js", http.StatusOK},
+		{"GET", "/assets/missing.js", http.StatusNotFound},
+		{"GET", "/api", http.StatusTemporaryRedirect},
+		{"GET", "/api/", http.StatusNotFound},
 		{"GET", "/api/nope", http.StatusNotFound},
+		{"GET", "/api/customers.json", http.StatusNotFound},
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(c.method, c.path, nil))
@@ -49,6 +62,10 @@ func TestHandlerAnswersHealth(t *testing.T) {
 		}
 		if strings.HasPrefix(c.path, "/api/") && !strings.Contains(rec.Body.String(), `"code":"not_found"`) {
 			t.Errorf("%s %s body = %s, want a problem", c.method, c.path, rec.Body)
+		}
+		html := strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html")
+		if page := c.method == "GET" && c.path == "/customers"; html != page && rec.Code != http.StatusTemporaryRedirect {
+			t.Errorf("%s %s: answered HTML = %t, want %t", c.method, c.path, html, page)
 		}
 	}
 }
@@ -62,7 +79,9 @@ func TestSecurityHeaders(t *testing.T) {
 			status       int
 		}{
 			{"GET", "/health", http.StatusOK},
-			{"GET", "/nope", http.StatusNotFound},
+			{"GET", "/customers", http.StatusOK},
+			{"GET", "/assets/app-x1.js", http.StatusOK},
+			{"GET", "/assets/missing.js", http.StatusNotFound},
 			{"GET", "/api/nope", http.StatusNotFound},
 			{"GET", "/api//nope", http.StatusTemporaryRedirect},
 			{"POST", "/health", http.StatusMethodNotAllowed},
@@ -86,7 +105,7 @@ func TestSecurityHeaders(t *testing.T) {
 
 func TestAllowedOriginsReachTheAPI(t *testing.T) {
 	cfg := config.Config{Env: "test", MailFrom: "app@example.com", AllowedOrigins: []string{"https://app.example.com"}}
-	h, _, err := newApp(cfg, testkit.Database(t), mail.NewConsole(io.Discard), slog.New(slog.DiscardHandler))
+	h, _, err := newApp(cfg, testkit.Database(t), mail.NewConsole(io.Discard), builtWeb, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +130,7 @@ func TestHandlerServesCustomers(t *testing.T) {
 }
 
 func TestRunRejectsUnknownCommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), args, &bytes.Buffer{}, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "serve") {
@@ -374,6 +393,26 @@ func TestRunMigrateExitsOneWhenItFails(t *testing.T) {
 	code := run(context.Background(), []string{"migrate"}, io.Discard, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "cannot reach the database") || strings.Contains(stderr.String(), "s3cret") {
 		t.Errorf("run = %d, %q; want 1 and the reason without the password", code, stderr.String())
+	}
+}
+
+func TestRunOpenAPI(t *testing.T) {
+	committed, err := os.ReadFile("../../api/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir()) // without a .env
+	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "MAIL_FROM"} {
+		t.Setenv(name, "")
+	}
+	for range 2 {
+		var stdout, stderr bytes.Buffer
+		if code := run(t.Context(), []string{"openapi"}, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
+			t.Fatalf("run = %d, %q; want 0", code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), `"/api/customers"`) || !bytes.Equal(stdout.Bytes(), committed) {
+			t.Fatal("the document is not api/openapi.json; if the API changed, run: go run ./cmd/app openapi > api/openapi.json")
+		}
 	}
 }
 
