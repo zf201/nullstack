@@ -102,69 +102,149 @@ func Describe(address string) string {
 // Recreate drops the local database at address, with everything in it, and
 // creates it again without tables. Clients that are connected to it are cut off.
 func Recreate(ctx context.Context, address string) error {
-	return onServerOf(ctx, address, func(name string) []string { return []string{dropDatabase + name + force, "CREATE DATABASE " + name} })
-}
-
-// Drop drops the local database at address, if it exists, with everything in it.
-func Drop(ctx context.Context, address string) error {
-	return onServerOf(ctx, address, func(name string) []string { return []string{dropDatabase + name + force} })
-}
-
-// Replace drops the local database at address, if it exists, and gives its name to the
-// database by of the same server.
-func Replace(ctx context.Context, address, by string) error {
-	by = pgx.Identifier{by}.Sanitize()
-	return onServerOf(ctx, address, func(name string) []string {
-		return []string{dropDatabase + name + force, "ALTER DATABASE " + by + " RENAME TO " + name}
-	})
-}
-
-const dropDatabase, force = "DROP DATABASE IF EXISTS ", " WITH (FORCE)"
-
-// Named returns the address of another database of the same server.
-func Named(address, name string) (string, error) {
-	if err := CheckAddress(address); err != nil {
-		return "", err
-	}
-	u, err := url.Parse(address)
-	if err != nil {
-		return "", errInvalidURL
-	}
-	options := slices.DeleteFunc(strings.Split(u.RawQuery, "&"), func(option string) bool {
-		return strings.HasPrefix(option, "dbname=") || strings.HasPrefix(option, "database=") // which win over the path
-	})
-	u.Path, u.RawPath, u.RawQuery = "/"+name, "", strings.Join(options, "&")
-	return u.String(), nil
-}
-
-// onServerOf runs statements about the local database at address, whose name they
-// get in quotes.
-func onServerOf(ctx context.Context, address string, statements func(name string) []string) error {
-	local, err := ParseLocal(address)
+	conn, local, err := connectToServer(ctx, address)
 	if err != nil {
 		return err
 	}
-	// Postgres cannot drop the database one is connected to.
-	const maintenance = "postgres"
-	if local.Name == maintenance {
-		return errors.New("the database address must name the app's own database, not " + maintenance)
+	defer conn.Close(context.WithoutCancel(ctx))
+	if err := mayCreate(ctx, conn); err != nil {
+		return err
 	}
-	config, err := pgx.ParseConfig(address)
-	if err != nil {
-		return errInvalidURL
+	name := pgx.Identifier{local.Name}.Sanitize()
+	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
+		return err
 	}
-	config.Database = maintenance
-	config.ConnectTimeout = settings.DatabaseConnectTimeout
-	conn, err := pgx.ConnectConfig(ctx, config)
+	_, err = conn.Exec(ctx, "CREATE DATABASE "+name)
+	return err
+}
+
+// Drop drops the database name on the server of the local address, with everything in
+// it. That it does not exist is no error.
+func Drop(ctx context.Context, address, name string) error {
+	conn, _, err := connectToServer(ctx, address)
 	if err != nil {
-		return fmt.Errorf("cannot reach the database: %w", err)
+		return err
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
+	_, err = conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
+	return err
+}
 
-	for _, sql := range statements(pgx.Identifier{local.Name}.Sanitize()) {
+// CreateLimited creates the database name on the server of the local address, for
+// content that may have been made to do harm, and returns its address. The user in that
+// is no superuser, who could run programs on the server and read its files. It can
+// change nothing outside this database, and has the password of the user in address.
+func CreateLimited(ctx context.Context, address, name string) (limited string, err error) {
+	conn, local, err := connectToServer(ctx, address)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close(context.WithoutCancel(ctx)) // releases the lock
+	if err := mayCreate(ctx, conn); err != nil {
+		return "", err
+	}
+	var superuser bool
+	if err := conn.QueryRow(ctx, "SELECT rolsuper FROM pg_roles WHERE rolname = current_user").Scan(&superuser); err != nil {
+		return "", err
+	}
+	user := local.User
+	if superuser {
+		user = user[:min(len(user), 54)] + "_restored" // Postgres takes 63 characters
+		if err := limitedUser(ctx, conn, user, local.Password); err != nil {
+			return "", err
+		}
+	}
+	if _, err := conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER "+pgx.Identifier{user}.Sanitize()); err != nil {
+		return "", err
+	}
+	return replaceNames(address, user, local.Password, name)
+}
+
+// limitedUser makes the user, or makes it as new: what was restored before could change
+// its password and its settings, which hold for all databases.
+func limitedUser(ctx context.Context, conn *pgx.Conn, user, password string) error {
+	// Another restore may do the same right now.
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtext($1))", user); err != nil {
+		return err
+	}
+	var superuser bool
+	err := conn.QueryRow(ctx, "SELECT rolsuper FROM pg_roles WHERE rolname = $1", user).Scan(&superuser)
+	verb := "ALTER"
+	switch {
+	case errors.Is(err, pgx.ErrNoRows): // asked first, because Postgres logs a CREATE that fails, with the password
+		verb = "CREATE"
+	case err != nil:
+		return err
+	case superuser:
+		return fmt.Errorf("the database user %s is a superuser, but it is for content that is not to be trusted: drop or rename it", user)
+	}
+	// These statements take no parameters, so the server puts the values into quotes.
+	rows, _ := conn.Query(ctx, `SELECT format('%s ROLE %I LOGIN PASSWORD %L', $1::text, $2::text, $3::text)
+		UNION ALL SELECT format('ALTER ROLE %I RESET ALL', $2)
+		UNION ALL SELECT format('ALTER ROLE %I IN DATABASE %I RESET ALL', $2, datname)
+			FROM pg_db_role_setting JOIN pg_database ON pg_database.oid = setdatabase JOIN pg_roles ON pg_roles.oid = setrole WHERE rolname = $2`,
+		verb, user, password)
+	statements, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, sql := range statements {
 		if _, err := conn.Exec(ctx, sql); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// mayCreate tells before anything is dropped whether it could be made again.
+func mayCreate(ctx context.Context, conn *pgx.Conn) error {
+	var user string
+	var may bool
+	if err := conn.QueryRow(ctx, "SELECT current_user, rolsuper OR rolcreatedb FROM pg_roles WHERE rolname = current_user").Scan(&user, &may); err != nil {
+		return err
+	}
+	if !may {
+		return fmt.Errorf("the database user %s may not create databases, so nothing was changed. "+
+			"If DATABASE_URL in .env leads to a restored backup, change it back to the project's own database", user)
+	}
+	return nil
+}
+
+// replaceNames returns the address with another user and database.
+func replaceNames(address, user, password, name string) (string, error) {
+	u, err := url.Parse(address)
+	if err != nil {
+		return "", errInvalidURL
+	}
+	options := slices.DeleteFunc(strings.Split(u.RawQuery, "&"), func(option string) bool {
+		key, _, _ := strings.Cut(option, "=")
+		return slices.Contains([]string{"user", "dbname", "database"}, key) // which win over what comes before them
+	})
+	u.User = url.UserPassword(user, password)
+	u.Path, u.RawPath, u.RawQuery = "/"+name, "", strings.Join(options, "&")
+	return u.String(), nil
+}
+
+// connectToServer connects to the server of the local database at address, but not to
+// that database, which Postgres could not drop then.
+func connectToServer(ctx context.Context, address string) (*pgx.Conn, Local, error) {
+	local, err := ParseLocal(address)
+	if err != nil {
+		return nil, local, err
+	}
+	const maintenance = "postgres"
+	if local.Name == maintenance {
+		return nil, local, errors.New("the database address must name the app's own database, not " + maintenance)
+	}
+	config, err := pgx.ParseConfig(address)
+	if err != nil {
+		return nil, local, errInvalidURL
+	}
+	config.Database = maintenance
+	config.ConnectTimeout = settings.DatabaseConnectTimeout
+	conn, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		return nil, local, fmt.Errorf("cannot reach the database: %w", err)
+	}
+	return conn, local, nil
 }

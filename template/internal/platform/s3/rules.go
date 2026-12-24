@@ -16,7 +16,13 @@ type Rule struct {
 	ID     string
 	Prefix string // of the keys for which it holds
 	Days   int    // 0 if it removes nothing by age
-	Off    bool
+	// Replaced is after how many days it removes what was replaced or deleted, in a
+	// bucket that keeps versions. 0 is never.
+	Replaced int
+	// OnlyUploads is a rule for nothing but uploads that were never finished. Some
+	// providers give each new bucket one.
+	OnlyUploads bool
+	Off         bool
 }
 
 type lifecycle struct {
@@ -36,6 +42,7 @@ type lifecycleRule struct {
 	Abort *struct {
 		Days int `xml:"DaysAfterInitiation"`
 	} `xml:"AbortIncompleteMultipartUpload"`
+	Others []struct{ XMLName xml.Name } `xml:",any"`
 }
 
 // Rules returns the rules of the bucket.
@@ -53,30 +60,33 @@ func (c *Client) Rules(ctx context.Context) (rules []Rule, err error) {
 	}
 	for _, r := range found.Rules {
 		rule := Rule{ID: r.ID, Prefix: r.Prefix + r.Filter.Prefix, Off: r.Status != "Enabled"}
+		rule.OnlyUploads = r.Abort != nil && r.Expiration == nil && r.Noncurrent == nil && len(r.Others) == 0
 		if r.Expiration != nil {
 			rule.Days = r.Expiration.Days
+		}
+		if r.Noncurrent != nil {
+			rule.Replaced = r.Noncurrent.Days
 		}
 		rules = append(rules, rule)
 	}
 	return rules, nil
 }
 
-// abortDays is when the storage forgets an upload that was cut off, and
-// noncurrentDays how long it keeps a file that was deleted or replaced, if the
-// bucket keeps versions.
-const (
-	abortDays      = 2
-	noncurrentDays = 7
-)
+// KeepsVersions tells whether the bucket keeps files that were replaced or deleted, or
+// once did. A storage that does not know the question keeps none.
+func (c *Client) KeepsVersions(ctx context.Context) (bool, error) {
+	content, _, err := c.call(ctx, "GET", "", url.Values{"versioning": {""}}, nil)
+	if e, ok := errors.AsType[*Error](err); ok && e.Status == http.StatusNotImplemented {
+		return false, nil
+	}
+	return strings.Contains(string(content), "<Status>"), err
+}
+
+// abortDays is when the storage forgets an upload that was cut off.
+const abortDays = 2
 
 // SetRules replaces all rules of the bucket.
 func (c *Client) SetRules(ctx context.Context, rules []Rule) error {
-	content, _, err := c.call(ctx, "GET", "", url.Values{"versioning": {""}}, nil)
-	if err != nil {
-		return err
-	}
-	versions := strings.Contains(string(content), "<Status>") // on, or on once
-
 	var all lifecycle
 	for _, rule := range rules {
 		r := lifecycleRule{ID: rule.ID, Status: "Enabled", Expiration: &struct{ Days int }{rule.Days}}
@@ -84,14 +94,15 @@ func (c *Client) SetRules(ctx context.Context, rules []Rule) error {
 		r.Abort = &struct {
 			Days int `xml:"DaysAfterInitiation"`
 		}{abortDays}
-		if versions {
+		if rule.Replaced > 0 {
 			r.Noncurrent = &struct {
 				Days int `xml:"NoncurrentDays"`
-			}{noncurrentDays}
+			}{rule.Replaced}
 		}
 		all.Rules = append(all.Rules, r)
 	}
-	if content, err = xml.Marshal(all); err != nil {
+	content, err := xml.Marshal(all)
+	if err != nil {
 		return err
 	}
 	_, _, err = c.call(ctx, "PUT", "", url.Values{"lifecycle": {""}}, content)
