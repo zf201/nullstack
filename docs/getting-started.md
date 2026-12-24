@@ -103,7 +103,7 @@ null gen
 
 ### 3. The types
 
-In `internal/modules/customers/customers.go`, add a line to two types. In `Customer`, below `Notes`:
+In `internal/modules/customers/customers.go`, add a line to three types. In `Customer`, below `Notes`:
 
 ```go
 	Phone     string    `json:"phone"`
@@ -115,7 +115,11 @@ In `NewCustomer`, also below `Notes`:
 	Phone string `json:"phone,omitempty" maxLength:"50"`
 ```
 
-`omitempty` means that a request may leave the phone number out. `CustomerEdit`, for changes, contains `NewCustomer`, so it has the new field too.
+`omitempty` means that a request may leave the phone number out. In `CustomerEdit`, which is for changes, every field is required, so that nobody erases a phone number by mistake. There, below `Notes`:
+
+```go
+	Phone   string `json:"phone" maxLength:"50"`
+```
 
 ### 4. A test
 
@@ -131,7 +135,7 @@ func TestPhone(t *testing.T) {
 	}
 
 	in.Phone = "041 000 000"
-	edit := customers.CustomerEdit{NewCustomer: in, Status: customers.StatusLead, Version: created.Version}
+	edit := customers.CustomerEdit{Name: in.Name, Email: in.Email, Status: customers.StatusLead, Phone: in.Phone, Version: created.Version}
 	if changed, err := r.Update(t.Context(), created.ID, edit); err != nil || changed.Phone != in.Phone {
 		t.Errorf("changed %+v, %v; want the new phone", changed, err)
 	}
@@ -160,7 +164,13 @@ In `Create`, pass the phone number to the query. Replace the line with `CreateCu
 		row, err = db.New(tx).CreateCustomer(ctx, db.CreateCustomerParams{Name: in.Name, Email: in.Email, Notes: in.Notes, Phone: in.Phone})
 ```
 
-In `Update`, below `Notes:   in.Notes,`, add:
+In `Update`, pass it to `clean`. Replace the line with `clean`:
+
+```go
+	in, err := clean(NewCustomer{Name: edit.Name, Email: edit.Email, Notes: edit.Notes, Phone: edit.Phone})
+```
+
+Further down in `Update`, below `Notes:   in.Notes,`, add:
 
 ```go
 		Phone:   in.Phone,
@@ -185,7 +195,7 @@ Now run all tests of the module:
 go test ./internal/modules/customers
 ```
 
-Yours passes. Another one, `TestHTTP`, fails: it knows every field of an answer. That is on purpose, so that nobody publishes a field without noticing. In `internal/modules/customers/http_test.go`, replace `"notes": "",` with `"notes": "", "phone": "",` and run the tests again.
+Yours passes. Those in `http_test.go` fail: they know every field of a customer. That is on purpose, so that nobody publishes a field without noticing. In `internal/modules/customers/http_test.go`, replace `"notes": "",` with `"notes": "", "phone": "",` everywhere, and run the tests again.
 
 ### 6. The web client
 

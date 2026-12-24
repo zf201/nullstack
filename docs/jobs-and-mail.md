@@ -71,12 +71,22 @@ jobs.Every(j, time.Hour, &cleanupWorker{service: s})
 
 | | `jobs.Daily` | `jobs.Every` |
 |---|---|---|
-| runs | each day at this time, also when the clocks change | once in each interval, such as each full hour |
+| runs | each day at this time, also when the clocks change | once in each interval: each full hour, or for `7*24*time.Hour` on Mondays at 00:00 UTC |
 | after a failure | tries again, for about four hours | waits for the next time |
 
 The time zone is `TimeZone` in `internal/settings/settings.go`. It is `Europe/Ljubljana` until you change it.
 
-Each time gives one job, also if several copies of the app run or if the app is started again. If no app ran at that time, the job runs at the next start, once. A new job therefore also runs at its first start.
+Each time gives one job, also if several copies of the app run or if the app is started again. If no app ran at that time, the job runs at the next start, once. So a new job, or one whose `Kind` you changed, also runs once at its first start, whatever the hour. Changing only its time does not run it twice on one day.
+
+For a job on some days only, use `jobs.Daily` and leave early on the others:
+
+```go
+if day.Today().Day() != 1 { // or Weekday() != time.Monday
+	return nil
+}
+```
+
+If no app runs on that whole day, the job is not made up for.
 
 What day it is depends on the time zone too. `day.Today()` in `internal/platform/day` gives the right one, for example to find what is overdue.
 

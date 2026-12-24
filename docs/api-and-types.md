@@ -89,15 +89,54 @@ How Go types look in TypeScript:
 
 A calendar day is a `string` with the tag `format:"date"`, such as `2027-01-31`. In the service, `day.Parse` turns it into the `time.Time` that a column of the type `date` takes.
 
+A day that may be missing is a `*string` with the same tag, and without `omitempty`. In TypeScript it is `string | null`, and a request must say one of the two. Its column allows `NULL`, and is a `*time.Time` in Go:
+
+```go
+// From the request to the table
+var paidOn *time.Time
+if in.PaidOn != nil {
+	d, err := day.Parse("paidOn", *in.PaidOn)
+	if err != nil {
+		return Invoice{}, err
+	}
+	paidOn = &d
+}
+
+// From the table to the answer
+if row.PaidOn != nil {
+	invoice.PaidOn = new(row.PaidOn.Format(time.DateOnly))
+}
+```
+
+## Add a value to a choice
+
+A customer's status has three values. For a fourth, `lost`, change three places:
+
+1. In `customers.go`, add the constant `StatusLost`, and `lost` to each `enum` tag.
+2. In a new migration, replace the rule of the table. Postgres named it after the table and the column:
+
+```sql
+-- +goose Up
+ALTER TABLE customers
+    DROP CONSTRAINT customers_status_check,
+    ADD CONSTRAINT customers_status_check CHECK (status IN ('lead', 'active', 'former', 'lost'));
+```
+
+3. Run `null gen`.
+
+If you forget the migration, `TestEveryStatusCanBeSaved` fails.
+
 All modules share one set of type names, so call a type `CustomerPage`, not `Page`.
 
 ## Change and delete
 
-`PUT /api/customers/{id}` replaces everything that can be changed. So two people who edit the same customer could undo each other's work. To prevent that, each customer has a `version`, which grows with each change. An edit sends back the version that the user saw. If the customer has changed since, the answer is 409 with the code `customer_changed`, and nothing is saved.
+`PUT /api/customers/{id}` replaces everything that can be changed. Every field of `CustomerEdit` is required. If one could be left out, a browser tab from before your last deploy, which does not know a new field, would erase it.
+
+Two people who edit the same customer could also undo each other's work. To prevent that, each customer has a `version`, which grows with each change. An edit sends back the version that the user saw. If the customer has changed since, the answer is 409 with the code `customer_changed`, and nothing is saved.
 
 This takes a column, a field, and a condition in `UpdateCustomer`. Leave them out where it does no harm that the last change wins.
 
-`DELETE /api/customers/{id}` answers 204, without content. If data of another module still belongs to the customer, the answer is 409 with the code `customer_in_use`.
+`DELETE /api/customers/{id}` answers 204, without content. It does not look at the version, so it also deletes a customer that somebody has just changed. If data of another module still belongs to the customer, the answer is 409 with the code `customer_in_use`.
 
 ## Errors
 

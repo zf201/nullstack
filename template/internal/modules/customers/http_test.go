@@ -51,8 +51,12 @@ func TestHTTPRefusals(t *testing.T) {
 	api.Post("/api/customers", body{"name": "", "email": "ana@example.com"}).WantInvalid("name")
 	api.Post("/api/customers", body{"name": "Ana", "email": "ana"}).WantInvalid("email")
 	api.Put("/api/customers/"+uuid.NewString(), body{"name": "Ana", "email": "ana@example.com", "status": "friend", "notes": "", "version": 1}).WantInvalid("status")
-	// Such as an old browser tab, which does not know of a new field and would erase it.
-	api.Put("/api/customers/"+uuid.NewString(), body{"name": "Ana", "email": "ana@example.com", "status": "lead", "version": 1}).WantInvalid("notes")
+	// Every field is required, or an old browser tab, which does not know a new one,
+	// would erase it.
+	fields := reflect.TypeFor[customers.CustomerEdit]().NumField()
+	if p := api.Put("/api/customers/"+uuid.NewString(), body{}).Problem(422); len(p.Errors) != fields {
+		t.Errorf("errors of an empty edit = %+v, want one for each of the %d fields", p.Errors, fields)
+	}
 }
 
 // A new status needs its constant, the enum tags, and a migration for the CHECK.
