@@ -19,11 +19,7 @@ var shutdownTimeout = settings.ShutdownTimeout
 // Serve answers requests on listener until ctx ends. It then stops accepting and
 // waits for open requests to finish, cutting off those that take too long.
 func Serve(ctx context.Context, listener net.Listener, h http.Handler, l *slog.Logger) error {
-	srv := &http.Server{
-		Handler:           h,
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(l.Handler(), slog.LevelError),
-	}
+	srv := newServer(h, l)
 
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(listener) }()
@@ -46,6 +42,15 @@ func Serve(ctx context.Context, listener net.Listener, h http.Handler, l *slog.L
 		return srv.Close()
 	}
 	return err
+}
+
+func newServer(h http.Handler, l *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       2 * time.Minute, // between two requests on a connection
+		ErrorLog:          slog.NewLogLogger(l.Handler(), slog.LevelError),
+	}
 }
 
 // Health reports that the app is up and which version it runs.

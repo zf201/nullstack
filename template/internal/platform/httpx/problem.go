@@ -85,7 +85,9 @@ func init() {
 		return problemWith(status, message, details)
 	}
 	// Huma calls this one for input it refuses, which includes the errors of
-	// resolvers.
+	// resolvers. A resolver returns a *huma.ErrorDetail or an error of apperr for
+	// each field that is wrong. Any other error is logged, and the caller learns
+	// only that the request failed.
 	huma.NewErrorWithContext = func(ctx huma.Context, status int, message string, details ...error) huma.StatusError {
 		if status == http.StatusInternalServerError && message == cannotReadBody {
 			return newProblem(http.StatusBadRequest, message) // Huma blames the server

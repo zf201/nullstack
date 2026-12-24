@@ -20,8 +20,9 @@ type result struct {
 	err    error
 }
 
-// startSlowRequest serves a handler that takes d and returns once a request is inside it.
-func startSlowRequest(t *testing.T, ctx context.Context, l *slog.Logger, d time.Duration) (string, <-chan result, <-chan error) {
+// startRequest serves a handler that takes until finish is closed, and returns once
+// a request is inside it.
+func startRequest(t *testing.T, ctx context.Context, l *slog.Logger, finish <-chan struct{}) (string, <-chan result, <-chan error) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -32,7 +33,7 @@ func startSlowRequest(t *testing.T, ctx context.Context, l *slog.Logger, d time.
 	answered := make(chan result, 1)
 	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		close(started)
-		time.Sleep(d)
+		<-finish
 	})
 	go func() { served <- Serve(ctx, listener, h, l) }()
 	addr := listener.Addr().String()
@@ -57,15 +58,22 @@ func startSlowRequest(t *testing.T, ctx context.Context, l *slog.Logger, d time.
 func TestServeFinishesOpenRequests(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	addr, answered, served := startSlowRequest(t, ctx, discard, 300*time.Millisecond)
+	finish := make(chan struct{})
+	addr, answered, served := startRequest(t, ctx, discard, finish)
 
-	time.Sleep(50 * time.Millisecond)
 	cancel()
-	time.Sleep(50 * time.Millisecond)
-	if c, err := net.Dial("tcp", addr); err == nil {
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			break
+		}
 		c.Close()
-		t.Error("still accepting connections while stopping")
+		if time.Now().After(deadline) {
+			t.Error("still accepting connections while stopping")
+			break
+		}
 	}
+	close(finish)
 
 	if got := <-answered; got.err != nil || got.status != http.StatusOK {
 		t.Errorf("open request = %d, %v, want 200", got.status, got.err)
@@ -82,7 +90,9 @@ func TestServeCutsRequestsThatOutlastTheLimit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var logged bytes.Buffer
-	_, answered, served := startSlowRequest(t, ctx, slog.New(slog.NewTextHandler(&logged, nil)), time.Second)
+	finish := make(chan struct{})
+	defer close(finish)
+	_, answered, served := startRequest(t, ctx, slog.New(slog.NewTextHandler(&logged, nil)), finish)
 	cancel()
 
 	if got := <-answered; got.err == nil {
@@ -94,6 +104,14 @@ func TestServeCutsRequestsThatOutlastTheLimit(t *testing.T) {
 	}
 	if want := `level=WARN msg="requests cut off at shutdown"`; !strings.Contains(logged.String(), want) {
 		t.Errorf("log = %q, want %q", logged.String(), want)
+	}
+}
+
+// Without limits, clients that send nothing hold connections for good.
+func TestServerHasTimeLimits(t *testing.T) {
+	srv := newServer(http.NotFoundHandler(), discard)
+	if srv.ReadHeaderTimeout != 5*time.Second || srv.IdleTimeout != 2*time.Minute {
+		t.Errorf("ReadHeaderTimeout = %v, IdleTimeout = %v; want 5s and 2m", srv.ReadHeaderTimeout, srv.IdleTimeout)
 	}
 }
 
