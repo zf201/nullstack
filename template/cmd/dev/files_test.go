@@ -42,6 +42,15 @@ func TestFilesAreWrittenAtOnceOrNotAtAll(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(root, "new", "secret")); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("mode of a new file = %v, %v; want 0600", info.Mode(), err)
 	}
+	if err := writeNextTo(filepath.Join(root, "a", "b", "file"), nil, 0o644, func(string, string) error { return failure }); !errors.Is(err, failure) || isThere(filepath.Join(root, "a")) {
+		t.Errorf("error = %v; want no empty folders after it", err)
+	}
+	noLinks := func(string, string) error { return errors.ErrUnsupported }
+	for _, want := range []error{nil, fs.ErrExist} {
+		if err := linkOrCreate(noLinks, "", filepath.Join(root, "copy"), []byte("all"), 0o600); !errors.Is(err, want) || read(t, root, "copy") != "all" {
+			t.Errorf("without links: error = %v, want %v", err, want)
+		}
+	}
 	if left, _ := filepath.Glob(filepath.Join(root, ".*")); len(left) > 0 {
 		t.Errorf("left behind: %q", left)
 	}
