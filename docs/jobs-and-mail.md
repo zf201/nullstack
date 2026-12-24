@@ -103,7 +103,7 @@ null job run customers.created
 
 It runs the job at once and prints its mail and its error in this terminal. A job that is saved with data, such as this one, runs again with the data of the newest one. Without a kind, `null job run` lists the jobs. It works only in development.
 
-In a test, `testkit.RunJob(t, client, "customers.created")` does the same.
+In a test, `testkit.RunJob(t, client, "customers.created")` does the same. If a job saves other jobs, such as a daily one that orders a mail for each invoice, `testkit.WaitingJobs(t, pool, "invoices.overdue")` returns the data of those that wait: check that there is one for each, and that a second run adds none.
 
 ## Send mail
 
