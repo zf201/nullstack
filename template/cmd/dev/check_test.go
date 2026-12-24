@@ -66,3 +66,27 @@ func TestGofmt(t *testing.T) {
 		t.Errorf("failed = %d, %s; want the place of the error, and no fix that cannot work", failed, out)
 	}
 }
+
+func TestChecksOfWhatDidNotChangeAreSkipped(t *testing.T) {
+	names := func(c changes) (names []string) {
+		for _, s := range stepsFor(c) {
+			names = append(names, s.Name)
+		}
+		return names
+	}
+	all := []string{"go test", "go vet", "go lint", "gofmt", "web types", "web tests", "web lint", "web format"}
+	if got := names(everything); !slices.Equal(got, all) {
+		t.Errorf("steps for everything = %q, want %q", got, all)
+	}
+	if got, want := names(changes{}), []string{"go vet", "gofmt"}; !slices.Equal(got, want) {
+		t.Errorf("steps without changes = %q, want %q", got, want)
+	}
+}
+
+func TestEveryLinterStepNamesItsFix(t *testing.T) {
+	for _, s := range checkSteps(nil) {
+		if (s.Name == "go lint" || s.Name == "web lint" || s.Name == "web format") && s.Fix == "" {
+			t.Errorf("%s names no command that repairs it", s.Name)
+		}
+	}
+}

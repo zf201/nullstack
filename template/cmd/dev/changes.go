@@ -74,6 +74,14 @@ func findChanges(ctx context.Context) (changes, error) {
 			continue
 		}
 		owner, exact := ownerOf(file, packages)
+		if isGo && !inTestdata(file) {
+			// The boundary test reads packages without importing them.
+			for _, p := range packages {
+				if p.dir() == "internal/platform" {
+					direct[p.ImportPath] = true
+				}
+			}
+		}
 		if owner == "" || isGo && !exact && !inTestdata(file) {
 			allGo = true // such as go.mod, or a package that is gone
 			continue

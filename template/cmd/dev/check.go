@@ -17,16 +17,30 @@ import (
 	"example.com/app/internal/platform/testkit"
 )
 
+// golangciLint runs the linter of tools/go.mod on the Go code.
+const golangciLint = "go tool -modfile=tools/go.mod golangci-lint run"
+
 // checkSteps are the checks of the code. A new one is one more line. Those with
 // Dir web are skipped by --fast when nothing there changed.
 func checkSteps(goPackages []string) []Step {
 	return []Step{
 		{Name: "go test", Cmd: append([]string{"go", "test"}, goPackages...)},
 		{Name: "go vet", Cmd: []string{"go", "vet", "./..."}},
+		{Name: "go lint", Cmd: strings.Fields(golangciLint), Fix: golangciLint + " --fix"},
 		{Name: "gofmt", Run: gofmt},
 		{Name: "web types", Dir: "web", Cmd: []string{"node_modules/.bin/tsc", "--noEmit"}},
 		{Name: "web tests", Dir: "web", Cmd: []string{"node_modules/.bin/vitest", "run"}},
+		{Name: "web lint", Dir: "web", Cmd: []string{"node_modules/.bin/eslint", "--max-warnings=0", "."}, Fix: "npm run lint --prefix web -- --fix"},
+		{Name: "web format", Dir: "web", Cmd: []string{"node_modules/.bin/prettier", "--check", "."}, Fix: "npm run format --prefix web"},
 	}
+}
+
+// stepsFor are the checks that the changes call for.
+func stepsFor(c changes) []Step {
+	return slices.DeleteFunc(checkSteps(c.packages), func(s Step) bool {
+		onlyForGo := s.Name == "go test" || s.Name == "go lint"
+		return onlyForGo && len(c.packages) == 0 || s.Dir == "web" && !c.web
+	})
 }
 
 func check(ctx context.Context, t *tool, args []string) error {
@@ -46,9 +60,7 @@ func check(ctx context.Context, t *tool, args []string) error {
 	// First, because old generated files often explain the failures that follow.
 	total, failed := 1, RunSteps(ctx, t.out, []Step{generatedStep(compareGenerated)})
 
-	steps := slices.DeleteFunc(checkSteps(affected.packages), func(s Step) bool {
-		return s.Name == "go test" && len(affected.packages) == 0 || s.Dir == "web" && !affected.web
-	})
+	steps := stepsFor(affected)
 	age, err := packageAgeStep(ctx)
 	if err != nil {
 		return err
