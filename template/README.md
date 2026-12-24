@@ -10,14 +10,13 @@ You need [Go](https://go.dev/dl), [Node.js](https://nodejs.org/en/download), [Do
 go install github.com/zf201/nullstack/cli/cmd/null@latest
 ```
 
-Then, in this folder:
+Then, in this folder, after a `git clone` also `npm ci --prefix web`:
 
 ```sh
-npm ci --prefix web
 null dev
 ```
 
-It prints the address to open. In development everyone is signed in, and mail is printed in the terminal.
+It prints the address to open. A new database starts with the sample data of `db/seed.sql`. In development everyone is signed in, and mail is printed in the terminal.
 
 ## Check
 

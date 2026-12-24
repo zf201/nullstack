@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/db"
@@ -194,9 +197,25 @@ func TestResetAsksFirst(t *testing.T) {
 	}
 	for answer, want := range map[string]bool{"y\n": true, " YES \n": true, "n\n": false, "\n": false, "": false, "yikes\n": false} {
 		var out strings.Builder
-		if got := confirm(strings.NewReader(answer), &out, "Sure?"); got != want || !strings.Contains(out.String(), "Sure?") {
+		if got := confirm(t.Context(), strings.NewReader(answer), &out, "Sure?"); got != want || !strings.Contains(out.String(), "Sure?") {
 			t.Errorf("confirm(%q) = %t after %q, want %t", answer, got, out.String(), want)
 		}
+	}
+
+	// Ctrl+C ends the question, although nobody ever answers it.
+	never, end := io.Pipe()
+	defer end.Close()
+	ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer stop()
+	answered := make(chan bool, 1)
+	go func() { answered <- confirm(ctx, never, io.Discard, "Sure?") }()
+	select {
+	case got := <-answered:
+		if got {
+			t.Error("stopped, the question counts as answered with yes")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the question does not end with its context")
 	}
 
 	local, err := db.ParseLocal(url)
@@ -204,7 +223,7 @@ func TestResetAsksFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, stdout, stderr := runIn(t, t.TempDir(), "db", "reset", "--yes")
-	if said := "deleted the database " + local.Name + " on 127.0.0.1:" + local.Port + " and made it again\n"; code != 0 || !strings.HasPrefix(stdout, said) || !strings.Contains(stdout, "00001_base.sql") {
+	if said := "✓ deleted the database " + local.Name + " on 127.0.0.1:" + local.Port + " and made it again\n"; code != 0 || !strings.HasPrefix(stdout, said) || !strings.Contains(stdout, "00001_base.sql") {
 		t.Errorf("run = %d, %q, %q; want 0, %q and the migrations", code, stdout, stderr, said)
 	}
 	code, stdout, stderr = runIn(t, t.TempDir(), "db", "migrate")

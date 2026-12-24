@@ -1,51 +1,61 @@
+// What commands look like. The command null and every project have this same file,
+// because they cannot import each other: change both, a test compares them.
+
 package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"slices"
+	"strings"
 	"sync"
+	"syscall"
+	"time"
+	"unsafe"
 )
 
+// Only the sixteen colours whose look the terminal chooses, so that they can be
+// read on any background.
 const (
 	bold  = "\x1b[1m"
 	red   = "\x1b[31m"
 	green = "\x1b[32m"
 	amber = "\x1b[33m"
+	cyan  = "\x1b[36m" // what to type
 	faint = "\x1b[2m"
 	reset = "\x1b[0m"
 )
 
-// console is a standard output that several goroutines may use.
+// console is an output that several goroutines may use.
 type console struct {
 	w      io.Writer
 	color  bool
+	person bool   // somebody watches: there is a margin, and a line says what runs
 	closed func() // called when nobody reads the output any more; may be nil
 
-	mu sync.Mutex
+	mu     sync.Mutex
+	open   bool // the last line has no end yet
+	status string
 }
 
-func (c *console) Write(p []byte) (int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	n, err := c.w.Write(p)
-	if err != nil && c.closed != nil {
-		c.closed()
+// newConsole gives programs, logs and agents plain text. See https://no-color.org.
+func newConsole(f *os.File, closed func()) *console {
+	person := isTerminal(f) && os.Getenv("TERM") != "dumb" && !inCI()
+	return &console{w: f, person: person, color: person && os.Getenv("NO_COLOR") == "", closed: closed}
+}
+
+// columns is the width of the terminal, or 0 if there is none.
+func columns(w io.Writer) int {
+	var size struct{ rows, columns, x, y uint16 }
+	if c, ok := w.(*console); ok && c.person {
+		if f, ok := c.w.(*os.File); ok {
+			_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&size))) //nolint:gosec // only the system knows it
+		}
 	}
-	return n, err
-}
-
-// paint colours text if w is a console that shows colours.
-func paint(w io.Writer, style, text string) string {
-	if c, ok := w.(*console); ok && c.color {
-		return style + text + reset
-	}
-	return text
-}
-
-// colorful follows https://no-color.org.
-func colorful(f *os.File) bool {
-	return isTerminal(f) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+	return int(size.columns)
 }
 
 func isTerminal(f *os.File) bool {
@@ -57,44 +67,224 @@ func isTerminal(f *os.File) bool {
 	return err != nil || !os.SameFile(info, null)
 }
 
-// labelled returns a writer that puts name before every line.
-func (c *console) labelled(name string) *labelled {
-	return &labelled{console: c, label: paint(c, faint, name+" │") + " "}
+func inCI() bool {
+	v := os.Getenv("CI")
+	return v != "" && v != "false" && v != "0"
 }
 
-type labelled struct {
-	console *console
-	label   string
-
-	mu      sync.Mutex
-	partial []byte
-}
-
-// Write passes on whole lines only, so that those of two programs do not mix.
-func (l *labelled) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.partial = append(l.partial, p...)
-	end := bytes.LastIndexByte(l.partial, '\n') + 1
-	var lines []byte
-	for line := range bytes.Lines(l.partial[:end]) {
-		lines = append(append(lines, l.label...), line...)
+func (c *console) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.person {
+		return len(p), c.send(p)
 	}
-	l.partial = bytes.Clone(l.partial[end:])
-	if len(lines) > 0 {
-		if _, err := l.console.Write(lines); err != nil {
-			return 0, err
+	var out bytes.Buffer
+	c.clear(&out)
+	for line := range bytes.Lines(p) {
+		if !c.open && len(bytes.TrimSpace(line)) > 0 {
+			out.WriteString("  ")
+		}
+		out.Write(line)
+		c.open = !bytes.HasSuffix(line, []byte("\n"))
+	}
+	c.draw(&out)
+	return len(p), c.send(out.Bytes())
+}
+
+func (c *console) send(p []byte) error {
+	_, err := c.w.Write(p)
+	if err != nil && c.closed != nil {
+		c.closed()
+	}
+	return err
+}
+
+func (c *console) clear(out *bytes.Buffer) {
+	if c.status != "" && !c.open {
+		out.WriteString("\r\x1b[K")
+	}
+}
+
+// draw does not let the line wrap, because only one line is cleared.
+func (c *console) draw(out *bytes.Buffer) {
+	if c.status != "" && !c.open {
+		out.WriteString("\x1b[?7l  " + c.status + "\x1b[?7h")
+	}
+}
+
+func (c *console) setStatus(status string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out bytes.Buffer
+	c.clear(&out)
+	c.status = status
+	c.draw(&out)
+	_ = c.send(out.Bytes())
+}
+
+// watch shows below the output what runs, until done is called. It does nothing
+// if nobody watches, or while what is empty.
+func watch(w io.Writer, what func() string) (done func()) {
+	c, ok := w.(*console)
+	if !ok || !c.person {
+		return func() {}
+	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		defer c.setStatus("")
+		ticks := time.NewTicker(100 * time.Millisecond)
+		defer ticks.Stop()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-ticks.C:
+				if text := what(); text != "" {
+					frames := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+					c.setStatus(paint(c, cyan, string(frames[i%len(frames)])) + " " + text)
+				}
+			}
+		}
+	}()
+	return func() { close(stop); <-stopped }
+}
+
+// slowAfter is when a command says in a log that it still works.
+const slowAfter = 20 * time.Second
+
+// during is watch for one thing, such as "building the linter". Where nobody
+// watches, it says so once if that takes long.
+func during(w io.Writer, what string) (done func()) {
+	start := time.Now()
+	hide := watch(w, func() string { return what + paint(w, faint, "  "+seconds(time.Since(start))) })
+	if c, ok := w.(*console); ok && c.person {
+		return hide
+	}
+	slow := time.AfterFunc(slowAfter, func() { fmt.Fprintln(w, "… still "+what) })
+	return func() { slow.Stop() }
+}
+
+func seconds(d time.Duration) string { return fmt.Sprintf("%.0f s", d.Seconds()) }
+
+// paint colours text if w is a console that shows colours.
+func paint(w io.Writer, style, text string) string {
+	if c, ok := w.(*console); ok && c.color {
+		return style + text + reset
+	}
+	return text
+}
+
+// mark says how serious a finding is.
+type mark string
+
+const (
+	fine      mark = "✓"
+	warn      mark = "!"
+	problem   mark = "✗"
+	unchecked mark = "–" // something else has to be repaired first
+)
+
+func (m mark) on(w io.Writer) string {
+	return paint(w, map[mark]string{fine: green, warn: amber, problem: red, unchecked: faint}[m], string(m))
+}
+
+// finding is what a look at one thing led to, or one step of a command.
+type finding struct {
+	mark mark
+	what string
+	text string // may have several lines
+	fix  string // a command, a link or what to do; may be empty
+}
+
+// finished is a step that took a while. Its time is in a column if w has room.
+func finished(w io.Writer, what, text string, since time.Time) finding {
+	width := 46
+	if c := columns(w); c > 0 && c < 80 {
+		width = 0
+	}
+	return finding{mark: fine, what: what, text: fmt.Sprintf("%-*s %5.1f s", width, text, time.Since(since).Seconds())}
+}
+
+// write is the only place that knows how findings look.
+func (f finding) write(w io.Writer) {
+	const width = len("generated files")
+	next := "\n" + strings.Repeat(" ", width+4)
+	text := strings.ReplaceAll(f.text, "\n", next)
+	if f.fix != "" {
+		text += next + paint(w, amber, "fix: "+f.fix)
+	}
+	fmt.Fprintf(w, "%s %-*s  %s\n", f.mark.on(w), width, f.what, text)
+}
+
+// word starts a sentence, unlike a path or the name of a command.
+var word = regexp.MustCompile(`^[a-z]+ `)
+
+// complain says why a command failed. Logs get the message as it is.
+func complain(w io.Writer, message string) {
+	message = strings.TrimRight(message, "\n")
+	if c, ok := w.(*console); ok && c.person {
+		first, rest, more := strings.Cut(message, "\n")
+		if word.MatchString(first) && !strings.HasPrefix(first, "null ") {
+			first = strings.ToUpper(first[:1]) + first[1:]
+		}
+		message = paint(w, red, string(problem)+" "+first)
+		if more {
+			message += "\n  " + strings.ReplaceAll(rest, "\n", "\n  ")
 		}
 	}
-	return len(p), nil
+	fmt.Fprintln(w, message)
 }
 
-// flush writes a last line that has no end.
-func (l *labelled) flush() {
-	l.mu.Lock()
-	unfinished := len(l.partial) > 0
-	l.mu.Unlock()
-	if unfinished {
-		_, _ = l.Write([]byte("\n"))
+// entry is a command in a list of them.
+type entry struct{ group, name, summary string }
+
+func overview(w io.Writer, entries []entry) {
+	group := ""
+	for _, e := range entries {
+		if e.group != group {
+			if group != "" {
+				fmt.Fprintln(w)
+			}
+			group = e.group
+			fmt.Fprintln(w, paint(w, bold, group))
+		}
+		fmt.Fprintf(w, "  %s %s\n", paint(w, cyan, fmt.Sprintf("%-22s", e.name)), e.summary)
 	}
+}
+
+// writeHelp is the help of one command.
+func writeHelp(w io.Writer, name, summary, help string) {
+	fmt.Fprintf(w, "%s   %s\n\n%s\n", paint(w, cyan, name), summary, strings.TrimSpace(help))
+}
+
+// suggestion names the command that was probably meant.
+func suggestion(name string, names []string) string {
+	distance := func(other string) int { return editDistance(name, other) }
+	best := slices.MinFunc(names, func(a, b string) int { return distance(a) - distance(b) })
+	if distance(best) > min(2, len(name)/2) {
+		return "see: null help"
+	}
+	return "did you mean null " + best + "?"
+}
+
+// editDistance counts the letters to add, remove or replace to get from a to b.
+func editDistance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := range len(a) {
+		diagonal := row[0]
+		row[0] = i + 1
+		for j := range len(b) {
+			replace := diagonal
+			if a[i] != b[j] {
+				replace++
+			}
+			diagonal = row[j+1]
+			row[j+1] = min(replace, row[j]+1, row[j+1]+1)
+		}
+	}
+	return row[len(b)]
 }

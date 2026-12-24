@@ -360,6 +360,12 @@ func (m *module) edits() (edits []change, err error) {
 	if err := errors.Join(edit(appFile, app), edit(webApp, routes), edit(webNav, nav)); err != nil {
 		return nil, err
 	}
+	if isFile(seedFile) {
+		samples, err := newFile{seedFile, "seed.sql", m}.render()
+		if err := errors.Join(err, edit(seedFile, func(s string) (string, error) { return s + string(samples), nil })); err != nil {
+			return nil, err
+		}
+	}
 	if p := m.Parent; p != nil && !p.hasNames {
 		err = errors.Join(
 			edit("internal/modules/"+p.Package+"/queries.sql", func(s string) (string, error) { return s + p.namesQuery(), nil }),

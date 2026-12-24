@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"text/template"
+
+	"github.com/google/uuid"
 )
 
 // The templates of null make module. They are the example, customers, with other
@@ -24,7 +26,8 @@ import (
 //go:embed module
 var moduleTemplates embed.FS
 
-const moduleExample = `null make module projects --fields "title:string status:open|active|done due:date? total:money notes:text?" --belongs-to customers`
+const moduleExample = `null make module projects --belongs-to customers \
+    --fields "title:string status:open|done due:date? total:money"`
 
 // module is what the templates know. A name is there in each spelling: order lines
 // are the table order_lines, the package orderlines and the type OrderLine.
@@ -92,8 +95,9 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 		if err := nodeModules(); err != nil {
 			return err
 		}
-		fmt.Fprintln(t.out, "… writing and compiling it in a copy of the project")
+		done := during(t.out, "writing and compiling it in a copy of the project")
 		changes, err := m.try(ctx, files, edits)
+		done()
 		if err != nil {
 			return fmt.Errorf("%w\nNothing was changed. If the errors are in new files, a name probably means something else\nthere already: try another name for the field or the module, or another --singular", err)
 		}
@@ -102,11 +106,11 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 		}
 	}
 	for _, f := range files {
-		fmt.Fprintln(t.out, "new     ", f.path)
+		fmt.Fprintln(t.out, paint(t.out, green, "new     "), f.path)
 	}
 	edited := ""
 	for _, e := range edits {
-		fmt.Fprintln(t.out, "changed ", e.path)
+		fmt.Fprintln(t.out, paint(t.out, amber, "changed "), e.path)
 		edited += " " + e.path
 	}
 	fmt.Fprintf(t.out, "\nOne of them is %s %s. If that is wrong, use --singular.\n", article(m.One), m.One)
@@ -114,7 +118,13 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 		fmt.Fprintln(t.out, "Nothing was written. null gen will also change the generated files.")
 		return nil
 	}
-	fmt.Fprintf(t.out, "To take it back, if you had committed before:\n  git restore%s\n  rm -r %s\n  null gen\n", edited, strings.Join(m.newPaths(files), " "))
+	fmt.Fprintln(t.out, "To take it back, if you had committed before:")
+	for _, command := range []string{"git restore" + edited, "rm -r " + strings.Join(m.newPaths(files), " "), "null gen"} {
+		fmt.Fprintln(t.out, " ", paint(t.out, cyan, command))
+	}
+	if isFile(seedFile) {
+		fmt.Fprintf(t.out, "Its samples are at the end of %s: make them yours, and add them with: %s\n", seedFile, paint(t.out, cyan, "null db seed"))
+	}
 	fmt.Fprintf(t.out, "Next: null check, and look at /%s while null dev runs. Then write its rules, in\n%s, each with a test.\n", m.Path, files[0].path)
 	return nil
 }
@@ -173,6 +183,7 @@ func newModule(name, singular, fields string, above *parent) (*module, error) {
 	if i < 0 {
 		return nil, errors.New("one field must be a string that is not optional: it names the record in lists and links")
 	}
+	m.Fields[i].names = m.Fields[i].replacer(m.Package, "One") // by which the web tests find it
 	m.Label = m.Fields[i]
 	return m, nil
 }
@@ -283,7 +294,7 @@ func (m *module) newPaths(files []newFile) []string {
 
 func (f newFile) render() ([]byte, error) {
 	name := f.template + ".tmpl"
-	functions := template.FuncMap{"join": strings.Join, "a": func(word string) string { return article(word) + " " + word }}
+	functions := template.FuncMap{"join": strings.Join, "newID": uuid.NewString, "a": func(word string) string { return article(word) + " " + word }}
 	parsed, err := template.New(name).Delims("[[", "]]").Funcs(functions).ParseFS(moduleTemplates, "module/"+name)
 	if err != nil {
 		return nil, err
@@ -577,6 +588,11 @@ func (m *module) SearchedToo() []field {
 func (m *module) Longest() []field {
 	return only(m.Fields, func(f field) bool { return f.Kind == "text" || f.Kind == "text?" })
 }
+
+// Samples are numbered from 0. The last one lacks what may be empty.
+func (m *module) Samples() []int { return []int{0, 1, 2} }
+
+func (m *module) LabelSample(n int) string { return "'" + ordinals[n] + " " + m.One + "'" }
 
 func (m *module) LabelLocal() string { return m.Label.Local() }
 

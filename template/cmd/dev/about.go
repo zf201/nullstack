@@ -182,7 +182,7 @@ func moduleNames() (names []string, err error) {
 func (p projectFacts) write(w io.Writer) error {
 	table := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
 	row := func(name, value string) { fmt.Fprintf(table, "  %s\t%s\n", name, value) }
-	heading := func(name string) { fmt.Fprintf(table, "\n%s\n", name) }
+	heading := func(name string) { fmt.Fprintf(table, "\n%s\n", paint(w, bold, name)) }
 	orUnknown := func(s *string) string {
 		if s == nil {
 			return "unknown"
@@ -196,7 +196,7 @@ func (p projectFacts) write(w io.Writer) error {
 		return strings.Join(names, ", ")
 	}
 
-	fmt.Fprintln(table, p.Name)
+	fmt.Fprintln(table, paint(w, bold, p.Name))
 	row("module", p.Module)
 	row("nullstack", p.MadeFrom)
 	row("environment", p.Environment)

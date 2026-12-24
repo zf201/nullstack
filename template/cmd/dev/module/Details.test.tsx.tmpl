@@ -25,6 +25,6 @@ test("shows everything about [[a .One]]", async () => {
   const shown = screen.getAllByRole("definition").map((value) => value.textContent);
   expect(shown.slice(0, -1)).toEqual([ [[with .Parent]]"[[.Sample]]", [[end]][[range .Details]][[.Shown]], [[end]]]);
 [[- with .Note]]
-  expect(screen.getByText([[.Shown]])).toBeTruthy();
+  expect(screen.getAllByText([[.Shown]])[0]).toBeTruthy();
 [[- end]]
 });

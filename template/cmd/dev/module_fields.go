@@ -10,8 +10,9 @@ import (
 )
 
 // fieldKind is what null make module knows of one kind of field, in every layer. In
-// the texts, col, json, Go and local after a $ are the names of the field, and pkg is
-// the package of the module.
+// the texts, col, json and Go after a $ are the names of the field, and pkg is the
+// package of the module. text and mail are samples for the web tests, others for each
+// field, so that a page that shows the wrong one is noticed.
 type fieldKind struct {
 	sql      string // of the column, after its name
 	goType   string // in the API; the generated queries know that of the column
@@ -45,7 +46,7 @@ var fieldKinds = map[string]fieldKind{
 		sql: "text NOT NULL CHECK (char_length($col) BETWEEN 1 AND 254)", goType: "string", tag: `format:"email" maxLength:"254"`,
 		clean: `text.Email("$json", in.$Go)`, control: `<Input {...form.field("$json")} type="email" maxLength={254} />`,
 		show: "<Link email={$it.$json} />", column: `, muted: true, hideBelow: "sm"`,
-		one: `"ana@example.com"`, other: `"eva@example.com"`, sqlOne: "'ana@example.com'", typed: "ana@example.com", shown: `"ana@example.com"`,
+		one: `"ana@example.com"`, other: `"eva@example.com"`, sqlOne: "'ana@example.com'", typed: "$mail@example.com", tsOne: `"$mail@example.com"`, shown: `"$mail@example.com"`,
 		badInput: `"ana"`, badJSON: `"ana"`, badSQL: []string{"$col = ''", "$col = repeat('a', 255)"},
 	},
 	"int": {
@@ -77,7 +78,7 @@ func shortText(most int, clean, control, column string) fieldKind {
 	return fieldKind{
 		sql: fmt.Sprintf("text NOT NULL CHECK (char_length($col) BETWEEN 1 AND %d)", most), goType: "string", tag: fmt.Sprintf(`minLength:"1" maxLength:"%d"`, most),
 		clean: clean, control: fmt.Sprintf(`%s {...form.field("$json")} maxLength={%d} />`, control, most), column: column,
-		one: `"One"`, other: `"Other"`, sqlOne: "'One'", typed: "One", shown: `"One"`,
+		one: `"One"`, other: `"Other"`, sqlOne: "'One'", typed: "$text", tsOne: `"$text"`, shown: `"$text"`,
 		badInput: fmt.Sprintf(`strings.Repeat("š", %d)`, most+1), badJSON: `""`, badSQL: []string{"$col = ''", fmt.Sprintf("$col = repeat('š', %d)", most+1)},
 	}
 }
@@ -185,10 +186,14 @@ func parseFields(pkg, text string) (fields []field, err error) {
 				f.fieldKind = kind.orEmpty()
 			}
 		}
-		f.names = strings.NewReplacer("$col", f.Column, "$json", f.JSON, "$Go", f.Go, "$label", f.Label, "$pkg", pkg)
+		f.names = f.replacer(pkg, f.Label)
 		fields = append(fields, f)
 	}
 	return fields, nil
+}
+
+func (f field) replacer(pkg, text string) *strings.Replacer {
+	return strings.NewReplacer("$col", f.Column, "$json", f.JSON, "$Go", f.Go, "$label", f.Label, "$pkg", pkg, "$text", text, "$mail", strings.ToLower(f.JSON))
 }
 
 func parseChoices(f field, text string) (choices []choice, err error) {
@@ -330,11 +335,11 @@ func (f field) Cell(record string) string {
 func (f field) One() string       { return f.names.Replace(f.one) }
 func (f field) Other() string     { return f.names.Replace(f.other) }
 func (f field) Empty() string     { return f.empty }
-func (f field) Shown() string     { return f.shown }
+func (f field) Shown() string     { return f.names.Replace(f.shown) }
 func (f field) JSONOne() string   { return or(f.jsonOne, f.one) }
 func (f field) JSONOther() string { return or(f.jsonOther, f.other) }
-func (f field) TSOne() string     { return or(f.tsOne, f.one) }
-func (f field) Typed() string     { return f.typed }
+func (f field) TSOne() string     { return f.names.Replace(or(f.tsOne, f.one)) }
+func (f field) Typed() string     { return f.names.Replace(f.typed) }
 func (f field) BadInput() string  { return f.badInput }
 func (f field) BadJSON() string   { return f.badJSON }
 func (f field) BadSQL() (changes []string) {
@@ -342,6 +347,33 @@ func (f field) BadSQL() (changes []string) {
 		changes = append(changes, f.names.Replace(change))
 	}
 	return changes
+}
+
+var ordinals = []string{"First", "Second", "Third"}
+
+// Sample is a value in SQL for db/seed.sql.
+func (f field) Sample(n int) string {
+	switch {
+	case f.empty == "nil" && n == 2:
+		return "NULL"
+	case f.empty != "" && f.empty != "nil" && n == 2:
+		return "''"
+	case f.Choices != nil:
+		return "'" + f.Choices[min(n, len(f.Choices)-1)].Value + "'"
+	}
+	switch strings.TrimSuffix(f.Kind, "?") {
+	case "email":
+		return "'" + strings.ToLower(ordinals[n]) + "@example.com'"
+	case "int":
+		return fmt.Sprint(5 * (n + 1))
+	case "money":
+		return fmt.Sprint(12500 * (n + 1))
+	case "bool":
+		return fmt.Sprint(n == 1)
+	case "date":
+		return fmt.Sprintf("current_date + %d", 7*(n+1))
+	}
+	return "'" + ordinals[n] + " " + strings.ToLower(f.Label) + "'"
 }
 
 // Wanted is a value of its own for a field that is searched.

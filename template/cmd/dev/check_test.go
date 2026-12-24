@@ -46,7 +46,7 @@ func TestGofmt(t *testing.T) {
 	run := func() (failed int, out string) {
 		var b strings.Builder
 		only := slices.DeleteFunc(checkSteps(nil), func(s Step) bool { return s.Name != "gofmt" })
-		failed = RunSteps(t.Context(), &b, only)
+		failed, _ = RunSteps(t.Context(), &b, only)
 		return failed, b.String()
 	}
 	write(t, root, "good.go", "package a\n")
@@ -75,12 +75,24 @@ func TestChecksOfWhatDidNotChangeAreSkipped(t *testing.T) {
 		}
 		return names
 	}
-	all := []string{"go test", "go vet", "go lint", "gofmt", "web types", "web tests", "web lint", "web format", "web build"}
+	all := []string{"go build", "gofmt", "web types", "go vet", "generated files", "go test", "go lint", "web tests", "web lint", "web format", "web build"}
 	if got := names(everything); !slices.Equal(got, all) {
 		t.Errorf("steps for everything = %q, want %q", got, all)
 	}
-	if got, want := names(changes{}), []string{"go vet", "gofmt"}; !slices.Equal(got, want) {
+	if got, want := names(changes{}), []string{"go build", "gofmt", "go vet", "generated files"}; !slices.Equal(got, want) {
 		t.Errorf("steps without changes = %q, want %q", got, want)
+	}
+}
+
+func TestOnlyGoChecksNeedTheBuild(t *testing.T) {
+	var needy []string
+	for _, s := range checkSteps(nil) {
+		if s.NeedsBuild {
+			needy = append(needy, s.Name)
+		}
+	}
+	if want := []string{"go vet", "generated files", "go test", "go lint"}; !slices.Equal(needy, want) {
+		t.Errorf("a broken build leaves out %q, want %q", needy, want)
 	}
 }
 
@@ -98,7 +110,7 @@ func TestWebBuildGoesToATemporaryFolder(t *testing.T) {
 		}
 		var b strings.Builder
 		only := slices.DeleteFunc(checkSteps(nil), func(s Step) bool { return s.Name != "web build" })
-		failed = RunSteps(t.Context(), &b, only)
+		failed, _ = RunSteps(t.Context(), &b, only)
 		return failed, b.String()
 	}
 
@@ -134,6 +146,20 @@ func TestLintFixesSayWhatTheyCanDo(t *testing.T) {
 	for _, s := range checkSteps(nil) {
 		if strings.HasSuffix(s.Name, " lint") && (!strings.Contains(s.Fix, "what each message above says") || !strings.Contains(s.Fix, "only some")) {
 			t.Errorf("%s: fix = %q, want the messages first, and that --fix repairs only some", s.Name, s.Fix)
+		}
+	}
+}
+
+// The main branch does not say in CI what is new, so all packages are checked.
+func TestPackageAgeInCI(t *testing.T) {
+	project := repository(t, "app")
+	write(t, project, "web/package-lock.json", "{}")
+	git(t, project, "add", "-A")
+	git(t, project, "commit", "-q", "-m", "one")
+	for ci, want := range map[string]int{"": 0, "true": 1} {
+		t.Setenv("CI", ci)
+		if steps, err := packageAgeStep(t.Context()); err != nil || len(steps) != want {
+			t.Errorf("CI=%s: %d steps, %v; want %d", ci, len(steps), err, want)
 		}
 	}
 }

@@ -55,14 +55,14 @@ web/src/test/            helpers for web tests
 
 1. Look for something to reuse: `internal/platform`, the other modules,
    `web/src/ui/README.md`. Extend it rather than write it again.
-2. Migration in `db/migrations`, SQL in the module's `queries.sql`, `null gen`.
+2. Migration in `db/migrations`, SQL in the module's `queries.sql`, samples in
+   `db/seed.sql`, `null gen`.
 3. Service with its tests, then `http.go` with its tests.
 4. `null gen` again, then the web with the generated client, and its tests.
 5. `null check`. Then try the change in the running app.
 
-A new module: commit, then `null make module projects --fields "title:string
-status:open|done due:date?" --belongs-to customers`. It writes and connects all of
-this, with tests. Then add its rules; those about the input go in `clean`.
+A new module: commit, then `null make module projects --fields "title:string due:date?"
+--belongs-to customers` does all of this. Then add its rules, those of the input in `clean`.
 
 ## Recipes
 

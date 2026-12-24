@@ -70,11 +70,14 @@ func build(root string, signals <-chan os.Signal) (binary string, stopped os.Sig
 	// Interrupted, Go leaves its work folder behind, so it gets the one that is
 	// removed here.
 	cmd.Env = append(cmd.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "GOTMPDIR="+work)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr // standard output is the command's
+	said := &goOutput{w: newConsole(os.Stderr, nil), begin: time.Now()} // standard output is the command's
+	cmd.Stdout, cmd.Stderr = said, said
+	hide := watch(said.w, said.status)
 	// Interrupted, Go stops what it started before it ends.
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
+		hide()
 		return "", nil, err
 	}
 	done := make(chan error, 1)
@@ -83,8 +86,11 @@ func build(root string, signals <-chan os.Signal) (binary string, stopped os.Sig
 	case stopped = <-signals:
 		cancel()
 		<-done
+		hide()
 		return "", stopped, nil
 	case err := <-done:
+		hide()
+		said.report()
 		// Go can end by the same signal before null has seen it.
 		select {
 		case stopped = <-signals:

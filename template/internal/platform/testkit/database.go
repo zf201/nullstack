@@ -132,11 +132,12 @@ func templateName(t testing.TB) string {
 }
 
 // dropOldTemplates removes templates of earlier migrations. One that is in use
-// cannot be dropped, and stays.
+// stays: Postgres would wait five seconds for it, and with it every other test.
 func dropOldTemplates(t testing.TB, conn *pgx.Conn, keep ...string) {
 	t.Helper()
 	rows, _ := conn.Query(context.Background(),
-		"SELECT datname FROM pg_database WHERE starts_with(datname, $1) AND datname <> ALL($2)", templatePrefix, keep)
+		`SELECT datname FROM pg_database WHERE starts_with(datname, $1) AND datname <> ALL($2)
+			AND NOT EXISTS (SELECT FROM pg_stat_activity AS used WHERE used.datname = pg_database.datname)`, templatePrefix, keep)
 	old, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		t.Fatalf("list old templates: %v", err)

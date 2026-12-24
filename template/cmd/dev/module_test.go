@@ -10,13 +10,27 @@ import (
 // The CI of the template makes modules in a new project and runs null check. These
 // tests are about what comes before. Their names are ones that no project has.
 
-// moduleProject is a copy of this project to make modules in.
+const moduleApp = `package main
+
+import (
+	"errors"
+
+	"github.com/ana/shop/internal/platform/httpx"
+)
+
+func addModules(api *httpx.API, p parts) {
+}
+`
+
+// moduleProject is as much of a project as a module is connected to. It is no copy of
+// this one, or Go would run all tests here again after each change of any file.
 func moduleProject(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := copyProject("../..", root); err != nil {
-		t.Fatal(err)
-	}
+	write(t, root, appFile, moduleApp)
+	write(t, root, webNav, "export const nav = [\n];\n")
+	write(t, root, webApp, "import { NotFoundPage } from \"./pages/NotFoundPage\";\n  <Route default component={NotFoundPage} />\n")
+	write(t, root, seedFile, "-- samples\n")
 	return root
 }
 
@@ -67,7 +81,7 @@ func TestMakeModuleDryRun(t *testing.T) {
 	}
 	for _, want := range []string{
 		"internal/modules/sprocketorders/service.go", "_sprocket_orders.sql", "features/sprocket-orders/SprocketOrderList.tsx", "features/sprocket-orders/StateBadge.tsx",
-		"changed  " + appFile, "One of them is a sprocket order",
+		"changed  " + appFile, "changed  " + seedFile, "One of them is a sprocket order",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output lacks %s: %s", want, stdout)
@@ -84,17 +98,7 @@ func TestModuleIsConnected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := m.connect(`package main
-
-import (
-	"errors"
-
-	"github.com/ana/shop/internal/platform/httpx"
-)
-
-func addModules(api *httpx.API, p parts) {
-}
-`)
+	got, err := m.connect(moduleApp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,14 +113,11 @@ func addModules(api *httpx.API, p parts) {
 	if _, err := m.connect("package main"); err == nil || !strings.Contains(err.Error(), "no function addModules") {
 		t.Errorf("error = %v; want what is missing", err)
 	}
-	app := read(t, "../..", appFile)
 	for route, isKnown := range map[string]bool{
 		"<Route default component={NotFoundPage} />": true, "<Route component={NotFoundPage} default />": true, "<Route path=\"/\" component={Start} />": false,
 	} {
-		root := t.TempDir()
+		root := moduleProject(t)
 		t.Chdir(root)
-		write(t, root, appFile, app)
-		write(t, root, webNav, "export const nav = [\n];\n")
 		write(t, root, webApp, "import { NotFoundPage } from \"./pages/NotFoundPage\";\n  "+route+"\n")
 		if _, err := m.edits(); isKnown != (err == nil) || err != nil && !strings.Contains(err.Error(), "component={NotFoundPage}") {
 			t.Errorf("%s: error = %v", route, err)

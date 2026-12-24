@@ -183,9 +183,9 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		"broken .env": {func(t *testing.T, h healthy) { write(t, h.root, ".env", h.env+"s3cret\n") },
 			"✗ .env ", []string{"line 8 is not NAME=value", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"broken .env is one problem": {func(t *testing.T, h healthy) { write(t, h.root, ".env", h.env+"s3cret\n") },
-			"- database ", []string{"because the settings are not right"}, 1},
+			"– database ", []string{"because the settings are not right"}, 1},
 		"no DATABASE_URL": {func(t *testing.T, h healthy) { h.setting(t, "DATABASE_URL", "") },
-			"- database ", []string{"because the settings are not right"}, 1},
+			"– database ", []string{"because the settings are not right"}, 1},
 		"wrong setting of the environment": {func(t *testing.T, h healthy) { t.Setenv("ENV", "s3cret") },
 			"✗ .env ", []string{"ENV must be", "The environment wins over .env for ENV", "fix: unset ENV\n"}, 1},
 		"line that is no setting": {func(t *testing.T, h healthy) {
@@ -294,15 +294,15 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 			"✗ web packages ", []string{"cannot be compared", "fix: npm ci --prefix web"}, 1},
 
 		"generators not built": {func(t *testing.T, h healthy) { program(t, h.bin, "env", "[ $3 != tool ]") },
-			"- generated files ", []string{"not built yet", "fix: null gen"}, 0},
+			"– generated files ", []string{"not built yet", "fix: null gen"}, 0},
 		"modules not downloaded": {func(t *testing.T, h healthy) {
 			program(t, h.bin, "env", `[ $3 != list ] || { echo internal/goarch
 echo 'go: downloading example.com/lib v1.2.3' >&2
 echo 'cmd/app/app.go:3:2: example.com/lib@v1.2.3: module lookup disabled by GOPROXY=off' >&2; exit 1; }`)
-		}, "- generated files ", []string{"the Go modules are not downloaded yet\n", "fix: go mod download\n"}, 0},
+		}, "– generated files ", []string{"the Go modules are not downloaded yet\n", "fix: go mod download\n"}, 0},
 		"import that leads nowhere": {func(t *testing.T, h healthy) {
 			program(t, h.bin, "env", "[ $3 != list ] || { echo internal/goarch; echo 'cmd/app/app.go:3:2: no required module' >&2; exit 1; }")
-		}, "- generated files ", []string{"cannot load the app: cmd/app/app.go:3:2: no required module\n"}, 0},
+		}, "– generated files ", []string{"cannot load the app: cmd/app/app.go:3:2: no required module\n"}, 0},
 		"old generated file": {func(t *testing.T, h healthy) {
 			write(t, h.root, "api/openapi.json", "old")
 			generatedKinds = []generator{{"document", func(_ context.Context, fresh string) error {

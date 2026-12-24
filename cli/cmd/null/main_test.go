@@ -31,6 +31,9 @@ func TestMain(m *testing.M) {
 // stage makes something happen between the build and the command taking over, or
 // after an update.
 func stage() {
+	if limit, err := time.ParseDuration(os.Getenv("NPM_LIMIT")); err == nil {
+		npmLimit = limit
+	}
 	switch {
 	case os.Getenv("SIGNAL_AFTER_UPDATE") != "":
 		afterUpdate = func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }
@@ -265,7 +268,7 @@ func TestOutsideAProject(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{nil, {"help"}, {"--help"}, {"-h"}} {
 		code, stdout, stderr := finish(t, null(t, dir, args...))
-		if code != 0 || !strings.Contains(stdout, "null check") || stderr != "" {
+		if code != 0 || !strings.Contains(stdout, "null new shop") || stderr != "" {
 			t.Errorf("null %v = %d, %q, %q; want 0 and the help", args, code, stdout, stderr)
 		}
 	}

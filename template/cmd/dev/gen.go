@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 // generator makes one kind of generated file. It writes to a folder fresh, laid
@@ -45,17 +44,15 @@ func gen(ctx context.Context, t *tool, _ []string) error {
 
 	changed := 0
 	for _, kind := range generatedKinds {
-		slow := time.AfterFunc(slowAfter, func() {
-			fmt.Fprintf(t.out, "… still generating the %s; the first time builds the tools, which takes minutes\n", kind.name)
-		})
+		done := during(t.out, "generating "+kind.name+"; "+firstTime)
 		err := kind.make(ctx, fresh)
-		slow.Stop()
+		done()
 		if err != nil {
 			return fmt.Errorf("%s: %w", kind.name, err)
 		}
 		files, err := apply(".", fresh, []generator{kind})
 		for _, file := range files {
-			fmt.Fprintln(t.out, file)
+			fmt.Fprintln(t.out, fine.on(t.out), file)
 		}
 		if err != nil {
 			return err
@@ -70,13 +67,13 @@ func gen(ctx context.Context, t *tool, _ []string) error {
 
 // generatedStep fails if stale returns anything.
 func generatedStep(stale func(context.Context) ([]string, error)) Step {
-	return Step{Name: "generated files", Fix: "null gen", Run: func(ctx context.Context, w io.Writer) error {
+	return Step{Name: "generated files", NeedsBuild: true, Slow: firstTime, Run: func(ctx context.Context, w io.Writer) error {
 		lines, err := stale(ctx)
 		for _, line := range lines {
 			fmt.Fprintln(w, line)
 		}
 		if err == nil && len(lines) > 0 {
-			err = errors.New("generated files must be as null gen writes them")
+			err = fixable{errors.New("generated files must be as null gen writes them"), "null gen"}
 		}
 		return err
 	}}

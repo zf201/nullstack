@@ -7,7 +7,7 @@ To start a project, on macOS or Linux with Go, Node.js and Docker with Compose:
 ```sh
 go install github.com/zf201/nullstack/cli/cmd/null@latest
 null new shop --module github.com/you/shop
-cd shop && npm ci --prefix web
+cd shop
 nohup null dev &
 ```
 

@@ -84,7 +84,7 @@ One rule has no check yet: **a module does not write SQL for the tables of anoth
 
 [`null make module`](commands.md#null-make-module) writes one through every layer, connects it and runs `null gen`. Then it is your code, and you add its rules.
 
-By hand, copy the layout of `internal/modules/customers`, make its service in `addModules` in `cmd/app/app.go`, and add its jobs and its operations there. A test fails if you forget it. `null gen` finds the `queries.sql` of every module by itself.
+By hand, copy the layout of `internal/modules/customers`, make its service in `addModules` in `cmd/app/app.go`, and add its jobs and its operations there. A test fails if you forget it. `null gen` finds the `queries.sql` of every module by itself. Add a few rows to `db/seed.sql`, so that a new database has [something to look at](commands.md#null-db-seed).
 
 ## Remove the example
 
@@ -98,8 +98,8 @@ rm -r internal/modules/customers web/src/features/customers web/src/pages/Custom
 rm web/src/App.customers.test.tsx cmd/app/customers_test.go db/migrations/*customer*.sql
 ```
 
-3. Delete the lines about customers in `cmd/app/app.go`, `web/src/App.tsx` and `web/src/nav.ts`. The address `/` then leads to the first page in `nav.ts`.
-4. `web/src/pages/dev/OrderForm.tsx`, the form shown on the page Components, searches customers. Let it search your module: replace `listCustomers`, and return `id` and `name` of each record. Its test has a customer, too.
+3. Delete the samples of the customers in `db/seed.sql`, and the lines about customers in `cmd/app/app.go`, `web/src/App.tsx` and `web/src/nav.ts`. The address `/` then leads to the first page in `nav.ts`.
+4. `web/src/pages/dev/OrderForm.tsx`, the form shown on the page Components, searches customers. Let it search your module: replace `listCustomers`, and return `id` and `name` of each record. Without an email in your module, take out `itemHint` too. The customer `eva` in its test needs the fields of your records, such as `title` instead of `name`.
 5. Run `null gen`, `null db reset` and `null check`. The reset deletes your local data.
 
 Delete the migrations only as long as no server has run them. After that, write a new one with `DROP TABLE customers`.
