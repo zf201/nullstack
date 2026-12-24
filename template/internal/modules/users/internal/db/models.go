@@ -17,6 +17,7 @@ type SignInRequest struct {
 	Name      *string
 	CodeHash  []byte
 	Attempts  int32
+	IsPlanned bool
 	ExpiresAt time.Time
 }
 

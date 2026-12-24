@@ -15,6 +15,8 @@ import (
 	"example.com/app/internal/platform/testkit"
 )
 
+var testKey = []byte("0123456789abcdef0123456789abcdef")
+
 type body = map[string]string
 
 // rig is the module with a database of its own. Unlike in other modules, its browsers
@@ -32,8 +34,8 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{pool: testkit.Database(t)}
 	r.jobs = testkit.Jobs(t, r.pool)
-	r.Service = users.NewService(r.pool, r.jobs, []byte("0123456789abcdef0123456789abcdef"))
-	users.RegisterJobs(r.jobs, r.Service, &r.mail, "https://app.example.com/")
+	r.Service = users.NewService(r.pool, r.jobs, testKey)
+	users.RegisterJobs(r.jobs, r.Service, &r.mail, "https://app.example.com", log.New(&r.logged))
 	mux := http.NewServeMux()
 	users.RegisterHTTP(newAPI(mux, r, true), r.Service, true)
 	r.handler = mux
@@ -52,9 +54,15 @@ var codeInMail = regexp.MustCompile(`(?m)^[A-Z2-9]{4}-[A-Z2-9]{4}$`)
 // code sends the newest mail that was asked for, and returns its code, or nothing.
 func (r *rig) code(t *testing.T) string {
 	t.Helper()
+	testkit.RunJob(t, r.jobs, "users.plan_sign_in_mails")
 	testkit.RunJob(t, r.jobs, "users.sign_in_code")
 	sent := r.mail.Sent()
 	return codeInMail.FindString(sent[len(sent)-1].Text)
+}
+
+// askFrom asks for a code, as many browsers of that network would, and returns the status.
+func (r *rig) askFrom(t *testing.T, ip, email string) int {
+	return r.browser(t).With("X-Forwarded-For", ip).Post("/api/sign-in", body{"email": email}).Status
 }
 
 // signUp makes an account, and returns the browser in which it is signed in.

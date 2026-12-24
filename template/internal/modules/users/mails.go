@@ -2,7 +2,6 @@ package users
 
 import (
 	"fmt"
-	"strings"
 
 	"example.com/app/internal/platform/mail"
 	"example.com/app/internal/settings"
@@ -12,9 +11,9 @@ import (
 // have these sent to anybody, and would use them to send texts of their own. The code
 // is not in the subject, because mail servers log subjects.
 
-func codeMail(email, code string) mail.Message {
+func codeMail(m waitingMail) mail.Message {
 	return mail.Message{
-		To:      email,
+		To:      m.email,
 		Subject: "Your code for " + settings.AppName,
 		Text: fmt.Sprintf(`Your code for %s is
 
@@ -23,7 +22,7 @@ func codeMail(email, code string) mail.Message {
 It works for %.0f minutes, in the browser where you asked for it.
 
 If you did not ask for it, you can ignore this mail. Do not give the code to anybody.
-`, settings.AppName, code[:codeLength/2], code[codeLength/2:], settings.SignInCodeTTL.Minutes()),
+`, settings.AppName, m.code[:codeLength/2], m.code[codeLength/2:], max(1, m.left.Minutes())),
 	}
 }
 
@@ -37,6 +36,6 @@ If it was you, sign up here, or sign in with another address:
 %s/sign-up
 
 If it was not you, you can ignore this mail.
-`, settings.AppName, strings.TrimRight(baseURL, "/")),
+`, settings.AppName, baseURL),
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/google/uuid"
@@ -55,11 +56,11 @@ func (s *Service) askForCode(ctx context.Context, email string, name *string, fr
 	}
 	token, hash := newToken()
 	err = platformdb.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		id, err := db.New(tx).CreateRequest(ctx, db.CreateRequestParams{TokenHash: hash, Email: email, Name: name, Ttl: settings.SignInCodeTTL})
+		err := db.New(tx).CreateRequest(ctx, db.CreateRequestParams{TokenHash: hash, Email: email, Name: name, Ttl: settings.SignInCodeTTL})
 		if err != nil {
 			return err
 		}
-		return s.jobs.InsertTx(ctx, tx, codeJob{RequestID: id})
+		return s.jobs.InsertTx(ctx, tx, planJob{})
 	})
 	return token, err
 }
@@ -80,31 +81,71 @@ func newCode() string {
 	return string(code)
 }
 
+// planMails decides about the mails of the oldest requests, and saves a job for each.
+// Mails to people with an account go first. The others, which sign up or have
+// mistyped, share a budget: anybody can ask for any number of these, and the mail
+// server would be busy with them, or refuse to take more. It returns whether the budget
+// has just been used up.
+//
+// It takes many requests at once, or a flood of them would wait in line only to find out
+// which are more important.
+func (s *Service) planMails(ctx context.Context) (isUsedUp bool, err error) {
+	err = platformdb.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		requests, err := q.PlanRequests(ctx, db.PlanRequestsParams{Ttl: settings.SignInCodeTTL, MaxRows: 100})
+		if err != nil {
+			return err
+		}
+		for _, request := range requests {
+			if !request.HasAccount {
+				used, err := q.CountUse(ctx, db.CountUseParams{Key: s.keyed("limit", "strangers"), Period: time.Hour})
+				if err != nil {
+					return err
+				}
+				isUsedUp = isUsedUp || used.Used == settings.SignInMailsToStrangers+1
+				if used.Used > settings.SignInMailsToStrangers {
+					continue
+				}
+			}
+			if err := s.jobs.InsertTx(ctx, tx, codeJob{RequestID: request.ID, IsStranger: !request.HasAccount}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return isUsedUp, err
+}
+
+type waitingMail struct {
+	email string
+	code  string        // empty if the address has no account to sign in to
+	left  time.Duration // until the request ends
+}
+
 // makeCode makes the code of a request when its mail is about to be sent. It replaces
-// an earlier one, whose mail may have failed. The code is empty if the address has no
-// account to sign in to, and ok is false if nobody waits for a mail any more.
-func (s *Service) makeCode(ctx context.Context, requestID uuid.UUID) (email, code string, ok bool, err error) {
+// an earlier one, whose mail may have failed. ok is false if nobody waits for a mail
+// any more.
+func (s *Service) makeCode(ctx context.Context, requestID uuid.UUID) (m waitingMail, ok bool, err error) {
 	q := db.New(s.pool)
 	request, err := q.GetRequest(ctx, requestID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", false, nil
+		return m, false, nil
 	}
 	if err != nil {
-		return "", "", false, err
+		return m, false, err
 	}
-	code = newCode()
+	code := newCode()
 	hash := s.hashCode(requestID, code)
 	if request.Name == nil {
 		_, err := q.GetUserByEmail(ctx, request.Email)
 		if errors.Is(err, pgx.ErrNoRows) {
 			code, hash = "", nil
 		} else if err != nil {
-			return "", "", false, err
+			return m, false, err
 		}
 	}
-	// Also without a code, so that the time at which the request ends tells nothing.
-	saved, err := q.SetCode(ctx, db.SetCodeParams{ID: requestID, CodeHash: hash, Ttl: settings.SignInCodeTTL})
-	return request.Email, code, saved == 1, err
+	saved, err := q.SetCode(ctx, db.SetCodeParams{ID: requestID, CodeHash: hash})
+	return waitingMail{request.Email, code, time.Until(request.ExpiresAt)}, saved == 1, err
 }
 
 // hashCode needs the key: without it, whoever reads the database could try all codes.
@@ -149,7 +190,7 @@ func (s *Service) EnterCode(ctx context.Context, token, typed string) (SignedIn,
 		if err := errors.Join(q.DeleteRequest(ctx, request.ID), q.CreateSession(ctx, db.CreateSessionParams{TokenHash: hash, UserID: user.ID})); err != nil {
 			return err
 		}
-		in, refused = SignedIn{User: fromRow(user), Session: session, Known: s.known(user.Email)}, nil
+		in, refused = SignedIn{User: fromRow(user), Session: session, Known: s.newKnown(user.Email)}, nil
 		return nil
 	})
 	if err := cmp.Or(err, refused); err != nil {

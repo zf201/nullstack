@@ -6,9 +6,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/modules/users/internal/db"
@@ -51,20 +51,23 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, edit ProfileEdit) (U
 // Delete removes an account for good, and with it its sessions. What other modules
 // keep of the user goes too, or stops this: their foreign key decides.
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
-	return platformdb.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		email, err := db.New(tx).DeleteUser(ctx, id)
-		if platformdb.IsInUse(err) {
-			return apperr.Conflict("account_in_use", "other data still belongs to this account")
-		}
-		if err != nil {
-			return platformdb.OrNotFound(err, "user")
-		}
-		return db.New(tx).DeleteRequestsOf(ctx, email)
-	})
+	_, err := db.New(s.pool).DeleteUser(ctx, id)
+	if platformdb.IsInUse(err) {
+		return apperr.Conflict("account_in_use", "other data still belongs to this account")
+	}
+	return platformdb.OrNotFound(err, "user")
 }
 
 // cleanName has the lengths of NewUser, ProfileEdit and the table.
-func cleanName(name string) (string, error) { return text.Line("name", name, 1, 100) }
+func cleanName(name string) (string, error) {
+	name, err := text.Line("name", name, 1, 100)
+	// These would turn around the text after the name, wherever it is shown. The
+	// marks and joiners that names in some scripts need are others.
+	if err == nil && strings.ContainsFunc(name, func(r rune) bool { return r >= '\u202a' && r <= '\u202e' || r >= '\u2066' && r <= '\u2069' }) {
+		err = apperr.Invalid("name", "must not contain characters that change the direction of the text")
+	}
+	return name, err
+}
 
 func fromRow(row db.User) User {
 	return User{ID: row.ID, Name: row.Name, Email: row.Email, CreatedAt: row.CreatedAt.UTC()}

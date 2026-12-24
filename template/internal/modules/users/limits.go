@@ -3,8 +3,11 @@ package users
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"net/netip"
+	"strings"
 	"time"
 
 	"example.com/app/internal/modules/users/internal/db"
@@ -18,24 +21,51 @@ import (
 // A limit for an address could keep its owner out while somebody else uses it up. So a
 // browser in which the owner has signed in before has a limit of its own.
 func (s *Service) countMail(ctx context.Context, email string, from Origin) error {
-	if hmac.Equal([]byte(from.Known), []byte(s.known(email))) {
-		return s.count(ctx, "browser "+email, settings.SignInMailsPerPerson)
+	if id, ok := s.knownBrowser(from.Known, email); ok {
+		return s.count(ctx, "browser "+id, settings.SignInMailsPerPerson)
 	}
-	// In this order, because what one limit refuses does not count for the next: a
-	// single network cannot use up the limit of an address.
+	// In this order, because what one limit refuses does not count for the next. So one
+	// person cannot use up the limit of an address, and asking for the same address
+	// again and again does not use up the limit of a whole office.
+	site, address := siteOf(from.Network), mailbox(email)
 	for _, limit := range []struct {
 		key  string
 		most int32
 	}{
+		{"network " + site + " address " + address, settings.SignInMailsPerPerson},
+		{"address " + address, settings.SignInMailsPerAddress},
 		{"network " + from.Network, settings.SignInMailsPerNetwork},
-		{"network " + from.Network + " address " + email, settings.SignInMailsPerPerson},
-		{"address " + email, settings.SignInMailsPerAddress},
+		{"site " + site, settings.SignInMailsPerSite},
 	} {
 		if err := s.count(ctx, limit.key, limit.most); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// siteOf returns the /48 of an IPv6 network, because one customer can have all the
+// networks in it. An IPv4 address stays as it is.
+func siteOf(network string) string {
+	prefix, err := netip.ParsePrefix(network)
+	if err != nil {
+		return network
+	}
+	return netip.PrefixFrom(prefix.Addr(), 48).Masked().String()
+}
+
+// mailbox returns one spelling for the addresses that lead to one mailbox: many servers
+// ignore what stands after a plus, and Gmail also ignores dots. It is only for limits.
+func mailbox(email string) string {
+	at := strings.LastIndexByte(email, '@')
+	name, domain := email[:at], email[at+1:]
+	if tag := strings.IndexByte(name, '+'); tag > 0 {
+		name = name[:tag]
+	}
+	if domain == "gmail.com" || domain == "googlemail.com" {
+		name, domain = strings.ReplaceAll(name, ".", ""), "gmail.com"
+	}
+	return name + "@" + domain
 }
 
 func (s *Service) count(ctx context.Context, key string, most int32) error {
@@ -50,7 +80,15 @@ func (s *Service) count(ctx context.Context, key string, most int32) error {
 	return apperr.TooMany(fmt.Sprintf("You asked for too many codes. Try again in %d %s.", minutes, unit), limit.Wait)
 }
 
-// known is what a browser keeps to show that this address has signed in there.
-func (s *Service) known(email string) string {
-	return base64.RawURLEncoding.EncodeToString(s.keyed("browser", email))
+// newKnown returns what a browser keeps to show that this address has signed in there.
+// Each has its own, so that a copied one can use up the limit of one browser only.
+func (s *Service) newKnown(email string) string {
+	id := rand.Text()
+	return id + "." + base64.RawURLEncoding.EncodeToString(s.keyed("browser", id+" "+email))
+}
+
+func (s *Service) knownBrowser(known, email string) (id string, ok bool) {
+	id, proof, _ := strings.Cut(known, ".")
+	sum, err := base64.RawURLEncoding.DecodeString(proof)
+	return id, err == nil && hmac.Equal(sum, s.keyed("browser", id+" "+email))
 }

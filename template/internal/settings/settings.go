@@ -171,6 +171,12 @@ const (
 	SignInMailsPerAddress = 12
 	// - to all addresses for one network, which can be a whole office.
 	SignInMailsPerNetwork = 40
+	// - and for one site, which is up to 65536 networks of IPv6.
+	SignInMailsPerSite = 120
+	// SignInMailsToStrangers is how many mails in an hour go to addresses without an
+	// account, which sign up or have mistyped, in the whole app. It has to be below what
+	// the mail server allows. While it is used up, nobody new can sign up.
+	SignInMailsToStrangers = 200
 	// SessionIdle is how long somebody stays signed in without using the app, and
 	// SessionLongest how long at most.
 	SessionIdle    = 7 * 24 * time.Hour
