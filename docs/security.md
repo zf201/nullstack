@@ -53,6 +53,8 @@ It needs no secrets, may only read the repository, and its actions are pinned to
 
 It stops nobody from merging. For that, make both jobs required in the settings of your repository.
 
+Pinned actions do not update themselves. Dependabot can propose newer ones: add `.github/dependabot.yml` with the ecosystem `github-actions`, and read what changed before you merge.
+
 ## Secrets
 
 Secrets are in the environment, and on your computer in `.env`, which git ignores. The password in `compose.yaml` is committed on purpose. It is only for the database on your computer, which nobody else can reach.

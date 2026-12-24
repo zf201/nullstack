@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -58,4 +59,13 @@ func toolOutput(ctx context.Context, args ...string) (string, error) {
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
+}
+
+func goNeeded(project fs.FS) string {
+	mod, _ := fs.ReadFile(project, "go.mod")
+	found := regexp.MustCompile(`(?m)^go (\S+)`).FindSubmatch(mod)
+	if found == nil {
+		return ""
+	}
+	return string(found[1])
 }
