@@ -468,7 +468,7 @@ func TestRunOpenAPI(t *testing.T) {
 
 // Everyone on the internet may call these. An operation belongs here only if that is
 // what it is for, such as signing in.
-var publicOperations = []string{}
+var publicOperations = []string{"sign-up", "sign-in", "enter-code"}
 
 func TestOnlyTheseOperationsArePublic(t *testing.T) {
 	var public []string
@@ -559,6 +559,9 @@ func TestRunRoutes(t *testing.T) {
 	}
 }
 
+// testKey is an APP_KEY.
+const testKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
 // setEnv gives the app valid settings, apart from a developer's .env.
 func setEnv(t *testing.T, name, value string) {
 	t.Helper()
@@ -567,6 +570,7 @@ func setEnv(t *testing.T, name, value string) {
 		"ENV":          "test",
 		"DATABASE_URL": "postgres://app:app@127.0.0.1:5432/app",
 		"BASE_URL":     "http://127.0.0.1:8080",
+		"APP_KEY":      testKey,
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "",
 		"LOG_FILE":     "",
@@ -582,6 +586,10 @@ func TestExampleSettingsAreValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if example["APP_KEY"] != "" {
+		t.Error("the example has an APP_KEY, which every project would share")
+	}
+	example["APP_KEY"] = testKey // as null new and null dev do
 	if _, err := config.Load(func(k string) string { return example[k] }); err != nil {
 		t.Error(err)
 	}

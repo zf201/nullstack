@@ -1,0 +1,193 @@
+package users
+
+import (
+	"cmp"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"example.com/app/internal/modules/users/internal/db"
+	"example.com/app/internal/platform/apperr"
+	platformdb "example.com/app/internal/platform/db"
+	"example.com/app/internal/platform/text"
+	"example.com/app/internal/settings"
+)
+
+// Signing in takes two steps: somebody asks for a code, which a job mails, and types
+// it in the same browser.
+//
+// The first step does the same for every address, and never looks whether it has an
+// account. So neither the answer nor the time it takes says so. Only the mail does,
+// which goes to the owner of the address.
+
+// SignUp asks for a code that makes an account. If the address has one, the code signs
+// in to it, and the name is not used. The token is for the browser: the code works only
+// together with it.
+func (s *Service) SignUp(ctx context.Context, in NewUser, from Origin) (token string, err error) {
+	name, nameErr := cleanName(in.Name)
+	email, emailErr := text.Email("email", in.Email)
+	if err := cmp.Or(nameErr, emailErr); err != nil {
+		return "", err
+	}
+	return s.askForCode(ctx, email, &name, from)
+}
+
+// SignIn asks for a code that signs in. If the address has no account, the mail says
+// that instead.
+func (s *Service) SignIn(ctx context.Context, address string, from Origin) (token string, err error) {
+	email, err := text.Email("email", address)
+	if err != nil {
+		return "", err
+	}
+	return s.askForCode(ctx, email, nil, from)
+}
+
+func (s *Service) askForCode(ctx context.Context, email string, name *string, from Origin) (token string, err error) {
+	if err := s.countMail(ctx, email, from); err != nil {
+		return "", err
+	}
+	token, hash := newToken()
+	err = platformdb.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		id, err := db.New(tx).CreateRequest(ctx, db.CreateRequestParams{TokenHash: hash, Email: email, Name: name, Ttl: settings.SignInCodeTTL})
+		if err != nil {
+			return err
+		}
+		return s.jobs.InsertTx(ctx, tx, codeJob{RequestID: id})
+	})
+	return token, err
+}
+
+// letters is what a code is made of: 32 letters and digits, without those that look
+// alike.
+const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+const codeLength = 8
+
+// newCode picks each letter with the same chance, because 256 is a multiple of 32.
+func newCode() string {
+	code := make([]byte, codeLength)
+	rand.Read(code) // never fails
+	for i, random := range code {
+		code[i] = letters[int(random)%len(letters)]
+	}
+	return string(code)
+}
+
+// makeCode makes the code of a request when its mail is about to be sent. It replaces
+// an earlier one, whose mail may have failed. The code is empty if the address has no
+// account to sign in to, and ok is false if nobody waits for a mail any more.
+func (s *Service) makeCode(ctx context.Context, requestID uuid.UUID) (email, code string, ok bool, err error) {
+	q := db.New(s.pool)
+	request, err := q.GetRequest(ctx, requestID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	code = newCode()
+	hash := s.hashCode(requestID, code)
+	if request.Name == nil {
+		_, err := q.GetUserByEmail(ctx, request.Email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			code, hash = "", nil
+		} else if err != nil {
+			return "", "", false, err
+		}
+	}
+	// Also without a code, so that the time at which the request ends tells nothing.
+	saved, err := q.SetCode(ctx, db.SetCodeParams{ID: requestID, CodeHash: hash, Ttl: settings.SignInCodeTTL})
+	return request.Email, code, saved == 1, err
+}
+
+// hashCode needs the key: without it, whoever reads the database could try all codes.
+func (s *Service) hashCode(requestID uuid.UUID, code string) []byte {
+	return s.keyed("code", requestID.String()+code)
+}
+
+var errCodeOver = apperr.Conflict("code_expired", "this code no longer works; ask for a new one")
+
+// EnterCode signs in whoever has the code of the request to which the token belongs. It
+// makes the account of somebody who signs up. A code works once.
+func (s *Service) EnterCode(ctx context.Context, token, typed string) (SignedIn, error) {
+	code, err := cleanCode(typed)
+	if err != nil {
+		return SignedIn{}, err // which does not count as an attempt
+	}
+	var in SignedIn
+	refused := errCodeOver
+	err = platformdb.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		request, err := q.CountAttempt(ctx, db.CountAttemptParams{TokenHash: hashToken(token), MaxAttempts: settings.SignInCodeAttempts})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !hmac.Equal(request.CodeHash, s.hashCode(request.ID, code)) {
+			if left := settings.SignInCodeAttempts - request.Attempts; left > 0 {
+				refused = wrongCode(left)
+			}
+			return nil // an error would undo the count
+		}
+		user, err := account(ctx, q, request)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // deleted since the mail was sent
+		}
+		if err != nil {
+			return err
+		}
+		session, hash := newToken()
+		if err := errors.Join(q.DeleteRequest(ctx, request.ID), q.CreateSession(ctx, db.CreateSessionParams{TokenHash: hash, UserID: user.ID})); err != nil {
+			return err
+		}
+		in, refused = SignedIn{User: fromRow(user), Session: session, Known: s.known(user.Email)}, nil
+		return nil
+	})
+	if err := cmp.Or(err, refused); err != nil {
+		return SignedIn{}, err
+	}
+	return in, nil
+}
+
+// account returns the user who asked, and makes the account of a new one. Two who sign
+// up with one address at once get the same account.
+func account(ctx context.Context, q *db.Queries, request db.SignInRequest) (db.User, error) {
+	if request.Name != nil {
+		user, err := q.CreateUser(ctx, db.CreateUserParams{Name: *request.Name, Email: request.Email})
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return user, err
+		}
+	}
+	return q.GetUserByEmail(ctx, request.Email)
+}
+
+func wrongCode(left int32) error {
+	tries := "tries"
+	if left == 1 {
+		tries = "try"
+	}
+	return apperr.Invalid("code", fmt.Sprintf("is not the one from the newest mail; you have %d more %s", left, tries))
+}
+
+// cleanCode takes a code in any letter case, with spaces and any kind of dash.
+func cleanCode(typed string) (string, error) {
+	code := strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.Is(unicode.Pd, r) {
+			return -1
+		}
+		return unicode.ToUpper(r)
+	}, typed)
+	if len(code) != codeLength || strings.Trim(code, letters) != "" {
+		return "", apperr.Invalid("code", "must have 8 letters and digits, and never has 0, O, 1 or I")
+	}
+	return code, nil
+}

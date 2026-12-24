@@ -4,6 +4,13 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type CodeInputBody = {
+    /**
+     * Letter case, spaces and dashes do not matter
+     */
+    code: string;
+};
+
 export type Customer = {
     createdAt: string;
     email: string;
@@ -41,6 +48,11 @@ export type NewCustomer = {
     notes?: string;
 };
 
+export type NewUser = {
+    email: string;
+    name: string;
+};
+
 export type Problem = {
     /**
      * What went wrong, for programs, such as not_found
@@ -58,6 +70,21 @@ export type Problem = {
      * What went wrong, for people
      */
     title: string;
+};
+
+export type ProfileEdit = {
+    name: string;
+};
+
+export type SignInInputBody = {
+    email: string;
+};
+
+export type User = {
+    createdAt: string;
+    email: string;
+    id: string;
+    name: string;
 };
 
 export type ListCustomersData = {
@@ -200,3 +227,203 @@ export type UpdateCustomerResponses = {
 };
 
 export type UpdateCustomerResponse = UpdateCustomerResponses[keyof UpdateCustomerResponses];
+
+export type DeleteAccountData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/profile';
+};
+
+export type DeleteAccountErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type DeleteAccountError = DeleteAccountErrors[keyof DeleteAccountErrors];
+
+export type DeleteAccountResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteAccountResponse = DeleteAccountResponses[keyof DeleteAccountResponses];
+
+export type GetProfileData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/profile';
+};
+
+export type GetProfileErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type GetProfileError = GetProfileErrors[keyof GetProfileErrors];
+
+export type GetProfileResponses = {
+    /**
+     * OK
+     */
+    200: User;
+};
+
+export type GetProfileResponse = GetProfileResponses[keyof GetProfileResponses];
+
+export type UpdateProfileData = {
+    body: ProfileEdit;
+    path?: never;
+    query?: never;
+    url: '/api/profile';
+};
+
+export type UpdateProfileErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type UpdateProfileError = UpdateProfileErrors[keyof UpdateProfileErrors];
+
+export type UpdateProfileResponses = {
+    /**
+     * OK
+     */
+    200: User;
+};
+
+export type UpdateProfileResponse = UpdateProfileResponses[keyof UpdateProfileResponses];
+
+export type SignInData = {
+    body: SignInInputBody;
+    path?: never;
+    query?: never;
+    url: '/api/sign-in';
+};
+
+export type SignInErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type SignInError = SignInErrors[keyof SignInErrors];
+
+export type SignInResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type SignInResponse = SignInResponses[keyof SignInResponses];
+
+export type EnterCodeData = {
+    body: CodeInputBody;
+    path?: never;
+    query?: never;
+    url: '/api/sign-in/code';
+};
+
+export type EnterCodeErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type EnterCodeError = EnterCodeErrors[keyof EnterCodeErrors];
+
+export type EnterCodeResponses = {
+    /**
+     * OK
+     */
+    200: User;
+};
+
+export type EnterCodeResponse = EnterCodeResponses[keyof EnterCodeResponses];
+
+export type SignOutData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/sign-out';
+};
+
+export type SignOutErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type SignOutError = SignOutErrors[keyof SignOutErrors];
+
+export type SignOutResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type SignOutResponse = SignOutResponses[keyof SignOutResponses];
+
+export type SignOutEverywhereData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/sign-out/everywhere';
+};
+
+export type SignOutEverywhereErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type SignOutEverywhereError = SignOutEverywhereErrors[keyof SignOutEverywhereErrors];
+
+export type SignOutEverywhereResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type SignOutEverywhereResponse = SignOutEverywhereResponses[keyof SignOutEverywhereResponses];
+
+export type SignUpData = {
+    body: NewUser;
+    path?: never;
+    query?: never;
+    url: '/api/sign-up';
+};
+
+export type SignUpErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type SignUpError = SignUpErrors[keyof SignUpErrors];
+
+export type SignUpResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type SignUpResponse = SignUpResponses[keyof SignUpResponses];

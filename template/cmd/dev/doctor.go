@@ -173,7 +173,7 @@ func lookAtSettings(s settingsFacts, invalid error) finding {
 	case invalid != nil:
 		return finding{problem, what, invalid.Error() + others, repairSettings(s, invalid)}
 	case s.file != what:
-		return finding{warn, what, "missing; null dev makes it from " + s.file, "install -m 600 .env.example .env"}
+		return finding{warn, what, "missing; null dev makes it from " + s.file, "null db up"}
 	case !isFile(what):
 		return finding{mark: fine, what: what, text: "missing, but the environment has all settings"}
 	}

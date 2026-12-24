@@ -32,3 +32,7 @@ overrides:
       - db_type: date
         nullable: true
         go_type: { import: time, type: Time, pointer: true }
+      - db_type: interval
+        go_type: time.Duration
+      - db_type: pg_catalog.interval
+        go_type: time.Duration

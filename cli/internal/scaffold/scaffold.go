@@ -4,6 +4,8 @@ package scaffold
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"go/format"
@@ -18,6 +20,16 @@ import (
 
 // versionFile says in a project which version of nullstack it came from.
 const versionFile = ".nullstack-version"
+
+var emptyAppKey = regexp.MustCompile(`(?m)^APP_KEY=$`)
+
+// withAppKey writes a new random key into the content of .env.example, which has none.
+// null dev does the same in a clone of the project.
+func withAppKey(example []byte) []byte {
+	key := make([]byte, 32)
+	rand.Read(key) // never fails
+	return emptyAppKey.ReplaceAllLiteral(example, []byte("APP_KEY="+base64.StdEncoding.EncodeToString(key)))
+}
 
 // Options say what to make.
 type Options struct {
@@ -91,8 +103,8 @@ func Create(ctx context.Context, src fs.FS, o Options) (made Made, err error) {
 	if err != nil {
 		return made, err
 	}
-	// Only for this user, because passwords may be added to it.
-	if err := os.WriteFile(filepath.Join(dir, ".env"), example, 0o600); err != nil {
+	// Only for this user, because of the secrets in it.
+	if err := os.WriteFile(filepath.Join(dir, ".env"), withAppKey(example), 0o600); err != nil {
 		return made, err
 	}
 
