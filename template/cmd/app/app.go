@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -16,9 +17,10 @@ import (
 )
 
 // newHandler builds every route, so tests can call the app without a port.
-func newHandler(version string) http.Handler {
+func newHandler(version string, auth httpx.Authenticator, l *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
+	httpx.NewAPI(mux, version, auth, l)
 	return mux
 }
 
@@ -28,7 +30,8 @@ func serve(ctx context.Context, logOutput io.Writer) error {
 		return err
 	}
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port))
-	return httpx.Serve(ctx, addr, newHandler(version), log.New(logOutput))
+	l := log.New(logOutput)
+	return httpx.Serve(ctx, addr, newHandler(version, authenticator(cfg.Env), l), l)
 }
 
 // migrate prints what it applied to stdout, and logs to stderr.

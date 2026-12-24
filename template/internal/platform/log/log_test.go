@@ -14,6 +14,13 @@ func TestMaskEmails(t *testing.T) {
 		"to ana.novak@example.com ok":     "to an***@example.com ok",
 		"<bo@example.com>, x@example.com": "<b***@example.com>, ***@example.com",
 		"no address @ here":               "no address @ here",
+		"ana%40example.com":               "an***%40example.com",
+		"?a=1&to=ana%40example.com&b=2":   "?a***%40example.com&b=2",
+		"ana&co@example.com":              "an***@example.com",
+		"ana=co@example.com":              "an***@example.com",
+		"ana/co@example.com":              "an***@example.com",
+		"ana!co@example.com":              "an***@example.com",
+		"ana#co@example.com":              "an***@example.com",
 	}
 	for in, want := range cases {
 		if got := MaskEmails(in); got != want {

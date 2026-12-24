@@ -9,7 +9,10 @@ import (
 	"regexp"
 )
 
-var email = regexp.MustCompile(`([\p{L}\p{N}._%+'-]+)@([\p{L}\p{N}.-]+\.\p{L}{2,})`)
+// email allows every character that may stand unquoted before the "@", which can
+// also be URL-encoded. In a query it therefore takes in what precedes the
+// address: hiding too much is better than showing a part of it.
+var email = regexp.MustCompile("([\\p{L}\\p{N}.!#$%&'*+/=?^_`{|}~-]+)(@|%40)([\\p{L}\\p{N}.-]+\\.\\p{L}{2,})")
 
 // New returns a JSON logger that masks email addresses in messages and values.
 func New(w io.Writer) *slog.Logger {
@@ -32,7 +35,7 @@ func MaskEmails(s string) string {
 	return email.ReplaceAllStringFunc(s, func(address string) string {
 		parts := email.FindStringSubmatch(address)
 		local := []rune(parts[1])
-		return string(local[:min(2, len(local)-1)]) + "***@" + parts[2]
+		return string(local[:min(2, len(local)-1)]) + "***" + parts[2] + parts[3]
 	})
 }
 

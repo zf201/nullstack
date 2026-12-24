@@ -3,6 +3,8 @@ module example.com/app
 go 1.27.5
 
 require (
+	github.com/danielgtaylor/huma/v2 v2.41.0
+	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/riverqueue/river v0.51.3

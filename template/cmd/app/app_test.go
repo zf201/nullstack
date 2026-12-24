@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,7 @@ import (
 )
 
 func TestHandlerAnswersHealth(t *testing.T) {
-	h := newHandler("v1")
+	h := newHandler("v1", authenticator("test"), slog.New(slog.DiscardHandler))
 	for _, c := range []struct {
 		method, path string
 		status       int
@@ -24,11 +25,15 @@ func TestHandlerAnswersHealth(t *testing.T) {
 		{"GET", "/health", http.StatusOK},
 		{"POST", "/health", http.StatusMethodNotAllowed},
 		{"GET", "/nope", http.StatusNotFound},
+		{"GET", "/api/nope", http.StatusNotFound},
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(c.method, c.path, nil))
 		if rec.Code != c.status {
 			t.Errorf("%s %s = %d, want %d", c.method, c.path, rec.Code, c.status)
+		}
+		if strings.HasPrefix(c.path, "/api/") && !strings.Contains(rec.Body.String(), `"code":"not_found"`) {
+			t.Errorf("%s %s body = %s, want a problem", c.method, c.path, rec.Body)
 		}
 	}
 }
