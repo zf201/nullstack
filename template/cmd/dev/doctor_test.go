@@ -68,8 +68,9 @@ func newHealthy(t *testing.T) healthy {
 func newHealthyWith(t *testing.T, database string) healthy {
 	t.Helper()
 	h := healthy{root: t.TempDir(), bin: t.TempDir(), database: database}
-	h.env = "ENV=development\nDATABASE_URL=" + h.database + "\nBASE_URL=http://127.0.0.1:8080\nAPP_KEY=" + testKey + "\nMAIL_FROM=app@example.com\nSMTP_URL=\n" +
-		"PORT=" + freePort(t) + "\nWEB_PORT=" + freePort(t) + "\n"
+	web := freePort(t)
+	h.env = "ENV=development\nDATABASE_URL=" + h.database + "\nBASE_URL=http://127.0.0.1:" + web + "\nAPP_KEY=" + testKey + "\nMAIL_FROM=app@example.com\nSMTP_URL=\n" +
+		"PORT=" + freePort(t) + "\nWEB_PORT=" + web + "\n"
 	const lock = `{"packages": {"": {"name": "web"}, "node_modules/a": {"version": "1.0.0", "integrity": "x"}%s}}`
 	for name, content := range map[string]string{
 		"go.mod":                              "module example.com/shop\n\ngo 1.27.5\n\nrequire example.com/lib v1.2.3\n\nrequire example.com/other v1.0.0 // indirect\n",
@@ -232,6 +233,10 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		}, "✗ .env ", []string{"ENV must be", "\n                   MAIL_FROM must be", "CACHE_URL", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"settings of the environment": {func(t *testing.T, h healthy) { t.Setenv("SMTP_URL", "smtp://a:s3cret@127.0.0.1:25") },
 			"✓ .env ", []string{"valid", "The environment wins over .env for SMTP_URL"}, 0},
+		"BASE_URL of another project": {func(t *testing.T, h healthy) { h.setting(t, "BASE_URL", "http://localhost:18460") },
+			"✗ WEB_PORT ", []string{"BASE_URL has port 18460", "links in mails", "fix: change BASE_URL in .env\n"}, 1},
+		"BASE_URL elsewhere": {func(t *testing.T, h healthy) { h.setting(t, "BASE_URL", "http://app.example.com") },
+			"✓ WEB_PORT ", nil, 0},
 		"another DATABASE_URL": {func(t *testing.T, h healthy) { t.Setenv("DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/blog") },
 			"✗ database ", []string{"blog on 127.0.0.1:1 in the environment", "fix: unset DATABASE_URL"}, 1},
 

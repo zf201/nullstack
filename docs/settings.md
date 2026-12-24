@@ -31,7 +31,7 @@ On your computer the settings are in `.env`. `null new` makes it from `.env.exam
 
 ### `BASE_URL`
 
-The address at which people open the app. In production it must start with `https://`. On your computer it is the address of the web app, so if you change `WEB_PORT`, change it too.
+The address at which people open the app. In production it must start with `https://`. On your computer it is the address of the web app, so if you change `WEB_PORT`, change it too: `null dev` refuses to start while the two differ.
 
 Links in mails start with it. If it is `https://`, the cookies are only sent over HTTPS. It is also in the names of cache entries, so that two apps can share one Redis.
 
@@ -122,7 +122,7 @@ The file for the log, such as `/home/you/logs/app.log`. Default: the terminal. S
 
 ### `WEB_PORT`
 
-The port of the web app under `null dev`. Default: `5173`. The built app does not use it.
+The port of the web app under `null dev`. Default: `5173`. `BASE_URL` has the same port. The built app does not use it.
 
 ## For tests
 

@@ -57,7 +57,7 @@ The first page says what you can do next. Go to Customers, where a new project h
 
 Now look at the terminal. The app has also "sent" a mail about the new customer.
 
-`null dev` keeps running and reloads when you save a file. Ctrl+C stops it. If it says that a port is taken, change `PORT` or `WEB_PORT` in `.env`.
+`null dev` keeps running and reloads when you save a file. Ctrl+C stops it. If it says that a port is taken, change `PORT` or `WEB_PORT` in `.env`. `BASE_URL` has the port of `WEB_PORT` too, for the links in mails, so change both.
 
 If anything else does not work, run [`null doctor`](commands.md#null-doctor). It checks your computer and the project, and says how to repair what it finds.
 

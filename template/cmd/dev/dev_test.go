@@ -16,6 +16,18 @@ import (
 	"example.com/app/internal/platform/testkit"
 )
 
+// Links in mails would open the app of another project.
+func TestBaseURLHasTheWebPort(t *testing.T) {
+	for base, right := range map[string]bool{
+		"http://127.0.0.1:5174": true, "http://localhost:5174/": true, "https://shop.example.com": true, "http://127.0.0.1:5173": false, "http://127.0.0.1": false,
+	} {
+		err := sameWebPort(func(string) string { return base }, 5174)
+		if (err == nil) != right {
+			t.Errorf("sameWebPort(%s) = %v, want it right = %t", base, err, right)
+		}
+	}
+}
+
 func TestStopKillsWhatIgnoresTheSignal(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	p, err := start(&testkit.Buffer{}, "sh", "-c", `trap "" TERM; (trap "" TERM; while :; do sleep 0.1; done) & echo $! > "`+pidFile+`"; while :; do sleep 0.1; done`)
