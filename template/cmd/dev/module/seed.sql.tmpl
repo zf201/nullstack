@@ -1,14 +1,17 @@
 
 -- With IDs of their own, or running this file again would add them twice.
-INSERT INTO [[.Table]] (id, [[range .Fields]][[.Column]], [[end]]created_at[[with .Parent]], [[.Column]][[end]])
-[[- if .Parent]]
-SELECT sample.*, parent.id FROM (VALUES
+INSERT INTO [[.Table]] (id, [[range .Fields]][[.Column]], [[end]]created_at[[with .Parent]], [[.Column]][[end]][[if .OfUser]], user_id[[end]])
+[[- $selects := or .Parent .OfUser]]
+[[- if $selects]]
+SELECT sample.*[[if .Parent]], parent.id[[end]][[if .OfUser]], owner.id[[end]] FROM (VALUES
 [[- else]] VALUES
 [[- end]]
 [[- range $n := .Samples]]
     ('[[newID]]'[[if not $n]]::uuid[[end]], [[range $.Fields]][[if eq .JSON $.Label.JSON]][[$.LabelSample $n]][[else]][[.Sample $n]][[end]], [[end]]now() - interval '[[$n]] days')[[if lt $n 2]],[[end]]
 [[- end]]
-[[- with .Parent]]
-) AS sample CROSS JOIN (SELECT id FROM [[.Table]] ORDER BY created_at DESC LIMIT 1) AS parent
+[[- if $selects]]
+) AS sample
+[[- with .Parent]] CROSS JOIN (SELECT id FROM [[.Table]] ORDER BY created_at DESC LIMIT 1) AS parent[[end]]
+[[- if .OfUser]] CROSS JOIN (SELECT id FROM users WHERE email = 'dev@example.com') AS owner[[end]]
 [[- end]]
 ON CONFLICT DO NOTHING;

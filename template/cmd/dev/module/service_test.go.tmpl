@@ -1,3 +1,4 @@
+[[- $userID := "" -]][[- if .OfUser]][[$userID = "r.user.ID, "]][[end -]]
 package [[.Package]]_test
 
 import (
@@ -20,7 +21,7 @@ import (
 
 func TestCreate(t *testing.T) {
 	r := newRig(t)
-	created, err := r.Create(t.Context(), r.input(" One "))
+	created, err := r.Create(t.Context(), [[$userID]]r.input(" One "))
 	want := [[.Package]].[[.Type]]{
 		ID: created.ID,
 [[- with .Parent]]
@@ -39,7 +40,7 @@ func TestCreate(t *testing.T) {
 	if created.CreatedAt.Location() != time.UTC {
 		t.Errorf("CreatedAt = %v, want it in UTC", created.CreatedAt)
 	}
-	if got, err := r.Get(t.Context(), created.ID); err != nil || !reflect.DeepEqual(got, created) {
+	if got, err := r.Get(t.Context(), [[$userID]]created.ID); err != nil || !reflect.DeepEqual(got, created) {
 		t.Errorf("Get = %+v, %v; want %+v", got, err, created)
 	}
 }
@@ -57,9 +58,9 @@ func TestInputIsChecked(t *testing.T) {
 	} {
 		in := r.input("One")
 		change(&in)
-		_, err := r.Create(t.Context(), in)
+		_, err := r.Create(t.Context(), [[$userID]]in)
 		testkit.WantError(t, err, apperr.KindInvalid, "invalid", field)
-		_, err = r.Update(t.Context(), r.create(t, "One").ID, [[.Package]].[[.Type]]Edit{[[range .Gos]][[.]]: in.[[.]], [[end]]Version: 1})
+		_, err = r.Update(t.Context(), [[$userID]]r.create(t, "One").ID, [[.Package]].[[.Type]]Edit{[[range .Gos]][[.]]: in.[[.]], [[end]]Version: 1})
 		testkit.WantError(t, err, apperr.KindInvalid, "invalid", field)
 	}
 [[- if .Longest]]
@@ -69,7 +70,7 @@ func TestInputIsChecked(t *testing.T) {
 [[- range .Longest]]
 	longest.[[.Go]] = strings.Repeat("š", 2000)
 [[- end]]
-	if _, err := r.Create(t.Context(), longest); err != nil {
+	if _, err := r.Create(t.Context(), [[$userID]]longest); err != nil {
 		t.Error(err)
 	}
 [[- end]]
@@ -92,11 +93,11 @@ func TestTableRefusesBadValues(t *testing.T) {
 
 func TestUnknown[[.Type]](t *testing.T) {
 	r := newRig(t)
-	_, err := r.Get(t.Context(), uuid.New())
+	_, err := r.Get(t.Context(), [[$userID]]uuid.New())
 	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
-	_, err = r.Update(t.Context(), uuid.New(), r.edit("Two"))
+	_, err = r.Update(t.Context(), [[$userID]]uuid.New(), r.edit("Two"))
 	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
-	testkit.WantError(t, r.Delete(t.Context(), uuid.New()), apperr.KindNotFound, "not_found", "")
+	testkit.WantError(t, r.Delete(t.Context(), [[$userID]]uuid.New()), apperr.KindNotFound, "not_found", "")
 }
 
 func TestUpdate(t *testing.T) {
@@ -114,14 +115,14 @@ func TestUpdate(t *testing.T) {
 		Version: 2,
 		CreatedAt: before.CreatedAt,
 	}
-	if got, err := r.Update(t.Context(), before.ID, r.edit("Two")); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := r.Update(t.Context(), [[$userID]]before.ID, r.edit("Two")); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("Update = %+v, %v; want %+v", got, err, want)
 	}
 
 	// The second of two people who edit the same version.
-	_, err := r.Update(t.Context(), before.ID, r.edit("Three"))
+	_, err := r.Update(t.Context(), [[$userID]]before.ID, r.edit("Three"))
 	testkit.WantError(t, err, apperr.KindConflict, "[[.Code]]_changed", "")
-	if got, err := r.Get(t.Context(), before.ID); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := r.Get(t.Context(), [[$userID]]before.ID); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("after a refused change: %+v, %v; want %+v", got, err, want)
 	}
 [[- if .Emptied]]
@@ -133,7 +134,7 @@ func TestUpdate(t *testing.T) {
 	edit.[[.Go]], want.[[.Go]] = [[.Empty]], [[.Empty]]
 [[- end]]
 	want.Version = 3
-	if got, err := r.Update(t.Context(), before.ID, edit); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := r.Update(t.Context(), [[$userID]]before.ID, edit); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("Update = %+v, %v; want %+v", got, err, want)
 	}
 [[- end]]
@@ -142,16 +143,16 @@ func TestUpdate(t *testing.T) {
 func TestDelete(t *testing.T) {
 	r := newRig(t)
 	one, two := r.create(t, "One"), r.create(t, "Two")
-	if err := r.Delete(t.Context(), one.ID); err != nil {
+	if err := r.Delete(t.Context(), [[$userID]]one.ID); err != nil {
 		t.Error(err)
 	}
-	_, err := r.Get(t.Context(), one.ID)
+	_, err := r.Get(t.Context(), [[$userID]]one.ID)
 	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
 
 	// As a table of another module.
-	testkit.Exec(t, r.pool, "CREATE TABLE others (other_id uuid REFERENCES [[.Table]])")
-	testkit.Exec(t, r.pool, "INSERT INTO others VALUES ($1)", two.ID)
-	testkit.WantError(t, r.Delete(t.Context(), two.ID), apperr.KindConflict, "[[.Code]]_in_use", "")
+	testkit.Exec(t, r.pool, "CREATE TABLE test_others (other_id uuid REFERENCES [[.Table]])")
+	testkit.Exec(t, r.pool, "INSERT INTO test_others VALUES ($1)", two.ID)
+	testkit.WantError(t, r.Delete(t.Context(), [[$userID]]two.ID), apperr.KindConflict, "[[.Code]]_in_use", "")
 }
 [[with .Parent]]
 func Test[[.Type]]With[[$.Types]]Stays(t *testing.T) {
@@ -161,11 +162,32 @@ func Test[[.Type]]With[[$.Types]]Stays(t *testing.T) {
 		t.Errorf("error = %v, want that [[$.Plural]] use the [[.One]]", err)
 	}
 }
+[[end]][[- if .OfUser]]
+// To somebody else, [[a .One]] is one that does not exist.
+func Test[[.Types]]OfOthers(t *testing.T) {
+	r := newRig(t)
+	one, eva := r.create(t, "One"), testkit.User(t, r.pool, "Eva").ID
+	_, err := r.Get(t.Context(), eva, one.ID)
+	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
+	_, err = r.Update(t.Context(), eva, one.ID, r.edit("Two"))
+	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
+	testkit.WantError(t, r.Delete(t.Context(), eva, one.ID), apperr.KindNotFound, "not_found", "")
+	if page, err := r.List(t.Context(), eva, [[.Package]].[[.Type]]Filter{}, ""); err != nil || len(page.Items) > 0 {
+		t.Errorf("Eva's list = %+v, %v; want it empty", page.Items, err)
+	}
+	if got, err := r.Get(t.Context(), r.user.ID, one.ID); err != nil || !reflect.DeepEqual(got, one) {
+		t.Errorf("Ana's [[.One]] = %+v, %v; want it unchanged", got, err)
+	}
+
+	testkit.Exec(t, r.pool, "DELETE FROM users WHERE id = $1", r.user.ID)
+	_, err = r.Get(t.Context(), r.user.ID, one.ID)
+	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
+}
 [[end]]
 func TestList(t *testing.T) {
 	r := newRig(t)
 	r.create(t, "One")
-	if _, err := r.Update(t.Context(), r.create(t, "Two_2").ID, r.edit("Two_2")); err != nil {
+	if _, err := r.Update(t.Context(), [[$userID]]r.create(t, "Two_2").ID, r.edit("Two_2")); err != nil {
 		t.Fatal(err)
 	}
 	for filter, want := range map[ [[.Package]].[[.Type]]Filter][]string{
@@ -181,7 +203,7 @@ func TestList(t *testing.T) {
 		{[[.Go]]: uuid.New()}: nil,
 [[- end]]
 	} {
-		page, err := r.List(t.Context(), filter, "")
+		page, err := r.List(t.Context(), [[$userID]]filter, "")
 		var got []string
 		for _, item := range page.Items {
 			got = append(got, item.[[.Label.Go]])
@@ -198,15 +220,15 @@ func TestList(t *testing.T) {
 	} {
 		in := r.input("Three")
 		change(&in)
-		if _, err := r.Create(t.Context(), in); err != nil {
+		if _, err := r.Create(t.Context(), [[$userID]]in); err != nil {
 			t.Fatal(err)
 		}
-		if page, err := r.List(t.Context(), [[.Package]].[[.Type]]Filter{Search: search}, ""); err != nil || len(page.Items) != 1 {
+		if page, err := r.List(t.Context(), [[$userID]][[.Package]].[[.Type]]Filter{Search: search}, ""); err != nil || len(page.Items) != 1 {
 			t.Errorf("%q finds %+v, %v; want the one that has it", search, page.Items, err)
 		}
 	}
 [[- end]]
-	_, err := r.List(t.Context(), [[.Package]].[[.Type]]Filter{}, "nope")
+	_, err := r.List(t.Context(), [[$userID]][[.Package]].[[.Type]]Filter{}, "nope")
 	testkit.WantError(t, err, apperr.KindInvalid, "invalid", "after")
 }
 
@@ -214,12 +236,12 @@ func TestListInPages(t *testing.T) {
 	r := newRig(t)
 	// All at the same time, so that only the ID keeps them apart.
 	testkit.Exec(t, r.pool, `INSERT INTO [[.Table]] ([[join .RequiredColumns ", "]])
-		SELECT [[.RequiredSQL]] FROM generate_series(1, $1::int) n`, settings.PageSize+1[[with .Parent]], r.[[.JSONGo]][[end]])
-	first, err := r.List(t.Context(), [[.Package]].[[.Type]]Filter{}, "")
+		SELECT [[.RequiredSQL]] FROM generate_series(1, $1::int) n`, settings.PageSize+1[[with .Parent]], r.[[.JSONGo]][[end]][[if .OfUser]], r.user.ID[[end]])
+	first, err := r.List(t.Context(), [[$userID]][[.Package]].[[.Type]]Filter{}, "")
 	if err != nil || len(first.Items) != settings.PageSize {
 		t.Fatalf("first page has %d [[.Plural]], %v; want %d", len(first.Items), err, settings.PageSize)
 	}
-	second, err := r.List(t.Context(), [[.Package]].[[.Type]]Filter{}, first.Next)
+	second, err := r.List(t.Context(), [[$userID]][[.Package]].[[.Type]]Filter{}, first.Next)
 	if err != nil || len(second.Items) != 1 || second.Next != "" || slices.ContainsFunc(first.Items, func(x [[.Package]].[[.Type]]) bool { return x.ID == second.Items[0].ID }) {
 		t.Errorf("second page = %+v, %v; want only the last [[.One]]", second, err)
 	}

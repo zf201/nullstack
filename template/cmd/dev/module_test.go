@@ -31,6 +31,7 @@ func moduleProject(t *testing.T) string {
 	write(t, root, webNav, "export const nav = [\n];\n")
 	write(t, root, webApp, "import { NotFoundPage } from \"./pages/NotFoundPage\";\n  <Route default component={NotFoundPage} />\n")
 	write(t, root, seedFile, "-- samples\n")
+	write(t, root, iconFile, "export const icons = {\n  package: (\n    <path />\n  ),\n  \"arrow-left\": <path />,\n  users: <path />,\n};\n")
 	return root
 }
 
@@ -57,7 +58,8 @@ func TestMakeModuleRefuses(t *testing.T) {
 		{"sprockets/--fields/name:string state:on|on", `"on" does not work`},
 		{"sprockets/--fields/name:string state:on|off?", "always has a value"},
 		{"sprockets/--fields/note:text done:bool", "must be a string"},
-		{"sprockets/--fields/name:string", "two fields"},
+		{"sprockets/--fields/name:string user_id:int/--belongs-to-user", "makes the column user_id itself"},
+		{"sprockets/--fields/name:string/--icon/rocket", "among: package, arrow-left, users"},
 		{"sprockets/--fields/name:string/--belongs-to/nosprockets", "no module internal/modules/nosprockets"},
 		{"widgets/--fields/name:string done:bool", "is there already"},
 		{"services/--fields/name:string done:bool", "Service cannot be the name of a type"},
@@ -122,6 +124,86 @@ func TestModuleIsConnected(t *testing.T) {
 		if _, err := m.edits(); isKnown != (err == nil) || err != nil && !strings.Contains(err.Error(), "component={NotFoundPage}") {
 			t.Errorf("%s: error = %v", route, err)
 		}
+	}
+}
+
+// The page of the parent leads to what belongs to it, unless somebody has rewritten it.
+func TestParentLinksToTheModule(t *testing.T) {
+	m, err := newModule("sprockets", "", "name:string", &parent{JSON: "machineId", One: "machine"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const line = "  { label: \"Added\", value: <Time value={it.createdAt} /> },\n"
+	if got, err := m.linkFrom("[\n" + line + "]"); err != nil || !strings.Contains(got, "`/sprockets?machineId=${it.id}`") || !strings.HasSuffix(got, line+"]") {
+		t.Errorf("page = %s, %v; want a link above the last line", got, err)
+	}
+	if got, err := m.linkFrom("other"); err != nil || got != "other" {
+		t.Errorf("page = %q, %v; want no change", got, err)
+	}
+}
+
+// A list has no room for everything: amounts and days are what people look for in it.
+func TestShownInTheList(t *testing.T) {
+	for fields, want := range map[string]string{
+		"name:string": "",
+		"name:string code:string? email:email notes:text":                                         "code email",
+		"name:string code:string? issued_on:date due_on:date? seats:int total:money state:on|off": "issuedOn dueOn total state",
+	} {
+		m, err := newModule("sprockets", "", fields, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range m.Shown() {
+			got = append(got, f.JSON)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s shows %q, want %q", fields, got, want)
+		}
+	}
+}
+
+// machines is a module as somebody has changed it: the app gives the number.
+func machines(t *testing.T, root, get string) {
+	t.Helper()
+	const dir = "internal/modules/machines/"
+	write(t, root, dir+"machines.go", `package machines
+type Machine struct {
+	ID uuid.UUID `+"`json:\"id\"`"+`
+	OwnerName string `+"`json:\"ownerName\"`"+`
+	Number string `+"`json:\"number\"`"+`
+	Weight int64 `+"`json:\"weight\"`"+`
+}
+type NewMachine struct {
+	Weight int64 `+"`json:\"weight\"`"+`
+}
+func (s *Service) Get(`+get+`) (Machine, error) { return Machine{}, nil }
+`)
+	write(t, root, dir+"internal/db/models.go", "package db\ntype Machine struct {\n\tID uuid.UUID\n\tNumber string\n\tWeight int64\n}\n")
+	write(t, root, appFile, strings.Replace(moduleApp, "p parts) {\n", "p parts) {\n\tmachineService := machines.NewService(p.pool)\n", 1))
+	write(t, root, "api/openapi.json", `{"operationId":"list-machines"}`)
+}
+
+func TestParentWithANumberOfTheApp(t *testing.T) {
+	root := moduleProject(t)
+	t.Chdir(root)
+	machines(t, root, "ctx context.Context, id uuid.UUID")
+	p, err := findParent("machines")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "INSERT INTO machines (id, weight, number) VALUES ($1, 1, 'Ana')"; p.LabelJSON != "number" || p.Insert != want {
+		t.Errorf("label %q, insert %q; want number and %q", p.LabelJSON, p.Insert, want)
+	}
+}
+
+// Its names would show what belongs to somebody else.
+func TestParentThatBelongsToAUser(t *testing.T) {
+	root := moduleProject(t)
+	t.Chdir(root)
+	machines(t, root, "ctx context.Context, userID, id uuid.UUID")
+	if _, err := findParent("machines"); err == nil || !strings.Contains(err.Error(), "nobody else may see") {
+		t.Errorf("error = %v, want a refusal", err)
 	}
 }
 

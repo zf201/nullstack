@@ -1,6 +1,10 @@
 -- +goose Up
 CREATE TABLE [[.Table]] (
     [[.Pad "id"]] uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+[[- if .OfUser]]
+    -- Whoever deletes their account deletes [[.Plural]] too.
+    [[.Pad "user_id"]] uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+[[- end]]
 [[- with .Parent]]
     -- As long as [[$.Plural]] belong to it, [[a .One]] cannot be deleted. ON DELETE CASCADE
     -- after REFERENCES would delete them too.
@@ -13,8 +17,8 @@ CREATE TABLE [[.Table]] (
     [[.Pad "created_at"]] timestamptz NOT NULL DEFAULT now()
 );
 
--- The order of the list.
-CREATE INDEX [[.Table]]_newest ON [[.Table]] (created_at DESC, id DESC);
+-- The order of the list[[if .OfUser]], for one user[[end]].
+CREATE INDEX [[.Table]]_newest ON [[.Table]] ([[if .OfUser]]user_id, [[end]]created_at DESC, id DESC);
 [[- with .Parent]]
 
 -- The same for one [[.One]]. Postgres also uses it before a delete.

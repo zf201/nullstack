@@ -23,7 +23,8 @@ test("shows everything about [[a .One]]", async () => {
   );
   await screen.findByRole("heading", { name: /^One/ });
   const shown = screen.getAllByRole("definition").map((value) => value.textContent);
-  expect(shown.slice(0, -1)).toEqual([ [[with .Parent]]"[[.Sample]]", [[end]][[range .Details]][[.Shown]], [[end]]]);
+  const want: string[] = [ [[with .Parent]]"[[.Sample]]", [[end]][[range .Details]][[.Shown]], [[end]]];
+  expect(shown.slice(0, want.length)).toEqual(want);
 [[- with .Note]]
   expect(screen.getAllByText([[.Shown]])[0]).toBeTruthy();
 [[- end]]

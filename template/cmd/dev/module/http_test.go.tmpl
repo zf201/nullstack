@@ -11,6 +11,9 @@ import (
 	"github.com/google/uuid"
 
 	"example.com/app/internal/modules/[[.Package]]"
+[[- if .OfUser]]
+	"example.com/app/internal/platform/testkit"
+[[- end]]
 )
 
 type body map[string]any
@@ -52,6 +55,16 @@ func TestHTTP(t *testing.T) {
 	if got.[[.Label.Go]] != "Two" || !reflect.DeepEqual(page.Items, [][[.Package]].[[.Type]]{got}) {
 		t.Errorf("get = %+v, list = %+v; want Two in both", got, page.Items)
 	}
+[[- if .OfUser]]
+
+	eva := api.As(testkit.User(t, r.pool, "Eva"))
+	eva.Get(path).Problem(404)
+	eva.Put(path, r.edit("Three")).Problem(404)
+	eva.Delete(path).Problem(404)
+	if got := string(eva.Get("/api/[[.Path]]").Want(200).Body); got != `{"items":[]}`+"\n" {
+		t.Errorf("list of somebody else = %s", got)
+	}
+[[- end]]
 
 	api.Delete(path).Want(204)
 	api.Get(path).Problem(404)

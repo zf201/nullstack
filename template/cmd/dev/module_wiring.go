@@ -56,19 +56,22 @@ func findParent(name string) (*parent, error) {
 	if p.Type = code.recordType(); p.Type == "" {
 		return nil, unlike("its service has no method Get that returns one")
 	}
+	if get := code.methods["Get"]; get.Type.Params.NumFields() != 2 {
+		return nil, unlike("its Get takes more than an ID, probably the user to whom the record belongs, whose name nobody else may see")
+	}
 	one := words(strings.ToLower(p.Type[:1]) + p.Type[1:])
 	p.One, p.Label, p.Var, p.Code = strings.Join(one, " "), sentence(one), camel(one), strings.Join(one, "_")
 	p.Column, p.JSON, p.Go = p.Code+"_id", p.Var+"Id", p.Type+"ID"
 	p.NameJSON, p.NameGo, p.JSONGo = p.Var+"Name", p.Type+"Name", p.Var+"ID"
 
-	for _, f := range code.fields("New" + p.Type) {
+	for _, f := range slices.Concat(code.fields("New"+p.Type), code.given(p.Type)) {
 		if p.LabelJSON == "" && f.isText() {
 			p.LabelJSON, p.labelGo = f.json, f.name
 		}
 		p.HasEmail = p.HasEmail || f.json == "email" && p.LabelJSON == "name"
 	}
 	if p.LabelJSON == "" {
-		return nil, unlike("New" + p.Type + " has no text that could name one")
+		return nil, unlike(p.Type + " has no text that could name one")
 	}
 	p.hasNames = code.methods["Names"] != nil
 	document, err := os.ReadFile("api/openapi.json")
@@ -106,7 +109,7 @@ func findParent(name string) (*parent, error) {
 // itself. Going through the services would need all of their parts.
 func (p *parent) insert(code *moduleCode, depth int) (before []string, err error) {
 	columns, values := []string{"id"}, []string{"$1"}
-	for _, f := range code.fields("New" + p.Type) {
+	for _, f := range slices.Concat(code.fields("New"+p.Type), code.given(p.Type)) {
 		if strings.Contains(f.tag.Get("json"), ",omitempty") || strings.HasPrefix(f.goType, "*") {
 			continue
 		}
@@ -144,8 +147,10 @@ func (p *parent) insert(code *moduleCode, depth int) (before []string, err error
 			before = append(before, more...)
 			before = append(before, strings.Replace(above.Insert, "$1", "gen_random_uuid()", 1))
 			value = "(SELECT id FROM " + table + ")"
+		case f.isGiven: // and probably has a default, such as a time
+			continue
 		default:
-			return nil, fmt.Errorf("the field %s of New%s is a %s, which this command cannot fill in for the tests", f.name, p.Type, f.goType)
+			return nil, fmt.Errorf("the field %s of %s is a %s, which this command cannot fill in for the tests", f.name, p.Type, f.goType)
 		}
 		columns, values = append(columns, column), append(values, value)
 	}
@@ -157,6 +162,7 @@ func (p *parent) insert(code *moduleCode, depth int) (before []string, err error
 type moduleCode struct {
 	structs map[string]*ast.StructType
 	methods map[string]*ast.FuncDecl // of Service
+	columns map[string]bool          // of its tables, as sqlc spells them in Go
 }
 
 func parseModule(pkg string) (*moduleCode, error) {
@@ -164,7 +170,7 @@ func parseModule(pkg string) (*moduleCode, error) {
 	if err != nil || len(files) == 0 {
 		return nil, errors.Join(err, fmt.Errorf("there is no module internal/modules/%s", pkg))
 	}
-	code := &moduleCode{map[string]*ast.StructType{}, map[string]*ast.FuncDecl{}}
+	code := &moduleCode{map[string]*ast.StructType{}, map[string]*ast.FuncDecl{}, map[string]bool{}}
 	for _, name := range files {
 		file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
 		if err != nil {
@@ -187,6 +193,16 @@ func parseModule(pkg string) (*moduleCode, error) {
 			}
 		}
 	}
+	models, err := parser.ParseFile(token.NewFileSet(), "internal/modules/"+pkg+"/internal/db/models.go", nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	ast.Inspect(models, func(n ast.Node) bool {
+		if f, ok := n.(*ast.Field); ok && len(f.Names) == 1 {
+			code.columns[f.Names[0].Name] = true
+		}
+		return true
+	})
 	return code, nil
 }
 
@@ -202,11 +218,27 @@ func (c *moduleCode) recordType() string {
 type codeField struct {
 	name, json, goType string
 	tag                reflect.StructTag
+	isGiven            bool
 }
 
-// isText reports whether it is a short text that people type.
+// isText reports whether it is a text that is never empty: one that people must type, or
+// one that the app gives.
 func (f codeField) isText() bool {
-	return f.goType == "string" && f.tag.Get("enum") == "" && f.tag.Get("format") == "" && f.tag.Get("minLength") != ""
+	return f.goType == "string" && f.tag.Get("enum") == "" && f.tag.Get("format") == "" && (f.tag.Get("minLength") != "" || f.isGiven)
+}
+
+// given are the columns that the app fills in by itself, such as the number of an
+// invoice: a record has them, and the input does not.
+func (c *moduleCode) given(record string) (fields []codeField) {
+	input := c.fields("New" + record)
+	for _, f := range c.fields(record) {
+		isInput := slices.ContainsFunc(input, func(other codeField) bool { return other.json == f.json })
+		if !isInput && c.columns[f.name] && !slices.Contains([]string{"id", "version", "createdAt"}, f.json) {
+			f.isGiven = true
+			fields = append(fields, f)
+		}
+	}
+	return fields
 }
 
 func (c *moduleCode) fields(name string) (fields []codeField) {
@@ -220,7 +252,7 @@ func (c *moduleCode) fields(name string) (fields []codeField) {
 		text, _ := strconv.Unquote(f.Tag.Value)
 		tag := reflect.StructTag(text)
 		json, _, _ := strings.Cut(tag.Get("json"), ",")
-		fields = append(fields, codeField{f.Names[0].Name, json, typeText(f.Type), tag})
+		fields = append(fields, codeField{f.Names[0].Name, json, typeText(f.Type), tag, false})
 	}
 	return fields
 }
@@ -340,7 +372,9 @@ func (m *module) edits() (edits []change, err error) {
 		if err != nil {
 			return fmt.Errorf("%s: %w", file, err)
 		}
-		edits = append(edits, change{file, old, []byte(want)})
+		if want != string(old) {
+			edits = append(edits, change{file, old, []byte(want)})
+		}
 		return nil
 	}
 	app := m.connect
@@ -355,7 +389,7 @@ func (m *module) edits() (edits []change, err error) {
 	}
 	nav := func(s string) (string, error) {
 		return insertBefore(s, `(?m)^\s*\.\.\.\(import\.meta\.env\.DEV|^\];`, `];`,
-			fmt.Sprintf("  { href: \"/%s\", label: \"%s\", icon: \"package\" },\n", m.Path, m.Title))
+			fmt.Sprintf("  { href: \"/%s\", label: \"%s\", icon: %q },\n", m.Path, m.Title, m.Icon))
 	}
 	if err := errors.Join(edit(appFile, app), edit(webApp, routes), edit(webNav, nav)); err != nil {
 		return nil, err
@@ -366,12 +400,36 @@ func (m *module) edits() (edits []change, err error) {
 			return nil, err
 		}
 	}
+	if m.Parent != nil && isFile(m.Parent.page()) {
+		err = edit(m.Parent.page(), m.linkFrom)
+	}
 	if p := m.Parent; p != nil && !p.hasNames {
-		err = errors.Join(
+		err = errors.Join(err,
 			edit("internal/modules/"+p.Package+"/queries.sql", func(s string) (string, error) { return s + p.namesQuery(), nil }),
 			edit("internal/modules/"+p.Package+"/service.go", func(s string) (string, error) { return s + p.namesMethod(), nil }))
 	}
 	return edits, err
+}
+
+// page is what shows one record of the parent.
+func (p *parent) page() string {
+	return "web/src/features/" + p.Path + "/" + p.Type + "Details.tsx"
+}
+
+// linkFrom adds a link to the records that belong to the parent, above the day on which
+// it was added. A page that has no such line stays as it is.
+func (m *module) linkFrom(s string) (string, error) {
+	at := regexp.MustCompile(`(?m)^\s*\{ label: "Added", value: <Time value=\{(\w+)\.createdAt\} />`).FindStringSubmatchIndex(s)
+	if at == nil {
+		return s, nil
+	}
+	record := s[at[2]:at[3]]
+	return s[:at[0]] + fmt.Sprintf(`{ label: %q, value: <a href={`+"`/%s?%s=${%s.id}`"+`} class="underline decoration-line-strong underline-offset-2 hover:decoration-current">%s of this %s</a> },
+`, m.Title, m.Path, m.Parent.JSON, record, m.Title, m.Parent.One) + s[at[0]:], nil
+}
+
+func (m *module) isLinked(edits []change) bool {
+	return slices.ContainsFunc(edits, func(e change) bool { return e.path == m.Parent.page() })
 }
 
 // connect adds the module to the end of addModules, and its import to the others.
