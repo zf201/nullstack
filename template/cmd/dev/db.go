@@ -220,11 +220,8 @@ func dbReset(ctx context.Context, t *tool, args []string) error {
 	if err := migrate(ctx, t.out, cfg); err != nil {
 		return err
 	}
-	if cfg.Env != "development" {
+	if cfg.Env != "development" || slices.Contains(args, "--empty") {
 		return nil
-	}
-	if slices.Contains(args, "--empty") {
-		return noteSamples(ctx, cfg.DatabaseURL) // or null dev would add them
 	}
 	return addSamples(ctx, t.out, cfg.DatabaseURL)
 }

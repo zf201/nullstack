@@ -21,7 +21,7 @@ The last one prints, shortened:
 ```text
 ✓ Database         shop on 127.0.0.1:23594                          0.0 s
 ✓ Migrations       4 of the app, 8 of the job queue                 0.5 s
-✓ Sample data      added from db/seed.sql
+✓ Sample data      12 rows added to shop on 127.0.0.1:23594
 ✓ API              built                                            1.3 s
 ✓ Web              ready                                            1.3 s
 

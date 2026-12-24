@@ -8,9 +8,12 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // labelled returns a writer that puts name before every line. With pretty it lays
@@ -38,9 +41,13 @@ func (l *labelled) Write(p []byte) (int, error) {
 	end := bytes.LastIndexByte(l.partial, '\n') + 1
 	var lines []byte
 	for line := range bytes.Lines(l.partial[:end]) {
-		if l.pretty {
-			lines = append(lines, l.layOut(strings.TrimSuffix(string(line), "\n"))...)
-		} else {
+		text := strings.TrimSuffix(string(line), "\n")
+		switch {
+		case l.pretty:
+			lines = append(lines, l.layOut(text)...)
+		case l.console.person:
+			lines = append(lines, l.name+" │ "+visible(text)+"\n"...)
+		default:
 			lines = append(append(lines, l.name+" │ "...), line...)
 		}
 	}
@@ -53,7 +60,18 @@ func (l *labelled) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// flush writes a last line that has no end.
+// say writes a line of null dev itself, which may have colours.
+func (l *labelled) say(text string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	line := l.name + " │ " + text + "\n"
+	if l.pretty {
+		line = l.lineAt(time.Now(), text)
+	}
+	_, _ = io.WriteString(l.console, line)
+}
+
+// flush writes a last line that has no end, of a program that has ended.
 func (l *labelled) flush() {
 	l.mu.Lock()
 	unfinished := len(l.partial) > 0
@@ -61,27 +79,53 @@ func (l *labelled) flush() {
 	if unfinished {
 		_, _ = l.Write([]byte("\n"))
 	}
+	l.mu.Lock()
+	l.inMail = false
+	l.mu.Unlock()
 }
 
-// layOut puts the time and the name before the text of a line, but does not
-// repeat the same time.
+// visible shows what would steer a terminal, such as \x1b, instead of passing it
+// on: the log has text of users. That includes what reverses the order of letters.
+func visible(text string) string {
+	var out strings.Builder
+	for i, r := range text {
+		switch {
+		case r == utf8.RuneError && !strings.HasPrefix(text[i:], string(r)):
+			fmt.Fprintf(&out, `\x%02x`, text[i])
+		case unicode.IsControl(r) && r != '\t', r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+			out.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
+		default:
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+
 func (l *labelled) layOut(line string) string {
 	if l.name == "web" {
+		line = terminalCodes.ReplaceAllString(line, "") // Vite has colours if FORCE_COLOR is set
 		if viteBanner.MatchString(line) {
 			return ""
 		}
 		line = viteTime.ReplaceAllString(line, "")
 	}
-	at, text := time.Now(), line
 	if entry, ok := readEntry(line); ok {
-		at, text = entry.at, entry.write(l.console)
-	} else if l.name == "api" {
-		// The mail of development is one block between two such lines.
-		border := strings.HasPrefix(line, "--- ") && strings.HasSuffix(line, "mail ---")
-		if l.inMail = l.inMail != border; border || l.inMail {
-			text = paint(l.console, cyan, line)
-		}
+		return l.lineAt(entry.at, entry.write(l.console))
 	}
+	text := visible(line)
+	// The mail of development is one block between these two lines.
+	if l.inMail = l.inMail || line == "--- mail ---"; l.inMail && l.name == "api" {
+		text = paint(l.console, cyan, text)
+	}
+	if line == "--- end of mail ---" {
+		l.inMail = false
+	}
+	return l.lineAt(time.Now(), text)
+}
+
+// lineAt puts the time and the name before a text, but does not repeat the same
+// time.
+func (l *labelled) lineAt(at time.Time, text string) string {
 	clock := at.Local().Format(time.TimeOnly)
 	if clock == l.last {
 		clock = strings.Repeat(" ", len(clock))
@@ -98,80 +142,93 @@ var (
 	viteTime   = regexp.MustCompile(`^\d+:\d+:\d+( [AP]M)? \[vite\] (\((client|ssr)\) )?`)
 )
 
-// logEntry is a line that slog wrote as JSON.
+// logEntry is a line that slog wrote as JSON. Its values can have equal names.
 type logEntry struct {
 	at             time.Time
 	level, message string
-	names          []string // of the values, in their order
-	values         map[string]string
+	values         []logValue
 }
 
-// readEntry takes only an object with the three values that slog always writes.
+type logValue struct{ name, text string }
+
+// readEntry takes only an object that starts as slog starts it.
 func readEntry(line string) (e logEntry, ok bool) {
-	if !strings.HasPrefix(line, "{") {
+	if !strings.HasPrefix(line, "{") || !json.Valid([]byte(line)) {
 		return e, false
 	}
-	var raw map[string]json.RawMessage
-	if json.Unmarshal([]byte(line), &raw) != nil {
-		return e, false
-	}
-	e.values = map[string]string{}
-	for name, value := range raw {
-		var text string
-		if json.Unmarshal(value, &text) != nil {
-			text = string(value) // a number, a list and so on
+	parts := json.NewDecoder(strings.NewReader(line))
+	_, _ = parts.Token() // {
+	for parts.More() {
+		name, _ := parts.Token()
+		var raw json.RawMessage
+		_ = parts.Decode(&raw)
+		text := string(raw) // a number, null, a list and so on
+		if raw[0] == '"' {
+			_ = json.Unmarshal(raw, &text)
 		}
-		e.values[name] = text
+		e.values = append(e.values, logValue{fmt.Sprint(name), text})
 	}
-	at, err := time.Parse(time.RFC3339Nano, e.values["time"])
-	e.at, e.level, e.message = at, e.values["level"], e.values["msg"]
-	if err != nil || e.level == "" || e.message == "" {
-		return e, false
-	}
-	order := json.NewDecoder(strings.NewReader(line))
-	_, _ = order.Token() // {
-	for order.More() {
-		name, _ := order.Token()
-		var skipped json.RawMessage
-		_ = order.Decode(&skipped)
-		if name := fmt.Sprint(name); !slices.Contains([]string{"time", "level", "msg"}, name) {
-			e.names = append(e.names, name)
-		}
-	}
-	return e, true
+	at, err := time.Parse(time.RFC3339Nano, e.take("time"))
+	e.at, e.level, e.message = at, e.take("level"), e.take("msg")
+	return e, err == nil && e.level != "" && e.message != ""
 }
 
-var simpleValue = regexp.MustCompile(`^[^\s"=]+$`)
+// take removes the first value of that name.
+func (e *logEntry) take(name string) string {
+	i := slices.IndexFunc(e.values, func(v logValue) bool { return v.name == name })
+	if i < 0 {
+		return ""
+	}
+	text := e.values[i].text
+	e.values = slices.Delete(e.values, i, i+1)
+	return text
+}
+
+var (
+	simpleValue = regexp.MustCompile(`^[^\s"=]+$`)
+	httpStatus  = regexp.MustCompile(`^\d{3}$`)
+)
 
 func (e logEntry) write(w io.Writer) string {
-	if status := e.values["status"]; e.message == "request" && len(status) == 3 {
-		style := map[byte]string{'4': amber, '5': red}[status[0]]
-		if style != "" {
-			status = paint(w, style, status)
-		}
-		text := fmt.Sprintf("%-6s %-38s %s %s", e.values["method"], cmp.Or(e.values["route"], "(no such route)"), status, paint(w, faint, fmt.Sprintf("%5s ms", e.values["durationMs"])))
-		if style == red {
-			text += paint(w, faint, "  requestId="+e.values["requestId"])
-		}
-		return text
-	}
-	text, after := e.message, ""
+	text := visible(e.message)
+	isStatus := func(v logValue) bool { return v.name == "status" && httpStatus.MatchString(v.text) }
 	switch {
-	case e.level == "WARN":
+	case e.message == "request" && slices.ContainsFunc(e.values, isStatus):
+		status := e.take("status")
+		failed := status[0] == '5'
+		if failed {
+			status = paint(w, red, status)
+		} else if status[0] == '4' {
+			status = paint(w, amber, status)
+		}
+		method, route := visible(e.take("method")), visible(cmp.Or(e.take("route"), "(no such route)"))
+		text = fmt.Sprintf("%-6s %-38s %s %s", method, route, status, paint(w, faint, fmt.Sprintf("%5s ms", visible(e.take("durationMs")))))
+		if id := e.take("requestId"); failed {
+			text += " " + paint(w, faint, " requestId="+visible(id))
+		} else if len(e.values) > 0 {
+			text += " "
+		}
+	case strings.HasPrefix(e.level, "DEBUG"):
+		text = paint(w, faint, "debug "+text)
+	case strings.HasPrefix(e.level, "WARN"):
 		text = paint(w, amber, string(warn)+" "+text)
 	case strings.HasPrefix(e.level, "ERROR"):
 		text = paint(w, red, string(problem)+" "+text)
 	}
-	for _, name := range e.names {
-		value := e.values[name]
+	after := ""
+	for _, v := range e.values {
+		name, value := visible(v.name), v.text
 		switch {
 		case strings.Contains(value, "\n"): // such as a stack
-			after += "\n" + paint(w, faint, name+":") + "\n" + strings.TrimSpace(value)
-		case simpleValue.MatchString(value):
-			text += " " + paint(w, faint, name+"=") + value
-		default:
-			text += " " + paint(w, faint, name+"=") + fmt.Sprintf("%q", value)
+			after += "\n" + paint(w, faint, name+":")
+			for line := range strings.SplitSeq(strings.TrimSpace(value), "\n") {
+				after += "\n" + visible(line)
+			}
+			continue
+		case !simpleValue.MatchString(value) || visible(value) != value:
+			value = strconv.Quote(value)
 		}
+		text += " " + paint(w, faint, name+"=") + value
 	}
 	return text + after
 }

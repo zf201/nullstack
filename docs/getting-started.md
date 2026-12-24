@@ -41,6 +41,8 @@ cd shop
 
 It also installs the packages of the web app. If that fails, for example without a network, it prints the command to repeat later.
 
+If you run `npm ci` yourself, it may report vulnerabilities. They are in packages for development, which never reach a server or a browser: `npm audit --omit=dev --prefix web` looks at the others.
+
 ## Run it
 
 Start Docker, then:

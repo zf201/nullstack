@@ -59,7 +59,7 @@ func dev(ctx context.Context, t *tool, args []string) error {
 	if err := startDatabase(ctx, out, cfg.DatabaseURL); err != nil {
 		return err
 	}
-	finished("Database", local.Name+" on "+local.Host+":"+local.Port, begin).write(out)
+	finished(out, "Database", local.Name+" on "+local.Host+":"+local.Port, begin).write(out)
 	bin, err := os.MkdirTemp("", "dev-")
 	if err != nil {
 		return err
@@ -74,7 +74,16 @@ func dev(ctx context.Context, t *tool, args []string) error {
 	if cfg.Env != "production" {
 		api.database = cfg.DatabaseURL
 	}
-	api.samples = cfg.Env == "development"
+	if cfg.Env == "development" {
+		if api.samples, err = isNew(ctx, cfg.DatabaseURL); err != nil {
+			return err
+		}
+	}
+	defer func() {
+		if api.samples && isFile(seedFile) {
+			finding{warn, "Sample data", "not added, because null dev stopped before", "null db seed, unless the next null dev adds it"}.write(out)
+		}
+	}()
 	built := scan(".")
 	api.rebuild(ctx, now)
 	defer api.stop(now)
@@ -91,7 +100,7 @@ func dev(ctx context.Context, t *tool, args []string) error {
 		if !answers(ctx, web) {
 			return
 		}
-		finished("Web", "ready", begin).write(out)
+		finished(out, "Web", "ready", begin).write(out)
 		mail := "is printed here"
 		if cfg.SMTPURL != "" {
 			mail = "goes to the server of SMTP_URL"
@@ -186,7 +195,7 @@ type apiServer struct {
 	grace time.Duration
 	// database is where edited migrations are looked for; none if empty.
 	database string
-	samples  bool // add the sample data if the database is new
+	samples  bool // the database is new, and gets the sample data after its migrations
 
 	builds  int
 	binary  string   // the build that runs
@@ -233,7 +242,10 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 		}
 		if err == nil && a.samples {
 			a.samples = false
-			addSamplesOnce(ctx, a.console(), a.database)
+			// The app works without.
+			if seedErr := addSamples(ctx, a.console(), a.database); seedErr != nil {
+				finding{warn, "Sample data", seedErr.Error(), "correct " + seedFile + ", then run null db seed"}.write(a.console())
+			}
 		}
 	}
 	if ctx.Err() != nil {
@@ -265,7 +277,7 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 	took := fmt.Sprintf("built in %.1f s", time.Since(begin).Seconds())
 	switch {
 	case a.builds == 1:
-		finished("API", "built", begin).write(a.console())
+		finished(a.console(), "API", "built", begin).write(a.console())
 	case a.broken:
 		a.say(fine, "repaired, "+took)
 	default:
@@ -280,7 +292,12 @@ func (a *apiServer) say(m mark, text string) {
 	if m == problem {
 		style = bold + red
 	}
-	fmt.Fprintln(a.out, paint(a.console(), style, string(m)+" "+text))
+	text = paint(a.console(), style, string(m)+" "+text)
+	if l, ok := a.out.(*labelled); ok {
+		l.say(text)
+		return
+	}
+	fmt.Fprintln(a.out, text)
 }
 
 func (a *apiServer) sayApplied(names string, since time.Time) {
@@ -295,7 +312,7 @@ func (a *apiServer) sayApplied(names string, since time.Time) {
 	if queue := strings.Count(names, "river "); queue > 0 {
 		text = fmt.Sprintf("%d of the app, %d of the job queue", strings.Count(names, "\n")+1-queue, queue)
 	}
-	finished("Migrations", strings.ReplaceAll(text, "\n", ", "), since).write(a.console())
+	finished(a.console(), "Migrations", strings.ReplaceAll(text, "\n", ", "), since).write(a.console())
 }
 
 // console is what the output goes to in the end, for its colours.

@@ -71,25 +71,6 @@ func TestStatusStaysBelowTheOutput(t *testing.T) {
 	}
 }
 
-func TestWrapsBetweenWords(t *testing.T) {
-	for _, c := range []struct {
-		text   string
-		length int
-		want   string
-	}{
-		{"one two three", 0, "one two three"},
-		{"one two three", 7, "one two\nthree"},
-		{"one two\nthree four", 8, "one two\nthree\nfour"},
-		{"žžž two", 3, "žžž\ntwo"},
-		{"a-very-long-word and more", 5, "a-very-long-word\nand\nmore"},
-		{"a-very-long-word", 5, "a-very-long-word"},
-	} {
-		if got := wrap(c.text, c.length); got != c.want {
-			t.Errorf("wrap(%q, %d) = %q, want %q", c.text, c.length, got, c.want)
-		}
-	}
-}
-
 func TestHelpFitsATerminal(t *testing.T) {
 	var out bytes.Buffer
 	c := &console{w: &out, person: true}
@@ -126,7 +107,13 @@ func TestLogForPeople(t *testing.T) {
 			entry(`"level":"INFO","msg":"listening","z":"two words","a":1.50,"b":{"c":[1]},"d":""`),
 			head + `listening z="two words" a=1.50 b="{\"c\":[1]}" d=""` + "\n",
 		},
-		"a warning": {entry(`"level":"WARN","msg":"slow"`), head + "! slow\n"},
+		"a request with more": {
+			entry(`"level":"INFO","msg":"request","method":"GET","route":"/","status":200,"durationMs":2,"user":"ana","status":"odd"`),
+			head + "GET    /                                      200     2 ms  user=ana status=odd\n",
+		},
+		"equal names and null": {entry(`"level":"INFO","msg":"hi","a":1,"a":2,"msg":"mine","b":null`), head + "hi a=1 a=2 msg=mine b=null\n"},
+		"a detail":             {entry(`"level":"DEBUG","msg":"cache"`), head + "debug cache\n"},
+		"a warning":            {entry(`"level":"WARN","msg":"slow"`), head + "! slow\n"},
 		"an error with a stack": {
 			entry(`"level":"ERROR","msg":"panic","error":"oh no","stack":"one\n\ttwo\n"`),
 			head + "✗ panic error=\"oh no\"\n                 stack:\n                 one\n                 \ttwo\n",
@@ -168,37 +155,63 @@ func TestLogForPeople(t *testing.T) {
 func TestMailStandsOut(t *testing.T) {
 	var out bytes.Buffer
 	l := (&console{w: &out, person: true, color: true}).labelled("api", true)
-	io.WriteString(l, "before\n--- mail ---\nTo: ana@example.com\n--- end of mail ---\nafter\n")
+	io.WriteString(l, "--- end of mail ---\nbefore\n--- mail ---\nTo: ana@example.com\n--- end of mail ---\nafter\n")
 	for i, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
-		if isMail := i > 0 && i < 4; strings.Contains(line, cyan) != isMail {
+		if isMail := i > 1 && i < 5; strings.Contains(line, cyan) != isMail {
 			t.Errorf("line %d = %q; want only the mail in its colour", i+1, line)
 		}
 	}
 }
 
-func TestOneCauseIsShownOnce(t *testing.T) {
-	fails := func(text string) func(context.Context, io.Writer) error {
+func TestEveryFailureIsShown(t *testing.T) {
+	fails := func(text, fix string) func(context.Context, io.Writer) error {
 		return func(_ context.Context, w io.Writer) error {
 			io.WriteString(w, text)
-			return errors.New("exit status 1")
+			return fixable{errors.New("exit status 1"), fix}
 		}
 	}
 	var out bytes.Buffer
-	failed := RunSteps(t.Context(), &out, []Step{
-		{Name: "vet", Run: fails("# shop/a\nvet: a/a.go:7:2: undefined: x\n")},
-		{Name: "lint", Run: fails("a/a.go:7:2: undefined: x (typecheck)\n")},
-		{Name: "styles", Run: fails("a/b.go:1: : # shop/a\n\na/a.go\n  9:3  error  no\n")},
-		{Name: "other", Run: fails("a/a.go:8:2: too long\n")},
-		{Name: "test", Run: fails("./a/a.go:7:2: undefined: x\n--- FAIL: TestB (0.00s)\n")},
-		{Name: "no place", Run: fails("no network\n")},
+	RunSteps(t.Context(), &out, []Step{
+		{Name: "web types", Run: fails("src/a.tsx(9,3): error TS1: no\n", "")},
+		{Name: "web lint", Run: fails("src/a.tsx\n  4:3  error  unsafe\n", "")},
+		{Name: "gofmt", Run: fails("a/a.go\n", "gofmt -w a/a.go")},
+		{Name: "go vet", Run: fails("a/a.go:7:2: undefined: x\n", "")},
 	})
-	_, details, _ := strings.Cut(out.String(), "\n\n")
-	if failed != 6 || !strings.Contains(details, "where the code above is wrong: lint, styles\n") || strings.Contains(details, "typecheck") || strings.Contains(details, "9:3") {
-		t.Errorf("failed = %d, %s; want the line that is known only once", failed, out.String())
-	}
-	for _, want := range []string{"vet: a/a.go:7:2", "too long", "TestB", "no network"} {
-		if !strings.Contains(details, want) {
-			t.Errorf("lacks %q: %s", want, details)
+	for _, want := range []string{"9,3", "4:3  error  unsafe", "fix: gofmt -w a/a.go", "a/a.go:7:2"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("lacks %q: %s", want, out.String())
 		}
+	}
+}
+
+// What users write reaches the log, and must not steer the terminal.
+func TestLogCannotSteerTheTerminal(t *testing.T) {
+	head := `{"time":"2026-12-24T19:47:31Z","level":"INFO",`
+	const evil = `\u001b[2J\r\n\u009b1m\u202e\u2066\u007f\u0007`
+	for _, line := range []string{
+		head + `"msg":"` + evil + `","value":"` + evil + `","` + evil + `":"simple` + `\u001b` + `","stack":"one\n` + evil + `"}`,
+		head + `"msg":"request","method":"` + evil + `","route":"` + evil + `","status":500,"requestId":"` + evil + `","other":"` + evil + `"}`,
+		"plain \x1b]0;title\x07 \r \u202a \u2069 \u009b \x9b",
+		"--- mail ---",
+		"Name: \x1b[31mAna\x1b[0m",
+	} {
+		for _, pretty := range []bool{true, false} {
+			var out bytes.Buffer
+			io.WriteString((&console{w: &out, person: true}).labelled("api", pretty), line+"\n")
+			if found := regexp.MustCompile(`[\x00-\x08\x0b-\x1f\x7f-\x{9f}\x{202a}-\x{202e}\x{2066}-\x{2069}]`).FindString(out.String()); found != "" || !utf8.Valid(out.Bytes()) {
+				t.Errorf("%q, pretty %t = %q, which has %q", line, pretty, out.String(), found)
+			}
+		}
+	}
+	var out bytes.Buffer
+	io.WriteString((&console{w: &out, person: true}).labelled("api", true), "a\tč \x1b[2J \u202e\n")
+	if want := "a\tč \\x1b[2J \\u202e\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("line = %q, want it to end with %q", out.String(), want)
+	}
+	// Whoever reads a pipe gets what the app wrote.
+	out.Reset()
+	io.WriteString((&console{w: &out}).labelled("api", false), "a \x1b[2J\n")
+	if want := "api │ a \x1b[2J\n"; out.String() != want {
+		t.Errorf("in a pipe = %q, want %q", out.String(), want)
 	}
 }

@@ -43,7 +43,7 @@ func TestStaleGeneratedFiles(t *testing.T) {
 	write(t, fresh, "web/src/api/new.gen.ts", clientFile)
 
 	var out strings.Builder
-	failed := RunSteps(t.Context(), &out, []Step{generatedStep(func(context.Context) ([]string, error) { return staleFiles(project, fresh, generatedKinds...) })})
+	failed, _ := RunSteps(t.Context(), &out, []Step{generatedStep(func(context.Context) ([]string, error) { return staleFiles(project, fresh, generatedKinds...) })})
 	if failed != 1 || !strings.Contains(out.String(), "null gen") {
 		t.Errorf("failed = %d, %s; want 1 and the command that repairs it", failed, out.String())
 	}
@@ -175,9 +175,6 @@ func TestCompareGeneratedChangesNothing(t *testing.T) {
 	packages := filepath.Join(source, "web", "node_modules")
 	if _, err := os.Stat(packages); err != nil {
 		t.Skip("needs the web app's packages, run: npm ci --prefix web")
-	}
-	if _, err := output(t.Context(), source, "go", "build", "-o", os.DevNull, "./cmd/app"); err != nil {
-		t.Skip("the app does not compile, which null check says anyway")
 	}
 	project := t.TempDir()
 	err = walkProject(source, func(path string, _ os.DirEntry) error {

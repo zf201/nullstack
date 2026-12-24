@@ -1,10 +1,12 @@
 package main
 
 import (
-	"context"
-	"io"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -21,60 +23,76 @@ func number(t *testing.T, pool *pgxpool.Pool, sql string) (n int) {
 
 // A later migration must not break the sample data unnoticed.
 func TestSampleDataFitsTheTables(t *testing.T) {
-	pool := testkit.Database(t)
-	for range 2 {
-		if err := runSeed(t.Context(), pool, read(t, "../..", seedFile)); err != nil {
-			t.Fatalf("%v; correct the file as the tables are now", err)
-		}
+	content, err := os.ReadFile("../../" + seedFile)
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("this project has no samples")
+	} else if err != nil {
+		t.Fatal(err)
 	}
-	if n := number(t, pool, "SELECT count(*) FROM customers"); n == 0 {
-		t.Error("there are no samples")
+	pool := testkit.Database(t)
+	if _, err := runSeed(t.Context(), pool, string(content)); err != nil {
+		t.Fatalf("%v; correct the file as the tables are now", err)
 	}
 	if n := number(t, pool, "SELECT count(*) FROM river_job"); n != 0 {
 		t.Errorf("the samples save %d jobs, which would send mail", n)
 	}
-	err := runSeed(t.Context(), pool, "SELECT 1;\n\nSELECT nothing;\n")
+}
+
+func TestSeedCountsAndNamesTheLine(t *testing.T) {
+	pool := testkit.Database(t)
+	rows, err := runSeed(t.Context(), pool, "CREATE TABLE a (n int PRIMARY KEY);\nINSERT INTO a VALUES (1), (2);\nINSERT INTO a VALUES (2), (3) ON CONFLICT DO NOTHING;\nUPDATE a SET n = n + 10;")
+	if err != nil || rows != 3 {
+		t.Errorf("rows = %d, %v; want the 3 that were added", rows, err)
+	}
+	_, err = runSeed(t.Context(), pool, "INSERT INTO a VALUES (9);\n\nSELECT nothing;\n")
 	if err == nil || !strings.Contains(err.Error(), "db/seed.sql:3: ") {
 		t.Errorf("error = %v, want the line of the file", err)
 	}
+	if n := number(t, pool, "SELECT count(*) FROM a"); n != 3 {
+		t.Errorf("%d rows, want nothing of a file that fails", n)
+	}
 }
 
-func TestSamplesComeOnlyOnce(t *testing.T) {
-	root := t.TempDir()
-	write(t, root, seedFile, "INSERT INTO customers (name, email) VALUES ('Ana', 'ana@example.com') ON CONFLICT DO NOTHING;")
-	t.Chdir(root)
-	const count = "SELECT count(*) FROM customers"
-
+// Migrations may insert rows, so rows say nothing about whether a database is new.
+func TestNewDatabaseGetsSamplesOnce(t *testing.T) {
+	url := testkit.EmptyDatabase(t)
+	if fresh, err := isNew(t.Context(), url); err != nil || !fresh {
+		t.Errorf("an empty database is new = %t, %v; want true", fresh, err)
+	}
 	pool := testkit.Database(t)
-	url := pool.Config().ConnString()
-	addSamplesOnce(t.Context(), io.Discard, url)
-	if n := number(t, pool, count); n != 1 {
-		t.Errorf("a new database has %d customers, want the sample", n)
-	}
-	testkit.Exec(t, pool, "DELETE FROM customers")
-	addSamplesOnce(t.Context(), io.Discard, url)
-	if n := number(t, pool, count); n != 0 {
-		t.Error("deleted samples come back")
+	if fresh, err := isNew(t.Context(), pool.Config().ConnString()); err != nil || fresh {
+		t.Errorf("a migrated database without rows is new = %t, %v; want false", fresh, err)
 	}
 
-	pool = testkit.Database(t)
-	url = pool.Config().ConnString()
-	testkit.Exec(t, pool, "INSERT INTO customers (name, email) VALUES ('Real', 'real@example.com')")
-	addSamplesOnce(t.Context(), io.Discard, url)
-	if n := number(t, pool, count); n != 1 {
-		t.Errorf("a database in use has %d customers, want only its own", n)
+	root := t.TempDir()
+	write(t, root, "go.mod", "module x\n\ngo 1.27\n")
+	broken := strings.Replace(fakeApp, `fmt.Println("nothing to apply")`, "os.Exit(1)", 1)
+	write(t, root, "cmd/app/main.go", broken)
+	write(t, root, seedFile, "INSERT INTO customers (name, email) VALUES ('Ana', 'ana@example.com');")
+	t.Chdir(root)
+	testkit.Exec(t, pool, "INSERT INTO customers (name, email) VALUES ('From a migration', 'first@example.com')")
+	var out testkit.Buffer
+	api := &apiServer{out: &out, bin: t.TempDir(), grace: time.Second, database: pool.Config().ConnString(), samples: true}
+	defer api.stop(nil)
+	const count = "SELECT count(*) FROM customers"
+	api.rebuild(t.Context(), nil)
+	if n := number(t, pool, count); n != 1 || !api.samples {
+		t.Errorf("%d customers after a failed migration, want the samples to wait", n)
 	}
-	testkit.Exec(t, pool, "DELETE FROM customers")
-	addSamplesOnce(t.Context(), io.Discard, url)
-	if n := number(t, pool, count); n != 0 {
-		t.Error("a database that was in use gets samples")
+	write(t, root, "cmd/app/main.go", fakeApp)
+	api.rebuild(t.Context(), nil)
+	write(t, root, "cmd/app/main.go", strings.Replace(fakeApp, "VERSION", "two", 1))
+	api.rebuild(t.Context(), nil)
+	if n := number(t, pool, count); n != 2 || strings.Count(out.String(), "1 row added to ") != 1 {
+		t.Errorf("%d customers, want the sample once: %s", n, out.String())
 	}
 
-	var out strings.Builder
 	write(t, root, seedFile, "SELECT nothing;")
-	addSamplesOnce(context.Background(), &out, testkit.Database(t).Config().ConnString())
-	if !strings.Contains(out.String(), "! Sample data") || !strings.Contains(out.String(), "null db seed") {
-		t.Errorf("broken samples = %q, want a warning", out.String())
+	api.samples = true
+	write(t, root, "cmd/app/main.go", fakeApp)
+	api.rebuild(t.Context(), nil)
+	if !strings.Contains(out.String(), "! Sample data") || !strings.Contains(out.String(), "null db seed") || api.process == nil {
+		t.Errorf("broken samples = %q, want a warning, and the app", out.String())
 	}
 }
 
@@ -82,7 +100,7 @@ func TestSeedAndReset(t *testing.T) {
 	url := testkit.EmptyDatabase(t)
 	setEnv(t, "DATABASE_URL", url)
 	root := t.TempDir()
-	write(t, root, seedFile, read(t, "../..", seedFile))
+	write(t, root, seedFile, "INSERT INTO customers (name, email) SELECT n, n || '@example.com' FROM generate_series(1, 12) AS n;")
 	customers := func() string {
 		_, stdout, stderr := runIn(t, root, "db", "reset", "--yes")
 		return stdout + stderr
@@ -94,17 +112,25 @@ func TestSeedAndReset(t *testing.T) {
 		t.Errorf("seed outside development = %d, %q; want a refusal", code, stderr)
 	}
 	t.Setenv("ENV", "development")
-	if said := customers(); !strings.Contains(said, "added from db/seed.sql") {
+	if said := customers(); !strings.Contains(said, "12 rows added to ") {
 		t.Errorf("reset says %q, want the samples", said)
 	}
 	code, stdout, stderr := runIn(t, root, "db", "reset", "--yes", "--empty")
 	if code != 0 || strings.Contains(stdout, "Sample data") {
 		t.Errorf("reset --empty = %d, %q, %q; want no samples", code, stdout, stderr)
 	}
-	if fresh, err := isFresh(t.Context(), url); err != nil || fresh {
-		t.Errorf("after reset --empty fresh = %t, %v; want null dev to add no samples", fresh, err)
+	if fresh, err := isNew(t.Context(), url); err != nil || fresh {
+		t.Errorf("after reset --empty new = %t, %v; want null dev to add no samples", fresh, err)
 	}
 	if code, stdout, stderr := runIn(t, root, "db", "seed"); code != 0 || !strings.Contains(stdout, "added") {
 		t.Errorf("seed = %d, %q, %q; want 0", code, stdout, stderr)
+	}
+	if err := os.Remove(filepath.Join(root, seedFile)); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"db", "seed"}, {"db", "reset", "--yes"}} {
+		if code, stdout, stderr := runIn(t, root, args...); code != 0 || strings.Contains(stdout, "Sample data") || stderr != "" {
+			t.Errorf("%q without samples = %d, %q, %q; want 0 and none", args, code, stdout, stderr)
+		}
 	}
 }

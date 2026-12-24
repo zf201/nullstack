@@ -14,7 +14,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode/utf8"
 	"unsafe"
 )
 
@@ -48,44 +47,15 @@ func newConsole(f *os.File, closed func()) *console {
 	return &console{w: f, person: person, color: person && os.Getenv("NO_COLOR") == "", closed: closed}
 }
 
-// room is how many characters of a line are left after a margin, or 0 if the text
-// must not be broken into lines.
-func room(w io.Writer, margin int) int {
-	c, ok := w.(*console)
-	if !ok || !c.person {
-		return 0
-	}
-	f, ok := c.w.(*os.File)
-	if !ok {
-		return 0
-	}
+// columns is the width of the terminal, or 0 if there is none.
+func columns(w io.Writer) int {
 	var size struct{ rows, columns, x, y uint16 }
-	_, _, failed := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&size))) //nolint:gosec // how the system tells the size
-	if failed != 0 {
-		return 0
-	}
-	return max(0, int(size.columns)-len("  ")-margin)
-}
-
-// wrap breaks lines between words, for what fits in length. A longer word stays.
-func wrap(text string, length int) string {
-	if length == 0 {
-		return text
-	}
-	var lines []string
-	for _, line := range strings.Split(text, "\n") {
-		for utf8.RuneCountInString(line) > length {
-			end := strings.LastIndexByte(string([]rune(line)[:length+1]), ' ')
-			if end <= 0 {
-				if end = strings.IndexByte(line, ' '); end <= 0 {
-					break
-				}
-			}
-			lines, line = append(lines, line[:end]), line[end+1:]
+	if c, ok := w.(*console); ok && c.person {
+		if f, ok := c.w.(*os.File); ok {
+			_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&size))) //nolint:gosec // only the system knows it
 		}
-		lines = append(lines, line)
 	}
-	return strings.Join(lines, "\n")
+	return int(size.columns)
 }
 
 func isTerminal(f *os.File) bool {
@@ -227,16 +197,20 @@ type finding struct {
 	fix  string // a command, a link or what to do; may be empty
 }
 
-// finished is a step that took a while.
-func finished(what, text string, since time.Time) finding {
-	return finding{mark: fine, what: what, text: fmt.Sprintf("%-46s %5.1f s", text, time.Since(since).Seconds())}
+// finished is a step that took a while. Its time is in a column if w has room.
+func finished(w io.Writer, what, text string, since time.Time) finding {
+	width := 46
+	if c := columns(w); c > 0 && c < 80 {
+		width = 0
+	}
+	return finding{mark: fine, what: what, text: fmt.Sprintf("%-*s %5.1f s", width, text, time.Since(since).Seconds())}
 }
 
 // write is the only place that knows how findings look.
 func (f finding) write(w io.Writer) {
 	const width = len("generated files")
 	next := "\n" + strings.Repeat(" ", width+4)
-	text := strings.ReplaceAll(wrap(f.text, room(w, width+4)), "\n", next)
+	text := strings.ReplaceAll(f.text, "\n", next)
 	if f.fix != "" {
 		text += next + paint(w, amber, "fix: "+f.fix)
 	}
@@ -250,7 +224,6 @@ var word = regexp.MustCompile(`^[a-z]+ `)
 func complain(w io.Writer, message string) {
 	message = strings.TrimRight(message, "\n")
 	if c, ok := w.(*console); ok && c.person {
-		message = wrap(message, room(w, 2))
 		first, rest, more := strings.Cut(message, "\n")
 		if word.MatchString(first) && !strings.HasPrefix(first, "null ") {
 			first = strings.ToUpper(first[:1]) + first[1:]

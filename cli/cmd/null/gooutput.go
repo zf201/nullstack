@@ -79,7 +79,7 @@ func (o *goOutput) report() {
 		if o.packages > 0 {
 			got = append(got, fmt.Sprintf("%d packages", o.packages))
 		}
-		finished("Go", strings.Join(got, " and ")+" downloaded, only this once", o.begin).write(o.w)
+		finished(o.w, "Go", strings.Join(got, " and ")+" downloaded, only this once", o.begin).write(o.w)
 		fmt.Fprintln(o.w)
 	}
 	_, _ = o.w.Write(o.partial)

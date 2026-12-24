@@ -23,16 +23,17 @@ const golangciLint = "go tool -modfile=tools/go.mod golangci-lint run"
 const firstTime = "the first time builds the tools, which takes minutes"
 
 // checkSteps are the checks of the code. A new one is one more line. Those with
-// Dir web are skipped by --fast when nothing there changed. Those that show best
-// where code is broken come first.
+// Dir web are skipped by --fast when nothing there changed. Those that need no
+// build use the time until it ends.
 func checkSteps(goPackages []string) []Step {
 	return []Step{
-		{Name: "go vet", Cmd: []string{"go", "vet", "./..."}},
-		generatedStep(compareGenerated),
-		{Name: "go test", Cmd: append([]string{"go", "test"}, goPackages...)},
-		{Name: "go lint", Cmd: strings.Fields(golangciLint), Fix: "do what each message above says; only some are repaired by: " + golangciLint + " --fix", Slow: firstTime},
+		{Name: goBuild, Cmd: []string{"go", "build", "./..."}, Fix: "correct what is said above; if only something from a queries.sql is missing: null gen"},
 		{Name: "gofmt", Run: gofmt},
 		{Name: "web types", Dir: "web", Cmd: []string{"node_modules/.bin/tsc", "--noEmit"}},
+		{Name: "go vet", NeedsBuild: true, Cmd: []string{"go", "vet", "./..."}},
+		generatedStep(compareGenerated),
+		{Name: "go test", NeedsBuild: true, Cmd: append([]string{"go", "test"}, goPackages...)},
+		{Name: "go lint", NeedsBuild: true, Cmd: strings.Fields(golangciLint), Fix: "do what each message above says; only some are repaired by: " + golangciLint + " --fix", Slow: firstTime},
 		{Name: "web tests", Dir: "web", Cmd: []string{"node_modules/.bin/vitest", "run"}},
 		{Name: "web lint", Dir: "web", Cmd: []string{"node_modules/.bin/eslint", "--max-warnings=0", "."}, Fix: "do what each message above says; only some are repaired by: npm run lint --prefix web -- --fix"},
 		{Name: "web format", Dir: "web", Cmd: []string{"node_modules/.bin/prettier", "--check", "."}, Fix: "npm run format --prefix web"},
@@ -69,7 +70,8 @@ func check(ctx context.Context, t *tool, args []string) error {
 		return err
 	}
 	steps = append(steps, age...)
-	total, failed := len(steps), RunSteps(ctx, t.out, steps)
+	total := len(steps)
+	failed, skipped := RunSteps(ctx, t.out, steps)
 
 	warnEditedLocally(ctx, t.out)
 
@@ -78,6 +80,9 @@ func check(ctx context.Context, t *tool, args []string) error {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case failed > 0:
+		if skipped > 0 {
+			scope = fmt.Sprintf(", %d did not run", skipped) + scope
+		}
 		fmt.Fprintf(t.out, "\n%s in %.1f s%s\n", paint(t.out, red, fmt.Sprintf("%d of %d checks failed", failed, total)), took, scope)
 		return errReported
 	}

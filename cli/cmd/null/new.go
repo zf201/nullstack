@@ -97,8 +97,10 @@ func installPackages(ctx context.Context, w io.Writer, dir string) bool {
 	}
 	begin := time.Now()
 	done := during(w, "installing the web packages")
-	// Its audit is about packages for development, and alarms without a reason.
-	cmd := exec.CommandContext(ctx, "npm", "ci", "--no-audit", "--no-fund", "--fetch-retry-mintimeout=1000", "--fetch-retry-maxtimeout=5000")
+	// Its audit is about packages for development, and alarms without a reason. They
+	// are needed with NODE_ENV=production too. A silent server must not hold this up.
+	cmd := exec.CommandContext(ctx, "npm", "ci", "--no-audit", "--no-fund", "--include=dev",
+		"--fetch-timeout=30000", "--fetch-retries=1", "--fetch-retry-mintimeout=1000", "--fetch-retry-maxtimeout=5000")
 	cmd.Dir = dir
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -106,6 +108,9 @@ func installPackages(ctx context.Context, w io.Writer, dir string) bool {
 	cmd.WaitDelay = 5 * time.Second
 	err := cmd.Run()
 	done()
+	if err == nil { // a setting such as dry-run makes npm succeed without installing
+		_, err = os.Stat(filepath.Join(dir, "node_modules", ".bin"))
+	}
 	switch {
 	case ctx.Err() != nil:
 		f.text = "not installed, because you stopped it"
@@ -118,7 +123,7 @@ func installPackages(ctx context.Context, w io.Writer, dir string) bool {
 		if n := addedPackages.FindStringSubmatch(out.String()); n != nil {
 			text = n[1] + " installed"
 		}
-		f = finished("Web packages", text, begin)
+		f = finished(w, "Web packages", text, begin)
 		return true
 	}
 	return false

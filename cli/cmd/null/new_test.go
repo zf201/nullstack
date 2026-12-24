@@ -56,7 +56,7 @@ func TestNewSaysWhatToDoNext(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(os.Getenv("HOME"), "ana.gitconfig"))
 	tools(t, map[string]string{
 		"git": "exec '" + git + `' "$@"`, "go": "echo go1.99.0; echo local", "node": "echo v99.0.0", "docker": "echo 2.30.0",
-		"npm": `echo "$@" > called; echo "added 336 packages in 3s"`,
+		"npm": `echo "$@" > called; /bin/mkdir -p node_modules/.bin; echo "added 336 packages in 3s"`,
 	})
 	parent := t.TempDir()
 	code, stdout, stderr := finish(t, null(t, parent, "new", "shop", "--from", templateFolder(t), "--module=github.com/ana/shop"))
@@ -74,7 +74,7 @@ $`)
 	if code != 0 || !want.MatchString(stdout) || stderr != "" {
 		t.Errorf("null new = %d, %q, %q; want 0 and the next steps", code, stdout, stderr)
 	}
-	if got, err := os.ReadFile(filepath.Join(parent, "shop", "web", "called")); err != nil || !strings.HasPrefix(string(got), "ci --no-audit --no-fund") {
+	if got, err := os.ReadFile(filepath.Join(parent, "shop", "web", "called")); err != nil || !strings.HasPrefix(string(got), "ci --no-audit --no-fund --include=dev") {
 		t.Errorf("npm was called with %q, %v; want ci in the folder web", got, err)
 	}
 	if got := names(t, parent); got != "shop" {
@@ -111,8 +111,9 @@ func TestNewWithoutPackages(t *testing.T) {
 		args   []string
 		want   string
 	}{
-		"no network": {"echo 'npm error network ENOTFOUND' >&2; echo 'npm error     at emit (x.js)' >&2; exit 1", nil, "✗ Web packages     not installed, npm says:\n                   npm error network ENOTFOUND\n"},
-		"on request": {"echo called; exit 1", []string{"--no-install"}, "– Web packages     not installed\n"},
+		"no network":   {"echo 'npm error network ENOTFOUND' >&2; echo 'npm error     at emit (x.js)' >&2; exit 1", nil, "✗ Web packages     not installed, npm says:\n                   npm error network ENOTFOUND\n"},
+		"nothing done": {"echo 'would add 336 packages'", nil, "✗ Web packages     not installed, npm says:\n                   would add 336 packages\n"},
+		"on request":   {"echo called; exit 1", []string{"--no-install"}, "– Web packages     not installed\n"},
 	} {
 		tools(t, map[string]string{"npm": c.script})
 		parent := t.TempDir()

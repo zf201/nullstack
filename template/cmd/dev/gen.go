@@ -66,7 +66,7 @@ func gen(ctx context.Context, t *tool, _ []string) error {
 
 // generatedStep fails if stale returns anything.
 func generatedStep(stale func(context.Context) ([]string, error)) Step {
-	return Step{Name: "generated files", Slow: firstTime, Run: func(ctx context.Context, w io.Writer) error {
+	return Step{Name: "generated files", NeedsBuild: true, Slow: firstTime, Run: func(ctx context.Context, w io.Writer) error {
 		lines, err := stale(ctx)
 		for _, line := range lines {
 			fmt.Fprintln(w, line)

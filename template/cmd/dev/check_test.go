@@ -46,7 +46,7 @@ func TestGofmt(t *testing.T) {
 	run := func() (failed int, out string) {
 		var b strings.Builder
 		only := slices.DeleteFunc(checkSteps(nil), func(s Step) bool { return s.Name != "gofmt" })
-		failed = RunSteps(t.Context(), &b, only)
+		failed, _ = RunSteps(t.Context(), &b, only)
 		return failed, b.String()
 	}
 	write(t, root, "good.go", "package a\n")
@@ -75,11 +75,11 @@ func TestChecksOfWhatDidNotChangeAreSkipped(t *testing.T) {
 		}
 		return names
 	}
-	all := []string{"go vet", "generated files", "go test", "go lint", "gofmt", "web types", "web tests", "web lint", "web format", "web build"}
+	all := []string{"go build", "gofmt", "web types", "go vet", "generated files", "go test", "go lint", "web tests", "web lint", "web format", "web build"}
 	if got := names(everything); !slices.Equal(got, all) {
 		t.Errorf("steps for everything = %q, want %q", got, all)
 	}
-	if got, want := names(changes{}), []string{"go vet", "generated files", "gofmt"}; !slices.Equal(got, want) {
+	if got, want := names(changes{}), []string{"go build", "gofmt", "go vet", "generated files"}; !slices.Equal(got, want) {
 		t.Errorf("steps without changes = %q, want %q", got, want)
 	}
 }
@@ -98,7 +98,7 @@ func TestWebBuildGoesToATemporaryFolder(t *testing.T) {
 		}
 		var b strings.Builder
 		only := slices.DeleteFunc(checkSteps(nil), func(s Step) bool { return s.Name != "web build" })
-		failed = RunSteps(t.Context(), &b, only)
+		failed, _ = RunSteps(t.Context(), &b, only)
 		return failed, b.String()
 	}
 

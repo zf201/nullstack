@@ -6,11 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
-	"regexp"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +19,9 @@ type Step struct {
 	Cmd       []string
 	Fix       string // the command that repairs it, if there is one
 	Slow      string // why it can take long, which is said if it does
+	// NeedsBuild leaves it out if the step goBuild before it fails, because it
+	// would only repeat that.
+	NeedsBuild bool
 	// Run does the check in place of Cmd. Its error is part of the output.
 	Run func(ctx context.Context, w io.Writer) error
 }
@@ -30,6 +30,8 @@ type Step struct {
 type warning string
 
 func (w warning) Error() string { return string(w) }
+
+const goBuild = "go build"
 
 // parallelSteps is low, because go test and Vitest use several cores themselves.
 const parallelSteps = 3
@@ -59,11 +61,10 @@ func recovered(f func() error) (err error) {
 	return f()
 }
 
-// RunSteps runs the steps, several at a time, and returns how many failed. It
-// writes one line for each step that passes. For the others it ends with the useful
-// part of their output and the command that repairs them. Several often fail over
-// the same lines of code, which are shown only once.
-func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed int) {
+// RunSteps runs the steps, several at a time, and returns how many failed and how
+// many could not run. It writes one line for each step. For those that failed it
+// ends with the useful part of their output and the command that repairs them.
+func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed, skipped int) {
 	width := len("generated files") // the same for every call of check
 	for _, s := range steps {
 		width = max(width, len(s.Name))
@@ -71,9 +72,10 @@ func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed int) {
 	var (
 		mu       sync.Mutex // for w and what follows
 		details  = make([]string, len(steps))
-		places   = make([][]string, len(steps))
 		started  = make([]time.Time, len(steps)) // zero unless it runs
 		wg       sync.WaitGroup
+		build    sync.WaitGroup
+		broken   bool // the build
 		capacity = make(chan struct{}, parallelSteps)
 	)
 	defer watch(w, func() string {
@@ -94,9 +96,27 @@ func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed int) {
 		return strings.Join(running, "  ")
 	})()
 	for i, s := range steps {
+		if s.NeedsBuild {
+			build.Wait()
+			if broken {
+				mu.Lock()
+				if ctx.Err() == nil {
+					fmt.Fprintf(w, "%s %-*s   needs a build\n", unchecked.on(w), width, s.Name)
+				}
+				skipped++
+				mu.Unlock()
+				continue
+			}
+		}
 		capacity <- struct{}{}
+		if s.Name == goBuild {
+			build.Add(1)
+		}
 		wg.Go(func() {
 			defer func() { <-capacity }()
+			if s.Name == goBuild {
+				defer build.Done()
+			}
 			slow := time.AfterFunc(slowAfter, func() {
 				mu.Lock()
 				defer mu.Unlock()
@@ -125,7 +145,10 @@ func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed int) {
 				result, note = warn, "  "+unsure.Error()
 			} else if err != nil {
 				result = problem
-				details[i], places[i] = s.explain(w, out, err), s.placesIn(out+"\n"+err.Error())
+				details[i] = s.explain(w, out, err)
+				if s.Name == goBuild {
+					broken = true
+				}
 				failed++
 			}
 			if ctx.Err() == nil {
@@ -135,53 +158,12 @@ func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed int) {
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
-		return failed
+		return failed, skipped
 	}
-	var shown, same []string
-	for i, detail := range details {
-		isNew := func(place string) bool {
-			return !slices.ContainsFunc(shown, func(s string) bool { return s == place || strings.HasPrefix(s, place+":") })
-		}
-		if len(places[i]) > 0 && !slices.ContainsFunc(places[i], isNew) {
-			same = append(same, steps[i].Name)
-			continue
-		}
-		shown = append(shown, places[i]...)
+	for _, detail := range details {
 		io.WriteString(w, detail)
 	}
-	if len(same) > 0 {
-		fmt.Fprintf(w, "\n%s\n", wrap("also failed, but only where the code above is wrong: "+strings.Join(same, ", "), room(w, 0)))
-	}
-	return failed
-}
-
-var (
-	codePlace  = regexp.MustCompile(`([\w@./-]+\.\w+)[:(](\d+)[:,]`)
-	codeFile   = regexp.MustCompile(`^[\w@./-]+\.\w+$`)
-	testFailed = regexp.MustCompile(`(?m)^\s*--- FAIL`)
-)
-
-// placesIn lists the lines of code that an output names, and the files that ESLint
-// has as headings. A failed test is about more than a line, so it has none.
-func (s Step) placesIn(output string) (places []string) {
-	if testFailed.MatchString(output) {
-		return nil
-	}
-	root, _ := os.Getwd()
-	output = terminalCodes.ReplaceAllString(strings.ReplaceAll(output, root+"/", ""), "")
-	for _, line := range withoutForeignFrames(strings.Split(output, "\n")) {
-		if strings.Contains(line, ": : # ") {
-			continue // golangci-lint names the first file of a package that does not compile
-		}
-		line = strings.ReplaceAll(line, s.Dir+"/src/", "src/")
-		if codeFile.MatchString(line) {
-			places = append(places, line)
-		}
-		for _, m := range codePlace.FindAllStringSubmatch(line, -1) {
-			places = append(places, strings.TrimPrefix(m[1], "./")+":"+m[2])
-		}
-	}
-	return places
+	return failed, skipped
 }
 
 func (s Step) run(ctx context.Context) (out string, err error) {

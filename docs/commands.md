@@ -72,7 +72,7 @@ Shop · development
 
 ✓ Database         shop on 127.0.0.1:23594                          0.0 s
 ✓ Migrations       4 of the app, 8 of the job queue                 0.5 s
-✓ Sample data      added from db/seed.sql
+✓ Sample data      12 rows added to shop on 127.0.0.1:23594
 ✓ API              built                                            1.3 s
 ✓ Web              ready                                            1.3 s
 
@@ -87,6 +87,8 @@ Shop · development
 
 What is downloaded only once, such as Go packages and the database, is announced. When a build or a migration fails, a line with ✗ says so, and a line with ✓ says when it is repaired.
 
+What users write reaches the log too. So at a terminal, characters that would steer it are shown, for example as `\x1b`.
+
 A new database gets the [sample data](#null-db-seed) once.
 
 | Flag | Meaning |
@@ -99,7 +101,7 @@ Ctrl+C stops everything but the database. `null dev` also stops when its shell e
 
 ### `null check`
 
-Compares the generated files with their sources, then runs the linters and all tests, and tries to build the web app. It changes no file, so the build that `web/dist` holds stays as it is. The database must run.
+Builds the Go code, compares the generated files with their sources, then runs the linters and all tests, and tries to build the web app. It changes no file, so the build that `web/dist` holds stays as it is. The database must run.
 
 | Flag | Meaning |
 |---|---|
@@ -111,7 +113,12 @@ Compares the generated files with their sources, then runs the linters and all t
 changes since 3f2a1b4, the last commit shared with origin/main
 ```
 
-Failures that only repeat places in the code that an earlier one already showed are named in one line: `also failed, but only where the code above is wrong: go test, go lint`.
+If the Go code does not build, the checks that need it do not run, because they would only repeat the reason:
+
+```text
+✗ go build          0.5 s
+– go vet            needs a build
+```
 
 If a check fails, you see the first failures with their file and line and the end of the output, at most about 60 lines, and a command that repairs them if there is one. The last line of a shortened output names a temporary file with all of it. The next failure of the same check replaces that file.
 
@@ -227,7 +234,9 @@ Comments, spaces and the letter case of SQL words do not count, except in the te
 
 Adds the sample data of `db/seed.sql`: all of it, or nothing if a line fails. It works only with `ENV=development` and a database on your computer. Samples that are there already are not added twice.
 
-`null dev` does this by itself, once, when a new database is empty. If you delete the samples, they stay deleted. Rows from SQL start no jobs and send no mail.
+`null dev` does this by itself after the first migrations of a new database, and never again. If you delete the samples, they stay deleted. If `null dev` was stopped between the migrations and the samples, or `null db migrate` made the tables, there are none: run `null db seed`. Rows from SQL start no jobs and send no mail.
+
+If you do not want samples, delete `db/seed.sql`.
 
 When you add a module, add a few rows for it to `db/seed.sql`. A test runs the file after all migrations, so a migration that breaks it does not pass `null check`.
 

@@ -42,8 +42,9 @@ At a terminal the app's log is laid out for people. Its own lines are JSON.
   null dev
   nohup null dev &`},
 	{group: "Every day", name: "check", summary: "run every check, before each commit", flags: []string{"--fast"}, run: check, help: `
-Compares the generated files, runs the linters and all tests, and tries to
-build the web app. It changes no file.
+Builds, compares the generated files, runs the linters and all tests, and
+tries to build the web app. It changes no file. If the Go code does not build,
+the checks that need it do not run.
 
   --fast   only test the Go packages that the changes of your branch can
            affect, and skip the web app if nothing in web/ or api/ changed.
@@ -92,8 +93,8 @@ adds the sample data of db/seed.sql. Stop null dev first.
 
   null db reset --yes`},
 	{group: "Database, only on this computer", name: "db seed", summary: "add the sample data of db/seed.sql", run: dbSeed, help: `
-Only with ENV=development. null dev does it once by itself, when a new
-database is empty.
+Only with ENV=development. null dev does it once by itself, after the first
+migrations of a new database.
 
   null db seed`},
 	{group: "Database, only on this computer", name: "db shell", summary: "open psql, or run the SQL from standard input", run: dbShell, help: `
