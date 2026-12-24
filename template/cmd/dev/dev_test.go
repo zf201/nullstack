@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -146,6 +147,42 @@ func TestTakenPort(t *testing.T) {
 	l.Close()
 	if err := portFree("WEB_PORT", n); err != nil {
 		t.Errorf("error = %v for a free port", err)
+	}
+}
+
+// Two terminals with null dev, or what is left after it was killed.
+func TestSecondDevNamesTheFirst(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "cmd/dev/main.go", "package main\n")
+	write(t, root, "go.mod", "module x\n")
+	t.Chdir(root)
+	var ports []int
+	for range 2 {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
+	}
+	first := fmt.Sprintf(`case "$*" in
+*"-p 6 "*) echo p6; echo c%%s; echo n%s;;
+*cwd*) echo p7; echo capp1; echo n%s;;
+*"TCP:%d "*) echo p7; echo R6; echo capp1;;
+*) echo p8; echo R6; echo cnode;;
+esac`, root, root, ports[0])
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	for parent, stop := range map[string]string{"dev-1f": "kill 6, or Ctrl+C where null dev runs", "launchd": "kill 7 8"} {
+		program(t, bin, "lsof", fmt.Sprintf(first, parent))
+		want := "this project already runs: app1, process 7, and node, process 8\nTo stop it: " + stop
+		if err := alreadyRuns(t.Context(), ports...); err == nil || err.Error() != want {
+			t.Errorf("under %s: error = %v, want %s", parent, err, want)
+		}
+	}
+	program(t, bin, "lsof", "exit 1")
+	if err := alreadyRuns(t.Context(), ports...); err != nil {
+		t.Errorf("error = %v although nobody knows whose they are", err)
 	}
 }
 

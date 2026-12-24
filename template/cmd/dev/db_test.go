@@ -158,6 +158,16 @@ func TestTakenDatabasePortIsNamed(t *testing.T) {
 }
 
 // The port, the names and the password stand in three files.
+func TestStoppedDockerIsNamed(t *testing.T) {
+	bin := t.TempDir()
+	program(t, bin, "docker", "echo 'failed to connect to the docker API at unix:///x.sock' >&2; exit 1")
+	t.Setenv("PATH", bin)
+	err := startDatabase(t.Context(), io.Discard, "postgres://a:b@127.0.0.1:1/a?sslmode=disable")
+	if err == nil || !strings.Contains(err.Error(), "failed to connect to the docker API") || !strings.HasSuffix(err.Error(), "\nDocker does not answer. To start it: "+startDocker(errNoAnswer)) {
+		t.Errorf("error = %v, want what Docker says and how to start it", err)
+	}
+}
+
 func TestDatabaseIsTheSameEverywhere(t *testing.T) {
 	t.Setenv("TEST_DATABASE_URL", "")
 	example, err := config.ReadDotEnv("../../.env.example")

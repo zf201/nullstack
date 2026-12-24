@@ -54,6 +54,22 @@ func inRange(version, expression string) bool {
 	return false
 }
 
+// isNewer reports whether a version is newer than all lines with ^ in a range. Outside
+// of the range these are the odd versions of Node.js, such as 25: the packages do not
+// name them, because they are never supported for long, but work with them.
+func isNewer(version, expression string) bool {
+	have, compared := numbers(nodeVersion.FindStringSubmatch(version), 1), false
+	for part := range strings.SplitSeq(expression, "||") {
+		if found := nodeRange.FindStringSubmatch(strings.TrimSpace(part)); found != nil && found[1] == "^" {
+			if slices.Compare(have, numbers(found, 2)) < 0 {
+				return false
+			}
+			compared = true
+		}
+	}
+	return compared
+}
+
 func numbers(found []string, from int) (n []int) {
 	if found == nil {
 		return nil

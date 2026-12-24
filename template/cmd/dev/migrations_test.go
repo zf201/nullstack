@@ -54,12 +54,11 @@ func noted(t *testing.T, applied fstest.MapFS) (url string, say func(files fstes
 		if err != nil {
 			t.Fatal(err)
 		}
-		edited, err := compareMigrations(t.Context(), url, found, true)
-		if err != nil {
+		if _, err := compareMigrations(t.Context(), url, found, true); err != nil {
 			t.Fatal(err)
 		}
 		var out strings.Builder
-		sayEdited(&out, edited)
+		warnChanged(t.Context(), &out, url, found, true)
 		return out.String()
 	}
 	if said := say(applied); said != "" {
@@ -93,6 +92,43 @@ func TestEditedMigrationIsNoticed(t *testing.T) {
 	said = say(fstest.MapFS{"00001_other.sql": file("CREATE TABLE other ();"), "00002_a.sql": first["00001_a.sql"]})
 	if !strings.Contains(said, "00001_a.sql is 00002_a.sql now") || strings.Contains(said, "go back") || !strings.Contains(said, "null db reset") {
 		t.Errorf("says %q, want the new name and no branch", said)
+	}
+}
+
+// After a change of the branch, the database keeps what the other one added.
+func TestDatabaseAheadOfTheBranchIsNoticed(t *testing.T) {
+	first := fstest.MapFS{"00001_a.sql": file("CREATE TABLE a ();")}
+	url, say := noted(t, first)
+	other := fstest.MapFS{"00002_b.sql": file("CREATE TABLE b ();")}
+	said := say(other)
+	back, reset := strings.Index(said, "go back to the branch that has 00001_a.sql"), strings.Index(said, "null db reset")
+	if !strings.Contains(said, "the local database has 00001_a.sql, which this branch does not") || back < 0 || reset < back {
+		t.Errorf("says %q, want the file, and first how to keep the data", said)
+	}
+	said = say(fstest.MapFS{"00002_a.sql": first["00001_a.sql"]})
+	if !strings.Contains(said, "00001_a.sql is 00002_a.sql now") || strings.Contains(said, "go back") {
+		t.Errorf("says %q, want the new number and no branch", said)
+	}
+
+	// Also if nobody noted what was applied, and without changing anything.
+	pool, err := db.Open(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	testkit.Exec(t, pool, "DROP TABLE null_dev_migrations")
+	testkit.Exec(t, pool, "INSERT INTO goose_db_version VALUES (3, true)")
+	files, err := readMigrations(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	warnChanged(t.Context(), &out, url, files, false)
+	if said := out.String(); strings.Count(said, "which this branch does not") != 1 || !strings.Contains(said, "number 1, number 3") {
+		t.Errorf("says %q, want both numbers in one warning", said)
+	}
+	if _, err := pool.Exec(t.Context(), "SELECT FROM null_dev_migrations"); err == nil {
+		t.Error("looking made the table")
 	}
 }
 

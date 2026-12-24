@@ -42,6 +42,9 @@ func dev(ctx context.Context, t *tool, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := alreadyRuns(ctx, cfg.Port, web); err != nil {
+		return err
+	}
 	if err := errors.Join(nodeModules(), portFree("PORT", cfg.Port), portFree("WEB_PORT", web)); err != nil {
 		return err
 	}
@@ -172,6 +175,32 @@ func webPort(getenv func(string) string) (int, error) {
 	return port, nil
 }
 
+// alreadyRuns names the programs of this project that have its ports: null dev in
+// another terminal, or what it left behind when it was killed.
+func alreadyRuns(ctx context.Context, ports ...int) error {
+	var names, processes []string
+	var runs portUser
+	for _, port := range ports {
+		if !errors.Is(tryPort(port), syscall.EADDRINUSE) {
+			continue
+		}
+		user := findPortUser(ctx, strconv.Itoa(port))
+		if !user.ours {
+			continue
+		}
+		names = append(names, user.name)
+		if !slices.Contains(processes, user.process) {
+			processes = append(processes, user.process)
+		}
+		runs.dev = runs.dev || user.dev
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	runs.process = strings.Join(processes, " ")
+	return fmt.Errorf("this project already runs: %s\nTo stop it: %s", strings.Join(names, ", and "), runs.stop())
+}
+
 func portFree(setting string, port int) error {
 	err := tryPort(port)
 	if errors.Is(err, syscall.EADDRINUSE) {
@@ -193,9 +222,10 @@ type apiServer struct {
 	out   io.Writer
 	bin   string // folder for the builds
 	grace time.Duration
-	// database is where edited migrations are looked for; none if empty.
+	// database is where changed migrations are looked for; none if empty.
 	database string
-	samples  bool // the database is new, and gets the sample data after its migrations
+	warned   []finding // what was said of them last
+	samples  bool      // the database is new, and gets the sample data after its migrations
 
 	builds  int
 	binary  string   // the build that runs
@@ -238,7 +268,13 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 			a.sayApplied(string(applied), built)
 		}
 		if a.database != "" {
-			warnEdited(ctx, a.console(), a.database, files, true)
+			found := changedFindings(ctx, a.database, files, true)
+			if !slices.Equal(found, a.warned) {
+				for _, f := range found {
+					f.write(a.console())
+				}
+			}
+			a.warned = found
 		}
 		if err == nil && a.samples {
 			a.samples = false
