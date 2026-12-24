@@ -26,8 +26,17 @@ import (
 //go:embed module
 var moduleTemplates embed.FS
 
-const moduleExample = `null make module projects --belongs-to customers \
+const moduleExample = `null make module projects --owner everyone --belongs-to customers \
     --fields "title:string status:open|done due:date? total:money"`
+
+// ownerChoices is the answer without --owner. Anyone can sign up, so a guess here would
+// show somebody's data to the world, or hide it from their colleagues.
+const ownerChoices = `say who may see and change %s, with --owner:
+  user       only the user who made one; for everybody else it does not exist
+  everyone   everybody who signs in, and anyone can sign up
+so run one of these:
+  %s --owner user
+  %[2]s --owner everyone`
 
 // module is what the templates know. A name is there in each spelling: order lines
 // are the table order_lines, the package orderlines and the type OrderLine.
@@ -52,10 +61,10 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 	fields := flags.String("fields", "", "")
 	singular := flags.String("singular", "", "")
 	belongsTo := flags.String("belongs-to", "", "")
-	ofUser := flags.Bool("belongs-to-user", false, "")
+	owner := flags.String("owner", "", "")
 	icon := flags.String("icon", "", "")
 	dryRun := flags.Bool("dry-run", false, "")
-	name := ""
+	name, all := "", args
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		name, args = args[0], args[1:]
 	}
@@ -81,8 +90,19 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 			return fmt.Errorf("--belongs-to makes the fields %s and %s itself: leave them out of --fields", m.Parent.JSON, m.Parent.NameJSON)
 		}
 	}
-	if m.OfUser = *ofUser; m.OfUser && slices.Contains(m.Columns(), "user_id") {
-		return errors.New("--belongs-to-user makes the column user_id itself: leave it out of --fields")
+	switch *owner {
+	case "":
+		return fmt.Errorf(ownerChoices, m.Plural, "null make module "+quoted(all))
+	case "user", "everyone":
+		m.OfUser = *owner == "user"
+	default:
+		return fmt.Errorf("--owner %q does not work: it is user or everyone", *owner)
+	}
+	if m.OfUser && slices.Contains(m.Columns(), "user_id") {
+		return errors.New("--owner user makes the column user_id itself: leave it out of --fields")
+	}
+	if m.Parent != nil && m.Parent.OfUser && !m.OfUser {
+		return fmt.Errorf("each of the %s belongs to a user, so what belongs to one does too, or everybody would see whose it is: use --owner user", m.Parent.Plural)
 	}
 	if m.Icon = *icon; m.Icon == "" {
 		m.Icon = iconFor(m.One)
@@ -144,6 +164,17 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 	}
 	fmt.Fprintf(t.out, "Next: null check, and look at /%s while null dev runs. Then write its rules, in\n%s, each with a test.\n", m.Path, files[0].path)
 	return nil
+}
+
+// quoted are the arguments as somebody types them.
+func quoted(args []string) string {
+	typed := slices.Clone(args)
+	for i, arg := range typed {
+		if strings.ContainsAny(arg, " |?*") {
+			typed[i] = `"` + arg + `"`
+		}
+	}
+	return strings.Join(typed, " ")
 }
 
 var moduleName = regexp.MustCompile(`^[a-z][a-z0-9]*([_-][a-z0-9]+)*$`)

@@ -9,8 +9,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-
+[[if and .Parent .Parent.OfUser]][[range .TestImports]]
+	"example.com/app/internal/modules/[[.]]"
+[[- end]][[else]]
 	"example.com/app/internal/modules/[[.Package]]"
+[[- end]]
 	"example.com/app/internal/platform/apperr"
 [[- if .Parent]]
 	"example.com/app/internal/platform/db"
@@ -172,9 +175,19 @@ func Test[[.Types]]OfOthers(t *testing.T) {
 	_, err = r.Update(t.Context(), eva, one.ID, r.edit("Two"))
 	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
 	testkit.WantError(t, r.Delete(t.Context(), eva, one.ID), apperr.KindNotFound, "not_found", "")
-	if page, err := r.List(t.Context(), eva, [[.Package]].[[.Type]]Filter{}, ""); err != nil || len(page.Items) > 0 {
-		t.Errorf("Eva's list = %+v, %v; want it empty", page.Items, err)
+	for _, filter := range [][[.Package]].[[.Type]]Filter{{}, {Search: "one"}[[with .Parent]], {[[.Go]]: r.[[.JSONGo]]}[[end]]} {
+		if page, err := r.List(t.Context(), eva, filter, ""); err != nil || len(page.Items) > 0 {
+			t.Errorf("Eva's list for %+v = %+v, %v; want it empty", filter, page.Items, err)
+		}
 	}
+[[- with .Parent]][[if .OfUser]]
+	_, err = r.Create(t.Context(), eva, r.input("Three")) // for [[a .One]] of Ana
+	testkit.WantError(t, err, apperr.KindInvalid, "invalid", "[[.JSON]]")
+	pool := r.pool
+	if names, err := [[.New]].Names(t.Context(), eva, []uuid.UUID{r.[[.JSONGo]]}); err != nil || len(names) > 0 {
+		t.Errorf("Eva sees the names %v, %v; want none", names, err)
+	}
+[[- end]][[end]]
 	if got, err := r.Get(t.Context(), r.user.ID, one.ID); err != nil || !reflect.DeepEqual(got, one) {
 		t.Errorf("Ana's [[.One]] = %+v, %v; want it unchanged", got, err)
 	}

@@ -11,7 +11,7 @@ SELECT sample.*[[if .Parent]], parent.id[[end]][[if .OfUser]], owner.id[[end]] F
 [[- end]]
 [[- if $selects]]
 ) AS sample
-[[- with .Parent]] CROSS JOIN (SELECT id FROM [[.Table]] ORDER BY created_at DESC LIMIT 1) AS parent[[end]]
+[[- with .Parent]] CROSS JOIN (SELECT id FROM [[.Table]][[if .OfUser]] WHERE user_id = (SELECT id FROM users WHERE email = 'dev@example.com')[[end]] ORDER BY created_at DESC LIMIT 1) AS parent[[end]]
 [[- if .OfUser]] CROSS JOIN (SELECT id FROM users WHERE email = 'dev@example.com') AS owner[[end]]
 [[- end]]
 ON CONFLICT DO NOTHING;

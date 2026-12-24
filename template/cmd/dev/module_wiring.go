@@ -26,6 +26,7 @@ type parent struct {
 	JSONGo                 string // customerID, a variable in Go
 	LabelJSON              string // the field that names one, such as name
 	HasEmail, hasNames     bool
+	OfUser                 bool // each of its records belongs to a user
 	labelGo, service       string
 
 	// For the tests: how to make its service, and rows of it and of what it belongs to.
@@ -56,8 +57,8 @@ func findParent(name string) (*parent, error) {
 	if p.Type = code.recordType(); p.Type == "" {
 		return nil, unlike("its service has no method Get that returns one")
 	}
-	if get := code.methods["Get"]; get.Type.Params.NumFields() != 2 {
-		return nil, unlike("its Get takes more than an ID, probably the user to whom the record belongs, whose name nobody else may see")
+	if p.OfUser = code.isOfUser(); !p.OfUser && code.methods["Get"].Type.Params.NumFields() != 2 {
+		return nil, unlike("its Get takes more than an ID, and it is not a userID")
 	}
 	one := words(strings.ToLower(p.Type[:1]) + p.Type[1:])
 	p.One, p.Label, p.Var, p.Code = strings.Join(one, " "), sentence(one), camel(one), strings.Join(one, "_")
@@ -73,7 +74,12 @@ func findParent(name string) (*parent, error) {
 	if p.LabelJSON == "" {
 		return nil, unlike(p.Type + " has no text that could name one")
 	}
-	p.hasNames = code.methods["Names"] != nil
+	if names := code.methods["Names"]; names != nil {
+		p.hasNames = true
+		if p.OfUser && names.Type.Params.NumFields() != 3 {
+			return nil, unlike("its Names must take the userID, or it gives away what belongs to others")
+		}
+	}
 	document, err := os.ReadFile("api/openapi.json")
 	if err != nil {
 		return nil, err
@@ -154,6 +160,9 @@ func (p *parent) insert(code *moduleCode, depth int) (before []string, err error
 		}
 		columns, values = append(columns, column), append(values, value)
 	}
+	if code.isOfUser() { // the one user in the database of the test
+		columns, values = append(columns, "user_id"), append(values, "(SELECT id FROM users)")
+	}
 	p.Insert = fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", p.Table, strings.Join(columns, ", "), strings.Join(values, ", "))
 	return before, nil
 }
@@ -213,6 +222,14 @@ func (c *moduleCode) recordType() string {
 		return ""
 	}
 	return typeText(get.Type.Results.List[0].Type)
+}
+
+// isOfUser reports whether Get of the service asks for the user to whom a record belongs.
+func (c *moduleCode) isOfUser() bool {
+	get := c.methods["Get"]
+	return get != nil && slices.ContainsFunc(get.Type.Params.List, func(p *ast.Field) bool {
+		return slices.ContainsFunc(p.Names, func(name *ast.Ident) bool { return name.Name == "userID" })
+	})
 }
 
 type codeField struct {
@@ -340,7 +357,7 @@ func (s services) forTests(pkg string) (call string, imports []string, err error
 
 // referenced returns the table to which a column such as customer_id refers.
 func referenced(column string) (string, error) {
-	reference := regexp.MustCompile(`(?i)\b` + column + `\s+uuid[^,;]*REFERENCES\s+(\w+)`)
+	reference := regexp.MustCompile(`(?i)\b` + column + `(?:\s+uuid[^,;]*|\)\s*)REFERENCES\s+(\w+)`)
 	files, err := filepath.Glob("db/migrations/*.sql")
 	for _, file := range files {
 		content, err := os.ReadFile(file)
@@ -454,26 +471,33 @@ func (m *module) connect(s string) (string, error) {
 }
 
 func (p *parent) namesQuery() string {
-	column := strings.Join(words(p.LabelJSON), "_")
+	column, ofUser := strings.Join(words(p.LabelJSON), "_"), ""
+	if p.OfUser {
+		ofUser = " AND user_id = @user_id"
+	}
 	return fmt.Sprintf(`
 -- name: List%sNames :many
-SELECT id, %s FROM %s WHERE id = ANY(@ids::uuid[]);
-`, p.Type, column, p.Table)
+SELECT id, %s FROM %s WHERE id = ANY(@ids::uuid[])%s;
+`, p.Type, column, p.Table, ofUser)
 }
 
 func (p *parent) namesMethod() string {
+	unknown, user, arguments := "An unknown one", "", "ids"
+	if p.OfUser {
+		unknown, user, arguments = "One of somebody else", "userID uuid.UUID, ", "db.List"+p.Type+"NamesParams{Ids: ids, UserID: userID}"
+	}
 	return fmt.Sprintf(`
 // Names returns the names of the %s with these IDs, for lists of what belongs to
-// them. An unknown one has none.
-func (s *Service) Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
-	rows, err := db.New(s.pool).List%sNames(ctx, ids)
+// them. %s has none.
+func (s *Service) Names(ctx context.Context, %sids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := db.New(s.pool).List%sNames(ctx, %s)
 	names := make(map[uuid.UUID]string, len(rows))
 	for _, row := range rows {
 		names[row.ID] = row.%s
 	}
 	return names, err
 }
-`, p.Plural, p.Type, p.labelGo)
+`, p.Plural, unknown, user, p.Type, arguments, p.labelGo)
 }
 
 // insertAfter inserts after the last line of this kind.

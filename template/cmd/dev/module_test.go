@@ -58,10 +58,12 @@ func TestMakeModuleRefuses(t *testing.T) {
 		{"sprockets/--fields/name:string state:on|on", `"on" does not work`},
 		{"sprockets/--fields/name:string state:on|off?", "always has a value"},
 		{"sprockets/--fields/note:text done:bool", "must be a string"},
-		{"sprockets/--fields/name:string user_id:int/--belongs-to-user", "makes the column user_id itself"},
-		{"sprockets/--fields/name:string/--icon/rocket", "among: package, arrow-left, users"},
+		{"sprockets/--fields/name:string user_id:int/--owner/user", "makes the column user_id itself"},
+		{"sprockets/--fields/name:string done:bool", "\n  null make module sprockets --fields \"name:string done:bool\" --owner user\n"},
+		{"sprockets/--fields/name:string/--owner/me", "user or everyone"},
+		{"sprockets/--fields/name:string/--owner/everyone/--icon/rocket", "among: package, arrow-left, users"},
 		{"sprockets/--fields/name:string/--belongs-to/nosprockets", "no module internal/modules/nosprockets"},
-		{"widgets/--fields/name:string done:bool", "is there already"},
+		{"widgets/--owner/everyone/--fields/name:string done:bool", "is there already"},
 		{"services/--fields/name:string done:bool", "Service cannot be the name of a type"},
 		{"sprockets/--fields/name:string input:on|off", "Input cannot be the name of a type"},
 		{"sprockets/--fields/name:string sprocket:on|off", "Sprocket cannot be the name of a type"},
@@ -77,7 +79,7 @@ func TestMakeModuleRefuses(t *testing.T) {
 func TestMakeModuleDryRun(t *testing.T) {
 	root := moduleProject(t)
 	before := read(t, root, appFile)
-	code, stdout, stderr := runIn(t, root, "make", "module", "sprocket-orders", "--fields", "name:string state:on|off", "--dry-run")
+	code, stdout, stderr := runIn(t, root, "make", "module", "sprocket-orders", "--fields", "name:string state:on|off", "--owner", "user", "--dry-run")
 	if code != 0 {
 		t.Fatalf("exit code %d: %s", code, stderr)
 	}
@@ -202,7 +204,21 @@ func TestParentThatBelongsToAUser(t *testing.T) {
 	root := moduleProject(t)
 	t.Chdir(root)
 	machines(t, root, "ctx context.Context, userID, id uuid.UUID")
-	if _, err := findParent("machines"); err == nil || !strings.Contains(err.Error(), "nobody else may see") {
+	code, _, stderr := runIn(t, root, "make", "module", "sprockets", "--belongs-to", "machines", "--fields", "name:string", "--owner", "everyone")
+	if code == 0 || !strings.Contains(stderr, "use --owner user") {
+		t.Errorf("a module of everyone = %d, %q; want a refusal", code, stderr)
+	}
+	p, err := findParent("machines")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.OfUser || !strings.Contains(p.Insert, "user_id") || !strings.Contains(p.namesQuery(), "AND user_id = @user_id") || !strings.Contains(p.namesMethod(), "userID uuid.UUID, ids") {
+		t.Errorf("parent = %+v; want the user in all of it", p)
+	}
+
+	// Its names, written by hand, forget the user.
+	write(t, root, "internal/modules/machines/names.go", "package machines\nfunc (s *Service) Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) { return nil, nil }\n")
+	if _, err := findParent("machines"); err == nil || !strings.Contains(err.Error(), "must take the userID") {
 		t.Errorf("error = %v, want a refusal", err)
 	}
 }

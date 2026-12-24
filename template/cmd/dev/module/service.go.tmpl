@@ -1,4 +1,5 @@
 [[- $user := "" -]][[- $userID := "" -]][[- if .OfUser]][[$user = "userID uuid.UUID, "]][[$userID = "userID, "]][[end -]]
+[[- $ofParent := "" -]][[- $ofParentUser := "" -]][[- if and .Parent .Parent.OfUser]][[$ofParent = "userID, "]][[$ofParentUser = "userID uuid.UUID, "]][[end -]]
 package [[.Package]]
 
 import (
@@ -52,7 +53,7 @@ func (s *Service) Create(ctx context.Context, [[$user]]in New[[.Type]]) ([[.Type
 	if err != nil {
 		return [[.Type]]{}, refused(err)
 	}
-	return s.fromRow(ctx, row)
+	return s.fromRow(ctx, [[$ofParent]]row)
 [[- else]]
 	return fromRow(row), err
 [[- end]]
@@ -65,7 +66,7 @@ func (s *Service) Get(ctx context.Context, [[$userID]]id uuid.UUID) ([[.Type]], 
 	if err != nil {
 		return [[.Type]]{}, platformdb.OrNotFound(err, "[[.One]]")
 	}
-	return s.fromRow(ctx, row)
+	return s.fromRow(ctx, [[$ofParent]]row)
 [[- else]]
 	return fromRow(row), platformdb.OrNotFound(err, "[[.One]]")
 [[- end]]
@@ -99,7 +100,7 @@ func (s *Service) List(ctx context.Context, [[$user]]filter [[.Type]]Filter, aft
 	}
 	rows, next := platformdb.Page(rows, func(last db.[[.Row]]) (time.Time, uuid.UUID) { return last.CreatedAt, last.ID })
 [[- if .Parent]]
-	items, err := s.fromRows(ctx, rows)
+	items, err := s.fromRows(ctx, [[$ofParent]]rows)
 	return [[.Type]]Page{Items: items, Next: next}, err
 [[- else]]
 	items := make([][[.Type]], 0, len(rows)) // not nil, which would be null in JSON
@@ -137,7 +138,7 @@ func (s *Service) Update(ctx context.Context, [[$userID]]id uuid.UUID, edit [[.T
 	if err != nil {
 		return [[.Type]]{}, refused(err)
 	}
-	return s.fromRow(ctx, row)
+	return s.fromRow(ctx, [[$ofParent]]row)
 [[- else]]
 	return fromRow(row), err
 [[- end]]
@@ -153,7 +154,8 @@ func (s *Service) Delete(ctx context.Context, [[$userID]]id uuid.UUID) error {
 	return platformdb.OrNotFound(err, "[[.One]]")
 }
 [[with .Parent]]
-// refused says it in words when the table refuses to save [[a $.One]].
+// refused says it in words when the table refuses to save [[a $.One]].[[if .OfUser]] It does
+// so for [[a .One]] of somebody else too.[[end]]
 func refused(err error) error {
 	if platformdb.IsMissing(err, "[[$.Table]]_[[.Column]]_fkey") {
 		return apperr.Invalid("[[.JSON]]", "is not [[a .One]]")
@@ -181,8 +183,8 @@ func clean(in New[[.Type]]) ([[if .IsSingle]]string[[else]]db.Create[[.Type]]Par
 [[- end]]
 }
 [[if .Parent]]
-func (s *Service) fromRow(ctx context.Context, row db.[[.Row]]) ([[.Type]], error) {
-	items, err := s.fromRows(ctx, []db.[[.Row]]{row})
+func (s *Service) fromRow(ctx context.Context, [[$ofParentUser]]row db.[[.Row]]) ([[.Type]], error) {
+	items, err := s.fromRows(ctx, [[$ofParent]][]db.[[.Row]]{row})
 	if err != nil {
 		return [[.Type]]{}, err
 	}
@@ -190,12 +192,12 @@ func (s *Service) fromRow(ctx context.Context, row db.[[.Row]]) ([[.Type]], erro
 }
 
 // fromRows asks for the names of all [[.Parent.Plural]] at once.
-func (s *Service) fromRows(ctx context.Context, rows []db.[[.Row]]) ([][[.Type]], error) {
+func (s *Service) fromRows(ctx context.Context, [[$ofParentUser]]rows []db.[[.Row]]) ([][[.Type]], error) {
 	ids := make([]uuid.UUID, 0, len(rows))
 	for _, row := range rows {
 		ids = append(ids, row.[[.Parent.Go]])
 	}
-	names, err := s.[[.Parent.Package]].Names(ctx, ids)
+	names, err := s.[[.Parent.Package]].Names(ctx, [[$ofParent]]ids)
 	if err != nil {
 		return nil, err
 	}
