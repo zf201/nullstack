@@ -74,9 +74,11 @@ The first run builds the tools, which can take minutes.
 Lists the operations of the API, and who may call them.
 
 ```text
-GET    /api/customers        list-customers    signed in
-POST   /api/customers        create-customer   signed in
-GET    /api/customers/{id}   get-customer      signed in
+GET      /api/customers        list-customers    signed in
+POST     /api/customers        create-customer   signed in
+GET      /api/customers/{id}   get-customer      signed in
+PUT      /api/customers/{id}   update-customer   signed in
+DELETE   /api/customers/{id}   delete-customer   signed in
 ```
 
 ### `null about`

@@ -66,7 +66,7 @@ Leave `null dev` running, and use a second terminal in the folder `shop`.
 
 ### 1. The table
 
-Create the file `db/migrations/00004_customer_phone.sql`:
+Create the file `db/migrations/00005_customer_phone.sql`:
 
 ```sql
 -- +goose Up
@@ -84,12 +84,18 @@ In `internal/modules/customers/queries.sql`, replace the first query:
 
 ```sql
 -- name: CreateCustomer :one
-INSERT INTO customers (name, email, phone)
-VALUES (@name, @email, @phone)
+INSERT INTO customers (name, email, notes, phone)
+VALUES (@name, @email, @notes, @phone)
 RETURNING *;
 ```
 
-Then generate the Go code for it:
+And in the query `UpdateCustomer`, replace the line that starts with `SET`:
+
+```sql
+SET name = @name, email = @email, notes = @notes, phone = @phone, status = @status, version = version + 1
+```
+
+Then generate the Go code for them:
 
 ```sh
 null gen
@@ -97,43 +103,41 @@ null gen
 
 ### 3. The types
 
-In `internal/modules/customers/customers.go`, replace the two types:
+In `internal/modules/customers/customers.go`, add a line to two types. In `Customer`, below `Notes`:
 
 ```go
-// Customer is a saved customer.
-type Customer struct {
-	ID        uuid.UUID `json:"id" format:"uuid"`
-	Name      string    `json:"name"`
-	Email     string    `json:"email"`
 	Phone     string    `json:"phone"`
-	CreatedAt time.Time `json:"createdAt"`
-}
-
-// NewCustomer is what it takes to create a customer.
-type NewCustomer struct {
-	Name  string `json:"name" minLength:"1" maxLength:"200"`
-	Email string `json:"email" format:"email" maxLength:"254"`
-	Phone string `json:"phone,omitempty" maxLength:"50"`
-}
 ```
 
-`omitempty` means that a request may leave the phone number out.
+In `NewCustomer`, also below `Notes`:
+
+```go
+	Phone string `json:"phone,omitempty" maxLength:"50"`
+```
+
+`omitempty` means that a request may leave the phone number out. `CustomerEdit`, for changes, contains `NewCustomer`, so it has the new field too.
 
 ### 4. A test
 
 Write down what should happen, before you make it work. Add this at the end of `internal/modules/customers/service_test.go`:
 
 ```go
-func TestCreateKeepsPhone(t *testing.T) {
-	s, _ := newService(t)
+func TestPhone(t *testing.T) {
+	r := newRig(t)
 	in := customers.NewCustomer{Name: "Ana", Email: "ana@example.com", Phone: " 040 123 456 "}
-	created, err := s.Create(t.Context(), in)
+	created, err := r.Create(t.Context(), in)
 	if err != nil || created.Phone != "040 123 456" {
 		t.Errorf("created %+v, %v; want the phone without the spaces around it", created, err)
 	}
 
+	in.Phone = "041 000 000"
+	edit := customers.CustomerEdit{NewCustomer: in, Status: customers.StatusLead, Version: created.Version}
+	if changed, err := r.Update(t.Context(), created.ID, edit); err != nil || changed.Phone != in.Phone {
+		t.Errorf("changed %+v, %v; want the new phone", changed, err)
+	}
+
 	in.Phone = "040\n123"
-	_, err = s.Create(t.Context(), in)
+	_, err = r.Create(t.Context(), in)
 	testkit.WantError(t, err, apperr.KindInvalid, "invalid", "phone")
 }
 ```
@@ -141,7 +145,7 @@ func TestCreateKeepsPhone(t *testing.T) {
 Run it:
 
 ```sh
-go test ./internal/modules/customers -run TestCreateKeepsPhone
+go test ./internal/modules/customers -run TestPhone
 ```
 
 It fails, because nothing saves the phone number yet.
@@ -153,31 +157,23 @@ All changes of this step are in `internal/modules/customers/service.go`.
 In `Create`, pass the phone number to the query. Replace the line with `CreateCustomerParams`:
 
 ```go
-		row, err = db.New(tx).CreateCustomer(ctx, db.CreateCustomerParams{Name: in.Name, Email: in.Email, Phone: in.Phone})
+		row, err = db.New(tx).CreateCustomer(ctx, db.CreateCustomerParams{Name: in.Name, Email: in.Email, Notes: in.Notes, Phone: in.Phone})
 ```
 
-Below `maxEmail = 254`, add the limit:
+In `Update`, below `Notes:   in.Notes,`, add:
 
 ```go
-	maxPhone = 50
+		Phone:   in.Phone,
 ```
 
-In `clean`, below the line that starts with `in.Email =`, remove the spaces around the number:
+In `clean`, replace the last line, which starts with `return`. The phone number has one line, and from 0 to 50 characters:
 
 ```go
-	in.Phone = strings.TrimSpace(in.Phone)
+	phone, phoneErr := text.Line("phone", in.Phone, 0, 50)
+	return NewCustomer{Name: name, Email: email, Notes: notes, Phone: phone}, cmp.Or(nameErr, emailErr, notesErr, phoneErr)
 ```
 
-A few lines further down, below `return in, apperr.Invalid("email", "is not an email address")`, add the checks:
-
-```go
-	case !text.Readable(in.Phone) || !text.SingleLine(in.Phone):
-		return in, apperr.Invalid("phone", unreadable)
-	case utf8.RuneCountInString(in.Phone) > maxPhone:
-		return in, apperr.Invalid("phone", fmt.Sprintf("must not be longer than %d characters", maxPhone))
-```
-
-At the end of the file, in `fromRow`, add the field below `Email`:
+At the end of the file, in `fromRow`, add the field below `Notes`:
 
 ```go
 		Phone:     row.Phone,
@@ -189,7 +185,7 @@ Now run all tests of the module:
 go test ./internal/modules/customers
 ```
 
-Yours passes. Another one, `TestHTTPCreateGetAndList`, fails: it expects exactly four fields in an answer. That is on purpose, so that nobody publishes a field without noticing. In `internal/modules/customers/http_test.go`, change `len(created) != 4` to `len(created) != 5`, and run the tests again.
+Yours passes. Another one, `TestHTTP`, fails: it knows every field of an answer. That is on purpose, so that nobody publishes a field without noticing. In `internal/modules/customers/http_test.go`, replace `"notes": "",` with `"notes": "", "phone": "",` and run the tests again.
 
 ### 6. The web client
 

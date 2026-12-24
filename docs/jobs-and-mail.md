@@ -35,9 +35,13 @@ func (w *createdWorker) Work(ctx context.Context, job *river.Job[createdJob]) er
 }
 ```
 
-`RegisterJobs` adds the worker with `jobs.Add`, and `newApp` in `cmd/app/app.go` calls `RegisterJobs`.
+`RegisterJobs` adds the worker with `jobs.Add`, and `addModules` in `cmd/app/app.go` calls `RegisterJobs`.
 
-The service saves the job inside its transaction, with `InsertTx`. In the example it does so through the `Notifier` interface, so that tests of the service need no jobs.
+The service saves the job in the transaction that saves the customer:
+
+```go
+return s.jobs.InsertTx(ctx, tx, createdJob{CustomerID: row.ID})
+```
 
 Two rules:
 
@@ -90,7 +94,7 @@ In a test, `testkit.RunJob(t, client, "customers.created")` does the same.
 
 ## Send mail
 
-Send mail from a job, not from a request, so that a slow mail server does not make the user wait. Use the `mail.Sender` that `newApp` passes on:
+Send mail from a job, not from a request, so that a slow mail server does not make the user wait. Use the `mail.Sender` that `addModules` passes on:
 
 ```go
 err := sender.Send(ctx, mail.Message{

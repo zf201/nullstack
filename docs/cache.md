@@ -26,7 +26,7 @@ s.cache.Forget(ctx, "customer:v1:"+id.String())
 - If your function returns an error, nothing is stored.
 - A cache that is down never breaks a request. The app does the slow work, and logs a warning.
 
-No module uses the cache yet. To use it in yours, add a `*cache.Cache` to its `NewService`, and pass `appCache` in `newApp` in `cmd/app/app.go`.
+No module uses the cache yet. To use it in yours, add a `*cache.Cache` to its `NewService`, and pass `p.cache` in `addModules` in `cmd/app/app.go`.
 
 ## Choose where values are kept
 
