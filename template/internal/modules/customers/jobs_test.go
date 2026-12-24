@@ -28,8 +28,9 @@ func TestNewCustomerIsAnnounced(t *testing.T) {
 
 func TestDeletedCustomerIsNotAnnounced(t *testing.T) {
 	r := newRig(t)
-	r.create(t, "ana")
-	testkit.Exec(t, r.pool, "DELETE FROM customers")
+	if err := r.Delete(t.Context(), r.create(t, "ana").ID); err != nil {
+		t.Fatal(err)
+	}
 	testkit.RunJob(t, r.jobs, "customers.created")
 	if sent := r.mail.Sent(); len(sent) > 0 {
 		t.Errorf("sent %+v, want nothing", sent)
@@ -43,7 +44,7 @@ func TestCustomerIsSavedOnlyWithItsJob(t *testing.T) {
 	if _, err := s.Create(t.Context(), customers.NewCustomer{Name: "Ana", Email: "ana@example.com"}); err == nil {
 		t.Error("the job was saved without a worker")
 	}
-	if page, err := r.List(t.Context(), "", ""); err != nil || len(page.Items) > 0 {
+	if page, err := r.List(t.Context(), customers.CustomerFilter{}, ""); err != nil || len(page.Items) > 0 {
 		t.Errorf("customers = %+v, %v; want none", page.Items, err)
 	}
 }

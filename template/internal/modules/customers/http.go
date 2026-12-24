@@ -10,13 +10,18 @@ import (
 )
 
 type listInput struct {
-	Search string `query:"search" maxLength:"254" doc:"Part of a name or email, in any letter case"`
-	After  string `query:"after" doc:"The next value of the page before"`
+	CustomerFilter
+	After string `query:"after" doc:"The next value of the page before"`
 }
 
 type listOutput struct{ Body CustomerPage }
 
 type createInput struct{ Body NewCustomer }
+
+type updateInput struct {
+	httpx.ByID
+	Body CustomerEdit
+}
 
 type customerOutput struct{ Body Customer }
 
@@ -28,7 +33,7 @@ func RegisterHTTP(a *httpx.API, s *Service) {
 		Path:        "/api/customers",
 		Summary:     "List customers, newest first",
 	}, func(ctx context.Context, in *listInput) (*listOutput, error) {
-		page, err := s.List(ctx, in.Search, in.After)
+		page, err := s.List(ctx, in.CustomerFilter, in.After)
 		return &listOutput{page}, err
 	})
 
@@ -51,5 +56,24 @@ func RegisterHTTP(a *httpx.API, s *Service) {
 	}, func(ctx context.Context, in *httpx.ByID) (*customerOutput, error) {
 		customer, err := s.Get(ctx, in.ID)
 		return &customerOutput{customer}, err
+	})
+
+	httpx.Register(a, httpx.SignedIn(), huma.Operation{
+		OperationID: "update-customer",
+		Method:      http.MethodPut,
+		Path:        "/api/customers/{id}",
+		Summary:     "Change a customer",
+	}, func(ctx context.Context, in *updateInput) (*customerOutput, error) {
+		customer, err := s.Update(ctx, in.ID, in.Body)
+		return &customerOutput{customer}, err
+	})
+
+	httpx.Register(a, httpx.SignedIn(), huma.Operation{
+		OperationID: "delete-customer",
+		Method:      http.MethodDelete,
+		Path:        "/api/customers/{id}",
+		Summary:     "Delete a customer for good",
+	}, func(ctx context.Context, in *httpx.ByID) (*httpx.NoContent, error) {
+		return nil, s.Delete(ctx, in.ID)
 	})
 }

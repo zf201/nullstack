@@ -13,30 +13,45 @@ import (
 )
 
 const createCustomer = `-- name: CreateCustomer :one
-INSERT INTO customers (name, email)
-VALUES ($1, $2)
-RETURNING id, name, email, created_at
+INSERT INTO customers (name, email, notes)
+VALUES ($1, $2, $3)
+RETURNING id, name, email, created_at, status, notes, version
 `
 
 type CreateCustomerParams struct {
 	Name  string
 	Email string
+	Notes string
 }
 
 func (q *Queries) CreateCustomer(ctx context.Context, arg CreateCustomerParams) (Customer, error) {
-	row := q.db.QueryRow(ctx, createCustomer, arg.Name, arg.Email)
+	row := q.db.QueryRow(ctx, createCustomer, arg.Name, arg.Email, arg.Notes)
 	var i Customer
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.Email,
 		&i.CreatedAt,
+		&i.Status,
+		&i.Notes,
+		&i.Version,
 	)
 	return i, err
 }
 
+const deleteCustomer = `-- name: DeleteCustomer :one
+DELETE FROM customers WHERE id = $1 RETURNING id
+`
+
+func (q *Queries) DeleteCustomer(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, deleteCustomer, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const getCustomer = `-- name: GetCustomer :one
-SELECT id, name, email, created_at FROM customers WHERE id = $1
+SELECT id, name, email, created_at, status, notes, version FROM customers WHERE id = $1
 `
 
 func (q *Queries) GetCustomer(ctx context.Context, id uuid.UUID) (Customer, error) {
@@ -47,22 +62,27 @@ func (q *Queries) GetCustomer(ctx context.Context, id uuid.UUID) (Customer, erro
 		&i.Name,
 		&i.Email,
 		&i.CreatedAt,
+		&i.Status,
+		&i.Notes,
+		&i.Version,
 	)
 	return i, err
 }
 
 const listCustomers = `-- name: ListCustomers :many
-SELECT id, name, email, created_at FROM customers
+SELECT id, name, email, created_at, status, notes, version FROM customers
 WHERE (name ILIKE $1 OR email ILIKE $1)
+  AND ($2::text = '' OR status = $2)
   AND (created_at, id) < (
-    coalesce($2::timestamptz, 'infinity'),
-    coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'))
+    coalesce($3::timestamptz, 'infinity'),
+    coalesce($4::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'))
 ORDER BY created_at DESC, id DESC
-LIMIT $4
+LIMIT $5
 `
 
 type ListCustomersParams struct {
 	Pattern        string
+	Status         string
 	AfterCreatedAt *time.Time
 	AfterID        *uuid.UUID
 	MaxRows        int32
@@ -73,6 +93,7 @@ type ListCustomersParams struct {
 func (q *Queries) ListCustomers(ctx context.Context, arg ListCustomersParams) ([]Customer, error) {
 	rows, err := q.db.Query(ctx, listCustomers,
 		arg.Pattern,
+		arg.Status,
 		arg.AfterCreatedAt,
 		arg.AfterID,
 		arg.MaxRows,
@@ -89,6 +110,9 @@ func (q *Queries) ListCustomers(ctx context.Context, arg ListCustomersParams) ([
 			&i.Name,
 			&i.Email,
 			&i.CreatedAt,
+			&i.Status,
+			&i.Notes,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -98,4 +122,43 @@ func (q *Queries) ListCustomers(ctx context.Context, arg ListCustomersParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateCustomer = `-- name: UpdateCustomer :one
+UPDATE customers
+SET name = $1, email = $2, notes = $3, status = $4, version = version + 1
+WHERE id = $5 AND version = $6
+RETURNING id, name, email, created_at, status, notes, version
+`
+
+type UpdateCustomerParams struct {
+	Name    string
+	Email   string
+	Notes   string
+	Status  string
+	ID      uuid.UUID
+	Version int32
+}
+
+// No row means that there is no such customer, or no longer with this version.
+func (q *Queries) UpdateCustomer(ctx context.Context, arg UpdateCustomerParams) (Customer, error) {
+	row := q.db.QueryRow(ctx, updateCustomer,
+		arg.Name,
+		arg.Email,
+		arg.Notes,
+		arg.Status,
+		arg.ID,
+		arg.Version,
+	)
+	var i Customer
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.CreatedAt,
+		&i.Status,
+		&i.Notes,
+		&i.Version,
+	)
+	return i, err
 }

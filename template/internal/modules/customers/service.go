@@ -3,6 +3,7 @@ package customers
 import (
 	"cmp"
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,12 +40,9 @@ func (s *Service) Create(ctx context.Context, in NewCustomer) (Customer, error) 
 	var row db.Customer
 	err = platformdb.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		row, err = db.New(tx).CreateCustomer(ctx, db.CreateCustomerParams{Name: in.Name, Email: in.Email})
-		if platformdb.IsDuplicate(err, "customers_email_key") {
-			return apperr.Conflict("email_taken", "a customer with this email already exists")
-		}
+		row, err = db.New(tx).CreateCustomer(ctx, db.CreateCustomerParams{Name: in.Name, Email: in.Email, Notes: in.Notes})
 		if err != nil {
-			return err
+			return refused(err)
 		}
 		return s.jobs.InsertTx(ctx, tx, createdJob{CustomerID: row.ID})
 	})
@@ -60,16 +58,17 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Customer, error) {
 	return fromRow(row), platformdb.OrNotFound(err, "customer")
 }
 
-// List returns customers whose name or email contains search, newest first. For
-// the first page after is empty, for others it is the Next of the page before.
-func (s *Service) List(ctx context.Context, search, after string) (CustomerPage, error) {
-	search, searchErr := text.Line("search", search, 0, 254)
+// List returns the customers that pass the filter, newest first. For the first page
+// after is empty, for others it is the Next of the page before.
+func (s *Service) List(ctx context.Context, filter CustomerFilter, after string) (CustomerPage, error) {
+	search, searchErr := text.Line("search", filter.Search, 0, 254)
 	afterCreatedAt, afterID, afterErr := platformdb.After(after)
 	if err := cmp.Or(searchErr, afterErr); err != nil {
 		return CustomerPage{}, err
 	}
 	rows, err := db.New(s.pool).ListCustomers(ctx, db.ListCustomersParams{
 		Pattern:        "%" + platformdb.EscapeLike(search) + "%",
+		Status:         string(filter.Status),
 		AfterCreatedAt: afterCreatedAt,
 		AfterID:        afterID,
 		MaxRows:        settings.PageSize + 1, // for platformdb.Page
@@ -85,12 +84,55 @@ func (s *Service) List(ctx context.Context, search, after string) (CustomerPage,
 	return CustomerPage{Items: items, Next: next}, nil
 }
 
+// Update saves an edit, unless the customer has changed since the user saw it:
+// it would undo what somebody else has done.
+func (s *Service) Update(ctx context.Context, id uuid.UUID, edit CustomerEdit) (Customer, error) {
+	in, err := clean(edit.NewCustomer)
+	if err != nil {
+		return Customer{}, err
+	}
+	row, err := db.New(s.pool).UpdateCustomer(ctx, db.UpdateCustomerParams{
+		ID:      id,
+		Version: edit.Version,
+		Name:    in.Name,
+		Email:   in.Email,
+		Notes:   in.Notes,
+		Status:  string(edit.Status),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := s.Get(ctx, id); err != nil {
+			return Customer{}, err
+		}
+		return Customer{}, apperr.Conflict("customer_changed", "somebody else has changed this customer; load it again")
+	}
+	return fromRow(row), refused(err)
+}
+
+// Delete removes a customer for good. One to whom data of other modules belongs
+// stays.
+func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
+	_, err := db.New(s.pool).DeleteCustomer(ctx, id)
+	if platformdb.IsInUse(err) {
+		return apperr.Conflict("customer_in_use", "other data still belongs to this customer")
+	}
+	return platformdb.OrNotFound(err, "customer")
+}
+
+// refused says it in words when the table refuses to save a customer.
+func refused(err error) error {
+	if platformdb.IsDuplicate(err, "customers_email_key") {
+		return apperr.Conflict("email_taken", "a customer with this email already exists")
+	}
+	return err
+}
+
 // clean returns the input as it is stored, or says what is wrong with it. The
 // lengths are those of NewCustomer and of the table.
 func clean(in NewCustomer) (NewCustomer, error) {
 	name, nameErr := text.Line("name", in.Name, 1, 200)
 	email, emailErr := text.Email("email", in.Email)
-	return NewCustomer{Name: name, Email: email}, cmp.Or(nameErr, emailErr)
+	notes, notesErr := text.Lines("notes", in.Notes, 0, 2000)
+	return NewCustomer{Name: name, Email: email, Notes: notes}, cmp.Or(nameErr, emailErr, notesErr)
 }
 
 func fromRow(row db.Customer) Customer {
@@ -98,6 +140,9 @@ func fromRow(row db.Customer) Customer {
 		ID:        row.ID,
 		Name:      row.Name,
 		Email:     row.Email,
+		Status:    Status(row.Status),
+		Notes:     row.Notes,
+		Version:   row.Version,
 		CreatedAt: row.CreatedAt.UTC(),
 	}
 }

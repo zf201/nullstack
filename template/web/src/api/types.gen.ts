@@ -9,6 +9,20 @@ export type Customer = {
     email: string;
     id: string;
     name: string;
+    notes: string;
+    status: 'lead' | 'active' | 'former';
+    /**
+     * Counts the changes; an edit sends back the one it started from
+     */
+    version: number;
+};
+
+export type CustomerEdit = {
+    email: string;
+    name: string;
+    notes?: string;
+    status: 'lead' | 'active' | 'former';
+    version: number;
 };
 
 export type CustomerPage = {
@@ -24,6 +38,7 @@ export type FieldError = {
 export type NewCustomer = {
     email: string;
     name: string;
+    notes?: string;
 };
 
 export type Problem = {
@@ -53,6 +68,7 @@ export type ListCustomersData = {
          * Part of a name or email, in any letter case
          */
         search?: string;
+        status?: 'lead' | 'active' | 'former';
         /**
          * The next value of the page before
          */
@@ -104,6 +120,33 @@ export type CreateCustomerResponses = {
 
 export type CreateCustomerResponse = CreateCustomerResponses[keyof CreateCustomerResponses];
 
+export type DeleteCustomerData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/customers/{id}';
+};
+
+export type DeleteCustomerErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type DeleteCustomerError = DeleteCustomerErrors[keyof DeleteCustomerErrors];
+
+export type DeleteCustomerResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteCustomerResponse = DeleteCustomerResponses[keyof DeleteCustomerResponses];
+
 export type GetCustomerData = {
     body?: never;
     path: {
@@ -130,3 +173,30 @@ export type GetCustomerResponses = {
 };
 
 export type GetCustomerResponse = GetCustomerResponses[keyof GetCustomerResponses];
+
+export type UpdateCustomerData = {
+    body: CustomerEdit;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/customers/{id}';
+};
+
+export type UpdateCustomerErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type UpdateCustomerError = UpdateCustomerErrors[keyof UpdateCustomerErrors];
+
+export type UpdateCustomerResponses = {
+    /**
+     * OK
+     */
+    200: Customer;
+};
+
+export type UpdateCustomerResponse = UpdateCustomerResponses[keyof UpdateCustomerResponses];

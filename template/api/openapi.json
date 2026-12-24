@@ -17,13 +17,70 @@
           },
           "name": {
             "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "lead",
+              "active",
+              "former"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "description": "Counts the changes; an edit sends back the one it started from",
+            "format": "int32",
+            "type": "integer"
           }
         },
         "required": [
           "id",
           "name",
           "email",
+          "status",
+          "notes",
+          "version",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "CustomerEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "notes": {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "lead",
+              "active",
+              "former"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "name",
+          "email"
         ],
         "type": "object"
       },
@@ -72,6 +129,10 @@
           "name": {
             "maxLength": 200,
             "minLength": 1,
+            "type": "string"
+          },
+          "notes": {
+            "maxLength": 2000,
             "type": "string"
           }
         },
@@ -132,6 +193,19 @@
             "schema": {
               "description": "Part of a name or email, in any letter case",
               "maxLength": 254,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "enum": [
+                "lead",
+                "active",
+                "former"
+              ],
               "type": "string"
             }
           },
@@ -210,6 +284,37 @@
       }
     },
     "/api/customers/{id}": {
+      "delete": {
+        "operationId": "delete-customer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a customer for good",
+        "x-access": "signed in"
+      },
       "get": {
         "operationId": "get-customer",
         "parameters": [
@@ -246,6 +351,54 @@
           }
         },
         "summary": "Get a customer",
+        "x-access": "signed in"
+      },
+      "put": {
+        "operationId": "update-customer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomerEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Customer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Change a customer",
         "x-access": "signed in"
       }
     }

@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateCustomerData, CreateCustomerErrors, CreateCustomerResponses, GetCustomerData, GetCustomerErrors, GetCustomerResponses, ListCustomersData, ListCustomersErrors, ListCustomersResponses } from './types.gen';
+import type { CreateCustomerData, CreateCustomerErrors, CreateCustomerResponses, DeleteCustomerData, DeleteCustomerErrors, DeleteCustomerResponses, GetCustomerData, GetCustomerErrors, GetCustomerResponses, ListCustomersData, ListCustomersErrors, ListCustomersResponses, UpdateCustomerData, UpdateCustomerErrors, UpdateCustomerResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -36,6 +36,23 @@ export const createCustomer = <ThrowOnError extends boolean = false>(options: Op
 });
 
 /**
+ * Delete a customer for good
+ */
+export const deleteCustomer = <ThrowOnError extends boolean = false>(options: Options<DeleteCustomerData, ThrowOnError>): RequestResult<DeleteCustomerResponses, DeleteCustomerErrors, ThrowOnError> => (options.client ?? client).delete<DeleteCustomerResponses, DeleteCustomerErrors, ThrowOnError>({ url: '/api/customers/{id}', ...options });
+
+/**
  * Get a customer
  */
 export const getCustomer = <ThrowOnError extends boolean = false>(options: Options<GetCustomerData, ThrowOnError>): RequestResult<GetCustomerResponses, GetCustomerErrors, ThrowOnError> => (options.client ?? client).get<GetCustomerResponses, GetCustomerErrors, ThrowOnError>({ url: '/api/customers/{id}', ...options });
+
+/**
+ * Change a customer
+ */
+export const updateCustomer = <ThrowOnError extends boolean = false>(options: Options<UpdateCustomerData, ThrowOnError>): RequestResult<UpdateCustomerResponses, UpdateCustomerErrors, ThrowOnError> => (options.client ?? client).put<UpdateCustomerResponses, UpdateCustomerErrors, ThrowOnError>({
+    url: '/api/customers/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});

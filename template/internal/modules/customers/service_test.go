@@ -15,9 +15,10 @@ import (
 
 func TestCreate(t *testing.T) {
 	r := newRig(t)
-	created, err := r.Create(t.Context(), customers.NewCustomer{Name: " Ana ", Email: " Ana@Example.com "})
-	if err != nil || created.Name != "Ana" || created.Email != "ana@example.com" {
-		t.Errorf("Create = %+v, %v; want it without spaces, and the email in lower case", created, err)
+	created, err := r.Create(t.Context(), customers.NewCustomer{Name: " Ana ", Email: " Ana@Example.com ", Notes: "Likes\nblue. "})
+	want := customers.Customer{ID: created.ID, Name: "Ana", Email: "ana@example.com", Status: customers.StatusLead, Notes: "Likes\nblue.", Version: 1, CreatedAt: created.CreatedAt}
+	if err != nil || created != want {
+		t.Errorf("Create = %+v, %v; want %+v", created, err, want)
 	}
 	if got, err := r.Get(t.Context(), created.ID); err != nil || got != created {
 		t.Errorf("Get = %+v, %v; want %+v", got, err, created)
@@ -33,12 +34,16 @@ func TestInputIsChecked(t *testing.T) {
 	for field, in := range map[string]customers.NewCustomer{
 		"name":  {Name: strings.Repeat("š", 201), Email: "ana@example.com"},
 		"email": {Name: "Ana", Email: "ana"},
+		"notes": {Name: "Ana", Email: "ana@example.com", Notes: strings.Repeat("š", 2001)},
 	} {
 		_, err := r.Create(t.Context(), in)
 		testkit.WantError(t, err, apperr.KindInvalid, "invalid", field)
+		_, err = r.Update(t.Context(), uuid.New(), customers.CustomerEdit{NewCustomer: in, Status: customers.StatusLead})
+		testkit.WantError(t, err, apperr.KindInvalid, "invalid", field)
 	}
-	// The longest name, which the table must also accept.
-	if _, err := r.Create(t.Context(), customers.NewCustomer{Name: strings.Repeat("š", 200), Email: "ana@example.com"}); err != nil {
+	// The longest texts, which the table must also accept.
+	longest := customers.NewCustomer{Name: strings.Repeat("š", 200), Email: strings.Repeat("a", 242) + "@example.com", Notes: strings.Repeat("š", 2000)}
+	if _, err := r.Create(t.Context(), longest); err != nil {
 		t.Error(err)
 	}
 }
@@ -47,25 +52,72 @@ func TestUnknownCustomer(t *testing.T) {
 	r := newRig(t)
 	_, err := r.Get(t.Context(), uuid.New())
 	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
+	_, err = r.Update(t.Context(), uuid.New(), edit("ana"))
+	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
+	testkit.WantError(t, r.Delete(t.Context(), uuid.New()), apperr.KindNotFound, "not_found", "")
+}
+
+// edit returns a change of a new customer, with an email address made of the name.
+func edit(name string) customers.CustomerEdit {
+	in := customers.NewCustomer{Name: name, Email: name + "@example.com", Notes: "changed"}
+	return customers.CustomerEdit{NewCustomer: in, Status: customers.StatusActive, Version: 1}
+}
+
+func TestUpdate(t *testing.T) {
+	r := newRig(t)
+	ana, boris := r.create(t, "ana"), r.create(t, "boris")
+	want := customers.Customer{ID: ana.ID, Name: "eva", Email: "eva@example.com", Status: customers.StatusActive, Notes: "changed", Version: 2, CreatedAt: ana.CreatedAt}
+	if got, err := r.Update(t.Context(), ana.ID, edit("eva")); err != nil || got != want {
+		t.Errorf("Update = %+v, %v; want %+v", got, err, want)
+	}
+
+	// The second of two people who edit the same version.
+	_, err := r.Update(t.Context(), ana.ID, edit("iva"))
+	testkit.WantError(t, err, apperr.KindConflict, "customer_changed", "")
+	_, err = r.Update(t.Context(), boris.ID, edit("eva"))
+	testkit.WantError(t, err, apperr.KindConflict, "email_taken", "")
+	for id, want := range map[uuid.UUID]customers.Customer{ana.ID: want, boris.ID: boris} {
+		if got, err := r.Get(t.Context(), id); err != nil || got != want {
+			t.Errorf("after refused changes: %+v, %v; want %+v", got, err, want)
+		}
+	}
+}
+
+func TestDelete(t *testing.T) {
+	r := newRig(t)
+	ana, boris := r.create(t, "ana"), r.create(t, "boris")
+	if err := r.Delete(t.Context(), ana.ID); err != nil {
+		t.Error(err)
+	}
+	_, err := r.Get(t.Context(), ana.ID)
+	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
+
+	// As a table of another module.
+	testkit.Exec(t, r.pool, "CREATE TABLE orders (customer_id uuid REFERENCES customers)")
+	testkit.Exec(t, r.pool, "INSERT INTO orders VALUES ($1)", boris.ID)
+	testkit.WantError(t, r.Delete(t.Context(), boris.ID), apperr.KindConflict, "customer_in_use", "")
 }
 
 func TestList(t *testing.T) {
 	r := newRig(t)
 	r.create(t, "ana")
-	r.create(t, "boris_1")
-	for search, want := range map[string][]string{
-		"":         {"boris_1", "ana"}, // the newest first
-		" ANA ":    {"ana"},
-		"@example": {"boris_1", "ana"},
-		"_":        {"boris_1"}, // means only itself
-		"nobody":   nil,
+	if _, err := r.Update(t.Context(), r.create(t, "boris_1").ID, edit("boris_1")); err != nil {
+		t.Fatal(err)
+	}
+	for filter, want := range map[customers.CustomerFilter][]string{
+		{}:                               {"boris_1", "ana"}, // the newest first
+		{Search: " ANA "}:                {"ana"},
+		{Search: "@example"}:             {"boris_1", "ana"},
+		{Search: "_"}:                    {"boris_1"}, // means only itself
+		{Status: customers.StatusActive}: {"boris_1"},
+		{Status: customers.StatusActive, Search: "ana"}: nil,
 	} {
-		page, err := r.List(t.Context(), search, "")
+		page, err := r.List(t.Context(), filter, "")
 		if got := names(page); err != nil || !slices.Equal(got, want) {
-			t.Errorf("search %q found %q, %v; want %q", search, got, err, want)
+			t.Errorf("%+v finds %q, %v; want %q", filter, got, err, want)
 		}
 	}
-	_, err := r.List(t.Context(), "", "nope")
+	_, err := r.List(t.Context(), customers.CustomerFilter{}, "nope")
 	testkit.WantError(t, err, apperr.KindInvalid, "invalid", "after")
 }
 
@@ -81,11 +133,11 @@ func TestListInPages(t *testing.T) {
 	// All at the same time, so that only the ID keeps them apart.
 	testkit.Exec(t, r.pool, `INSERT INTO customers (name, email)
 		SELECT 'Customer', n || '@example.com' FROM generate_series(1, $1::int) n`, settings.PageSize+1)
-	first, err := r.List(t.Context(), "", "")
+	first, err := r.List(t.Context(), customers.CustomerFilter{}, "")
 	if err != nil || len(first.Items) != settings.PageSize {
 		t.Fatalf("first page has %d customers, %v; want %d", len(first.Items), err, settings.PageSize)
 	}
-	second, err := r.List(t.Context(), "", first.Next)
+	second, err := r.List(t.Context(), customers.CustomerFilter{}, first.Next)
 	if err != nil || len(second.Items) != 1 || second.Next != "" || slices.Contains(first.Items, second.Items[0]) {
 		t.Errorf("second page = %+v, %v; want only the last customer", second, err)
 	}
