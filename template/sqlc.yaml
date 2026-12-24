@@ -1,0 +1,28 @@
+# Run: go tool -modfile=tools/go.mod sqlc generate
+version: "2"
+
+# One block per module.
+sql:
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/modules/customers/queries.sql
+    gen:
+      go:
+        package: db
+        out: internal/modules/customers/internal/db
+        sql_package: pgx/v5
+        omit_unused_structs: true # otherwise every module gets every table
+
+overrides:
+  go:
+    overrides:
+      - db_type: uuid
+        go_type: github.com/google/uuid.UUID
+      - db_type: uuid
+        nullable: true
+        go_type: { import: github.com/google/uuid, type: UUID, pointer: true }
+      - db_type: timestamptz
+        go_type: time.Time
+      - db_type: timestamptz
+        nullable: true
+        go_type: { import: time, type: Time, pointer: true }

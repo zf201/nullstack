@@ -20,3 +20,9 @@ const (
 	// DatabaseConnectTimeout is how long the app waits for the database to answer.
 	DatabaseConnectTimeout = 10 * time.Second
 )
+
+// Lists
+const (
+	// PageSize is how many entries a list returns at a time.
+	PageSize = 50
+)

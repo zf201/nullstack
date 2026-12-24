@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	appdb "example.com/app/db"
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/log"
 	"example.com/app/internal/platform/testkit"
@@ -49,6 +51,16 @@ func tableExists(t *testing.T, pool *pgxpool.Pool, name string) bool {
 	return exists
 }
 
+// appFiles returns the names of the app's own migrations.
+func appFiles(t *testing.T) []string {
+	t.Helper()
+	names, err := fs.Glob(appdb.Migrations, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
+}
+
 func TestMigrateListsWhatIsPending(t *testing.T) {
 	ctx := context.Background()
 	url := testkit.EmptyDatabase(t)
@@ -57,7 +69,7 @@ func TestMigrateListsWhatIsPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) < 2 || pending[0] != "00001_base.sql" || pending[1] != "river 001" {
+	if want := append(appFiles(t), "river 001"); len(pending) < len(want) || !slices.Equal(pending[:len(want)], want) {
 		t.Fatalf("Pending = %q, want the app's files and then River's migrations", pending)
 	}
 
@@ -206,7 +218,7 @@ func TestFailedRiverMigrationReportsWhatStayed(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "version 004") {
 		t.Errorf("error = %v, want it to name version 004", err)
 	}
-	want := []string{"00001_base.sql", "river 001", "river 002", "river 003"}
+	want := append(appFiles(t), "river 001", "river 002", "river 003")
 	if !slices.Equal(applied, want) {
 		t.Errorf("applied = %q, want %q", applied, want)
 	}

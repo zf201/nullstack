@@ -13,12 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/testkit"
 )
 
 func TestHandlerAnswersHealth(t *testing.T) {
-	h := newHandler("v1", authenticator("test"), slog.New(slog.DiscardHandler))
+	h := newHandler("v1", authenticator("test"), nil, slog.New(slog.DiscardHandler))
 	for _, c := range []struct {
 		method, path string
 		status       int
@@ -39,6 +41,15 @@ func TestHandlerAnswersHealth(t *testing.T) {
 	}
 }
 
+func TestHandlerServesCustomers(t *testing.T) {
+	h := newHandler("v1", authenticator("development"), testkit.Database(t), slog.New(slog.DiscardHandler))
+	client := testkit.Client(t, h)
+	client.Post("/api/customers", map[string]string{"name": "Ana", "email": "ana@example.com"}).Want(http.StatusCreated)
+	if got := client.Get("/api/customers").Want(http.StatusOK).Body; !strings.Contains(string(got), "ana@example.com") {
+		t.Errorf("list = %s, want the new customer", got)
+	}
+}
+
 func TestRunRejectsUnknownCommand(t *testing.T) {
 	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"migrate", "--nope"}} {
 		var stderr bytes.Buffer
@@ -49,7 +60,7 @@ func TestRunRejectsUnknownCommand(t *testing.T) {
 	}
 }
 
-func TestRunServeExitsZeroWhenCancelled(t *testing.T) {
+func TestRunServeStopsCleanly(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +69,9 @@ func TestRunServeExitsZeroWhenCancelled(t *testing.T) {
 	_, port, _ := net.SplitHostPort(addr)
 	l.Close()
 
+	url := testkit.EmptyDatabase(t)
 	setEnv(t, "PORT", port)
+	t.Setenv("DATABASE_URL", url)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -75,6 +88,9 @@ func TestRunServeExitsZeroWhenCancelled(t *testing.T) {
 			t.Fatal("serve never listened on " + addr)
 		}
 	}
+	if n := connections(t, url); n == 0 {
+		t.Error("serve did not open the database")
+	}
 	cancel()
 
 	select {
@@ -84,6 +100,44 @@ func TestRunServeExitsZeroWhenCancelled(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("serve did not stop")
+	}
+	// Postgres notices a closed connection a moment later.
+	for deadline := time.Now().Add(2 * time.Second); connections(t, url) > 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("serve left database connections open")
+		}
+	}
+}
+
+// connections counts the clients of the database at url, itself not included.
+func connections(t *testing.T, url string) int {
+	t.Helper()
+	conn, err := pgx.Connect(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	var n int
+	err = conn.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()`).Scan(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestRunServeNeedsTheDatabase(t *testing.T) {
+	setEnv(t, "DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/app?sslmode=disable")
+	t.Setenv("PORT", "18082")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	code := run(ctx, []string{"serve"}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "cannot reach the database") || strings.Contains(stderr.String(), "s3cret") {
+		t.Errorf("run = %d, %q; want 1 and the reason without the password", code, stderr.String())
+	}
+	if stdout.Len() > 0 {
+		t.Errorf("the server started: %s", stdout.String())
 	}
 }
 
@@ -123,7 +177,7 @@ func TestRunMigrate(t *testing.T) {
 	}
 
 	pending := command("migrate", "--status")
-	if !strings.HasPrefix(pending, "00001_base.sql\nriver 001\n") {
+	if !strings.HasPrefix(pending, "00001_base.sql\n") || !strings.Contains(pending, "\nriver 001\n") {
 		t.Errorf("status = %q, want one pending name per line", pending)
 	}
 	if applied := command("migrate"); applied != pending {

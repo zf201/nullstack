@@ -10,6 +10,11 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"example.com/app/internal/modules/customers"
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/httpx"
@@ -17,21 +22,32 @@ import (
 )
 
 // newHandler builds every route, so tests can call the app without a port.
-func newHandler(version string, auth httpx.Authenticator, l *slog.Logger) http.Handler {
+func newHandler(version string, auth httpx.Authenticator, pool *pgxpool.Pool, l *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
-	httpx.NewAPI(mux, version, auth, l)
+	api := httpx.NewAPI(mux, version, auth, l)
+	customers.RegisterHTTP(api, customers.NewService(pool, noNotifier{}))
 	return mux
 }
+
+// noNotifier tells nobody about new customers. It stands in until the app has jobs.
+type noNotifier struct{}
+
+func (noNotifier) CustomerCreated(context.Context, pgx.Tx, uuid.UUID) error { return nil }
 
 func serve(ctx context.Context, logOutput io.Writer) error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port))
 	l := log.New(logOutput)
-	return httpx.Serve(ctx, addr, newHandler(version, authenticator(cfg.Env), l), l)
+	return httpx.Serve(ctx, addr, newHandler(version, authenticator(cfg.Env), pool, l), l)
 }
 
 // migrate prints what it applied to stdout, and logs to stderr.
