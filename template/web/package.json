@@ -2,6 +2,9 @@
   "name": "web",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
@@ -10,7 +13,7 @@
     "gen": "openapi-ts"
   },
   "dependencies": {
-    "@tanstack/preact-query": "5.108.9",
+    "@tanstack/preact-query": "5.108.7",
     "preact": "11.3.0",
     "preact-iso": "2.12.2"
   },
@@ -26,7 +29,10 @@
     "preact-render-to-string": "6.8.4",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
-    "vite": "8.4.6",
+    "vite": "8.4.4",
     "vitest": "5.1.2"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2"
   }
 }

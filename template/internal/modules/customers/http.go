@@ -15,7 +15,7 @@ type listInput struct {
 	After  string `query:"after" doc:"The next value of the page before"`
 }
 
-type listOutput struct{ Body Page }
+type listOutput struct{ Body CustomerPage }
 
 type createInput struct{ Body NewCustomer }
 

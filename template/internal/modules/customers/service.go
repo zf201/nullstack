@@ -73,9 +73,9 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Customer, error) {
 
 // List returns customers whose name or email contains search, newest first. For
 // the first page after is empty, for others it is the Next of the page before.
-func (s *Service) List(ctx context.Context, search, after string) (Page, error) {
+func (s *Service) List(ctx context.Context, search, after string) (CustomerPage, error) {
 	if !readable(search) {
-		return Page{}, apperr.Invalid("search", unreadable)
+		return CustomerPage{}, apperr.Invalid("search", unreadable)
 	}
 	params := db.ListCustomersParams{
 		Pattern: "%" + escapeLike.Replace(strings.TrimSpace(search)) + "%",
@@ -84,16 +84,16 @@ func (s *Service) List(ctx context.Context, search, after string) (Page, error) 
 	if after != "" {
 		createdAt, id, err := parsePosition(after)
 		if err != nil {
-			return Page{}, apperr.Invalid("after", "is not a position from an earlier page")
+			return CustomerPage{}, apperr.Invalid("after", "is not a position from an earlier page")
 		}
 		params.AfterCreatedAt, params.AfterID = &createdAt, &id
 	}
 	rows, err := db.New(s.pool).ListCustomers(ctx, params)
 	if err != nil {
-		return Page{}, err
+		return CustomerPage{}, err
 	}
 
-	page := Page{Items: []Customer{}} // not nil, which would be null in JSON
+	page := CustomerPage{Items: []Customer{}} // not nil, which would be null in JSON
 	if len(rows) > settings.PageSize {
 		rows = rows[:settings.PageSize]
 		page.Next = position(rows[len(rows)-1])

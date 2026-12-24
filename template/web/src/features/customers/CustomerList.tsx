@@ -13,8 +13,7 @@ type Props = {
 };
 
 export function CustomerList({ search, onSearch }: Props) {
-  // Taken one by one, because the type of the generated options as a whole does
-  // not say what a page is.
+  // One by one: with preact-query 5.108.9, spreading the options loses the type of a page.
   const { queryKey, queryFn } = listCustomersInfiniteOptions({ query: search ? { search } : {} });
   const list = useInfiniteQuery({
     queryKey,

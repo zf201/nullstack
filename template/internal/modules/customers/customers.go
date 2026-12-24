@@ -23,9 +23,10 @@ type NewCustomer struct {
 	Email string `json:"email" format:"email" maxLength:"254"`
 }
 
-// Page is one part of a list. Next is the position to continue after, and empty
-// on the last page.
-type Page struct {
+// CustomerPage is one part of the list. Next is the position to continue after,
+// and empty on the last page. The name repeats the module's, because the API has
+// one set of type names for all modules.
+type CustomerPage struct {
 	Items []Customer `json:"items" nullable:"false"`
 	Next  string     `json:"next,omitempty"`
 }

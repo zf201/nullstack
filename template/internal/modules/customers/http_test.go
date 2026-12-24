@@ -53,7 +53,7 @@ func TestHTTPCreateGetAndList(t *testing.T) {
 		t.Errorf("get = %s, want %s", got, answer.Body)
 	}
 	client.Post("/api/customers", body{"name": "Boris", "email": "boris@example.com"}).Want(201)
-	var page customers.Page
+	var page customers.CustomerPage
 	client.Get("/api/customers?search=ANA").Want(200).JSON(&page)
 	if got := names(page); len(got) != 1 || got[0] != "Ana" {
 		t.Errorf("search found %q, want only Ana", got)
@@ -63,7 +63,7 @@ func TestHTTPCreateGetAndList(t *testing.T) {
 func TestHTTPFollowsPages(t *testing.T) {
 	client, pool := newClient(t)
 	execute(t, pool, "INSERT INTO customers (name, email) SELECT 'Customer', n || '@example.com' FROM generate_series(1, $1::int) n", settings.PageSize+1)
-	var first, second customers.Page
+	var first, second customers.CustomerPage
 	client.Get("/api/customers").Want(200).JSON(&first)
 	client.Get("/api/customers?after=" + first.Next).Want(200).JSON(&second)
 	if len(second.Items) != 1 || second.Next != "" {
@@ -113,7 +113,7 @@ func TestDocument(t *testing.T) {
 	var document struct {
 		Components struct {
 			Schemas struct {
-				Page struct {
+				CustomerPage struct {
 					Properties struct{ Items struct{ Type any } }
 				}
 				Customer struct {
@@ -126,7 +126,7 @@ func TestDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	schemas := document.Components.Schemas
-	if got := schemas.Page.Properties.Items.Type; got != "array" {
+	if got := schemas.CustomerPage.Properties.Items.Type; got != "array" {
 		t.Errorf("type of items = %v, want array and never null", got)
 	}
 	if got := schemas.Customer.Properties.ID; got.Type != "string" || got.Format != "uuid" {

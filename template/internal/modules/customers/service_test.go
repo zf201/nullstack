@@ -43,7 +43,7 @@ func create(t *testing.T, s *customers.Service, name, email string) customers.Cu
 	return c
 }
 
-func list(t *testing.T, s *customers.Service, search, after string) customers.Page {
+func list(t *testing.T, s *customers.Service, search, after string) customers.CustomerPage {
 	t.Helper()
 	page, err := s.List(t.Context(), search, after)
 	if err != nil {
@@ -52,7 +52,7 @@ func list(t *testing.T, s *customers.Service, search, after string) customers.Pa
 	return page
 }
 
-func names(page customers.Page) []string {
+func names(page customers.CustomerPage) []string {
 	var all []string
 	for _, c := range page.Items {
 		all = append(all, c.Name)

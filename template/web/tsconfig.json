@@ -9,6 +9,7 @@
     "types": ["vite/client", "node"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
+    // exactOptionalPropertyTypes stays off: the generated client in src/api does not compile with it.
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,

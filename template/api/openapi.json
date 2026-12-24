@@ -27,6 +27,24 @@
         ],
         "type": "object"
       },
+      "CustomerPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Customer"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "FieldError": {
         "additionalProperties": false,
         "properties": {
@@ -60,24 +78,6 @@
         "required": [
           "name",
           "email"
-        ],
-        "type": "object"
-      },
-      "Page": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/Customer"
-            },
-            "type": "array"
-          },
-          "next": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "items"
         ],
         "type": "object"
       },
@@ -150,7 +150,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page"
+                  "$ref": "#/components/schemas/CustomerPage"
                 }
               }
             },

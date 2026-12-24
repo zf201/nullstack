@@ -11,6 +11,11 @@ export type Customer = {
     name: string;
 };
 
+export type CustomerPage = {
+    items: Array<Customer>;
+    next?: string;
+};
+
 export type FieldError = {
     field: string;
     message: string;
@@ -19,11 +24,6 @@ export type FieldError = {
 export type NewCustomer = {
     email: string;
     name: string;
-};
-
-export type Page = {
-    items: Array<Customer>;
-    next?: string;
 };
 
 export type Problem = {
@@ -74,7 +74,7 @@ export type ListCustomersResponses = {
     /**
      * OK
      */
-    200: Page;
+    200: CustomerPage;
 };
 
 export type ListCustomersResponse = ListCustomersResponses[keyof ListCustomersResponses];
