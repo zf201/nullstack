@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	goversion "go/version"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -22,7 +22,7 @@ const (
 	// npmHoldsBack is the first version that knows min-release-age, see web/.npmrc.
 	npmHoldsBack = "11.10.0"
 	// oldestPostgres is what the app is tested with.
-	oldestPostgres = "13"
+	oldestPostgres = 13
 	// generatedPatience is enough once the generators are built.
 	generatedPatience = 15 * time.Second
 )
@@ -37,13 +37,13 @@ func doctor(ctx context.Context, t *tool, _ []string) error {
 
 	found := map[mark]int{}
 	for _, look := range []func() finding{
-		func() finding { return lookAtGo(ctx) },
+		func() finding { return lookAtTool(ctx, "Go", goPage, "go", "env", "GOVERSION") },
 		func() finding { return lookAtNode(ctx) },
 		func() finding { return lookAtNpm(ctx) },
 		func() finding { return lookAtGit(ctx) },
 		func() finding { return lookAtDocker(ctx, database) },
 		func() finding { return lookAtSettings(settings, invalid) },
-		func() finding { return lookAtPort(ctx, "PORT", cfg.Port, invalid) },
+		func() finding { return lookAtPort(ctx, settings, "PORT", cfg.Port, invalid) },
 		func() finding { return lookAtWebPort(ctx, settings, cfg.Port) },
 		func() finding { return lookAtDatabase(database) },
 		func() finding { return lookAtMigrations(database) },
@@ -82,16 +82,6 @@ func lookAtTool(ctx context.Context, what, fix string, args ...string) finding {
 		return finding{problem, what, "does not work: " + err.Error(), fix}
 	}
 	return finding{mark: fine, what: what, text: have}
-}
-
-func lookAtGo(ctx context.Context) finding {
-	f := lookAtTool(ctx, "Go", goPage, "go", "env", "GOVERSION")
-	need := goNeeded(os.DirFS("."))
-	have := "go" + f.text
-	if f.mark == fine && goversion.IsValid(have) && goversion.Compare(have, "go"+need) < 0 {
-		return finding{problem, f.what, f.text + ", but go.mod needs " + need + " or newer", goPage}
-	}
-	return f
 }
 
 func lookAtNode(ctx context.Context) finding {
@@ -182,13 +172,45 @@ func lookAtSettings(s settingsFacts, invalid error) finding {
 	}
 	switch {
 	case invalid != nil:
-		return finding{problem, what, invalid.Error() + others, "correct " + s.file + "; .env.example explains each setting"}
+		return finding{problem, what, invalid.Error() + others, repairSettings(s, invalid)}
 	case s.file != what:
 		return finding{warn, what, "missing; null dev makes it from " + s.file, "install -m 600 .env.example .env"}
 	case !isFile(what):
 		return finding{mark: fine, what: what, text: "missing, but the environment has all settings"}
 	}
 	return finding{mark: fine, what: what, text: "valid" + others}
+}
+
+var settingName = regexp.MustCompile(`\b[A-Z][A-Z_]+\b`)
+
+// repairSettings blames the environment for what it sets, and the file for the
+// rest. Each line of invalid names the settings that are wrong.
+func repairSettings(s settingsFacts, invalid error) string {
+	var fixes []string
+	add := func(fix string) {
+		if !slices.Contains(fixes, fix) {
+			fixes = append(fixes, fix)
+		}
+	}
+	inFile := "set what is missing in the environment"
+	if s.file == ".env" && isFile(s.file) {
+		inFile = "correct .env; .env.example explains each setting"
+	} else if isFile(s.file) {
+		inFile = "correct " + s.file
+	}
+	for line := range strings.Lines(invalid.Error()) {
+		exported := slices.DeleteFunc(settingName.FindAllString(line, -1), func(name string) bool {
+			_, set := os.LookupEnv(name)
+			return !set
+		})
+		for _, name := range exported {
+			add(s.change(name))
+		}
+		if len(exported) == 0 {
+			add(inFile)
+		}
+	}
+	return strings.Join(fixes, ", and ")
 }
 
 func exportedSettings() []string {
@@ -200,7 +222,7 @@ func exportedSettings() []string {
 }
 
 // notRight is what is said of everything that depends on the settings.
-const notRight = "not checked, because .env is not right"
+const notRight = "not checked, because the settings are not right"
 
 func lookAtWebPort(ctx context.Context, s settingsFacts, api int) finding {
 	const what = "WEB_PORT"
@@ -209,15 +231,19 @@ func lookAtWebPort(ctx context.Context, s settingsFacts, api int) finding {
 	}
 	port, err := webPort(s.getenv)
 	if err != nil {
-		return finding{problem, what, err.Error(), "correct it in " + s.file}
+		return finding{problem, what, err.Error(), s.change(what)}
 	}
 	if port == api {
-		return finding{problem, what, fmt.Sprintf("%d is also PORT", port), "change one of them in .env"}
+		one := what
+		if _, exported := os.LookupEnv("PORT"); exported {
+			one = "PORT"
+		}
+		return finding{problem, what, fmt.Sprintf("%d is also PORT", port), s.change(one)}
 	}
-	return lookAtPort(ctx, what, port, nil)
+	return lookAtPort(ctx, s, what, port, nil)
 }
 
-func lookAtPort(ctx context.Context, setting string, port int, invalid error) finding {
+func lookAtPort(ctx context.Context, s settingsFacts, setting string, port int, invalid error) finding {
 	if invalid != nil {
 		return finding{mark: unchecked, what: setting, text: notRight}
 	}
@@ -226,37 +252,53 @@ func lookAtPort(ctx context.Context, setting string, port int, invalid error) fi
 	case err == nil:
 		return finding{mark: fine, what: setting, text: number + " is free"}
 	case !errors.Is(err, syscall.EADDRINUSE):
-		return finding{problem, setting, err.Error(), "change " + setting + " in .env"}
+		return finding{problem, setting, err.Error(), s.change(setting)}
 	}
-	fix := "stop that program, or change " + setting + " in .env"
-	user, ours := portUser(ctx, number)
+	fix := "stop that program, or " + s.change(setting)
+	user := findPortUser(ctx, number)
 	switch {
-	case ours:
-		return finding{mark: fine, what: setting, text: number + " is used by this project: " + user}
-	case user == "":
+	case user.ours:
+		return finding{warn, setting, number + " is used by this project: " + user.name + "; null dev cannot start a second time", user.stop}
+	case user.name == "":
 		return finding{warn, setting, number + " is taken, and it cannot be seen by whom; null dev of this project would be right", fix}
 	}
-	return finding{problem, setting, number + " is taken by another program: " + user, fix}
+	return finding{problem, setting, number + " is taken by another program: " + user.name, fix}
 }
 
-// portUser names the program that listens on a port, as far as lsof is installed
-// and may tell. It is one of this project if it runs in the project's folder.
-func portUser(ctx context.Context, port string) (user string, ours bool) {
-	out, err := ask(ctx, "lsof", "-nP", "-iTCP:"+port, "-sTCP:LISTEN", "-Fpc")
+// portUser is the program that listens on a port.
+type portUser struct {
+	name string // with its process; empty if not known
+	ours bool   // it runs in the project's folder
+	stop string // how to stop one of ours
+}
+
+// findPortUser asks lsof, which may not be installed, or not be allowed to tell.
+func findPortUser(ctx context.Context, port string) (user portUser) {
+	out, err := ask(ctx, "lsof", "-nP", "-iTCP:"+port, "-sTCP:LISTEN", "-FpcR")
+	if err != nil {
+		return user
+	}
+	pid, parent := lsofField(out, 'p'), lsofField(out, 'R')
+	user.name = lsofField(out, 'c') + ", process " + pid
+	if _, user.ours = ownProcess(ctx, pid); !user.ours {
+		return user
+	}
+	user.stop = "kill " + pid
+	// null dev, or go run ./cmd/dev, would start it again.
+	if name, ours := ownProcess(ctx, parent); ours && (name == "dev" || strings.HasPrefix(name, "dev-")) {
+		user.stop = "kill " + parent + ", or Ctrl+C where null dev runs"
+	}
+	return user
+}
+
+// ownProcess reports whether a process runs in the project's folder.
+func ownProcess(ctx context.Context, pid string) (name string, ours bool) {
+	out, err := ask(ctx, "lsof", "-a", "-p", pid, "-d", "cwd", "-Fcn")
 	if err != nil {
 		return "", false
 	}
-	pid := lsofField(out, 'p')
-	user = lsofField(out, 'c') + ", process " + pid
-	folder, err := ask(ctx, "lsof", "-a", "-p", pid, "-d", "cwd", "-Fn")
-	if err != nil {
-		return user, false
-	}
-	theirs, err := findRoot(lsofField(folder, 'n'))
-	if err != nil {
-		return user, false
-	}
-	return user, sameFolder(theirs, ".")
+	theirs, err := findRoot(lsofField(out, 'n'))
+	return lsofField(out, 'c'), err == nil && sameFolder(theirs, ".")
 }
 
 // lsofField returns the first line with this letter, without it.
@@ -285,12 +327,21 @@ func lookAtDatabase(d databaseFacts) finding {
 		return finding{mark: unchecked, what: what, text: notRight}
 	case d.stopped:
 		return finding{warn, what, d.problem + "; null dev starts it", d.fix}
+	case d.passing:
+		return finding{warn, what, d.problem, d.fix}
 	case d.problem != "":
 		return finding{problem, what, d.problem, d.fix}
-	case compareVersions(d.version, oldestPostgres) < 0:
-		return finding{problem, what, d.name + ", Postgres " + d.version, "use Postgres " + oldestPostgres + " or newer"}
+	case major(d.version) > 0 && major(d.version) < oldestPostgres:
+		return finding{problem, what, d.name + ", Postgres " + d.version, fmt.Sprintf("use Postgres %d or newer", oldestPostgres)}
 	}
 	return finding{mark: fine, what: what, text: d.name + ", Postgres " + d.version}
+}
+
+// major reads 19beta1 as 19, and what does not start with a number as 0.
+func major(version string) int {
+	end := strings.IndexFunc(version+".", func(r rune) bool { return r < '0' || r > '9' })
+	n, _ := strconv.Atoi(version[:end])
+	return n
 }
 
 func lookAtMigrations(d databaseFacts) finding {
@@ -375,14 +426,13 @@ func lookAtGenerated(ctx context.Context) finding {
 	}
 	limited, cancel := context.WithTimeout(ctx, generatedPatience)
 	defer cancel()
-	offline := func(args ...string) error {
-		_, err := output(limited, "", append([]string{"env", "GOPROXY=off", "go"}, args...)...)
-		return err
+	switch _, err := offline(limited, "list", "-deps", "./cmd/app"); {
+	case errors.Is(err, errNotDownloaded):
+		return finding{unchecked, what, "not checked, because " + err.Error(), "go mod download"}
+	case err != nil:
+		return finding{mark: unchecked, what: what, text: "not checked, because Go cannot load the app: " + firstLine(err)}
 	}
-	if err := offline("list", "-deps", "./cmd/app"); err != nil {
-		return finding{unchecked, what, "not checked, because Go cannot load the app: " + firstLine(err), "go build ./cmd/app"}
-	}
-	if offline("tool", "-modfile=tools/go.mod", "sqlc", "version") != nil {
+	if _, err := offline(limited, "tool", "-modfile=tools/go.mod", "sqlc", "version"); err != nil {
 		return finding{unchecked, what, "not checked, because the generators are not built yet, which takes minutes", fix}
 	}
 	stale, err := compareGenerated(limited)
@@ -390,7 +440,7 @@ func lookAtGenerated(ctx context.Context) finding {
 	case limited.Err() != nil:
 		return finding{unchecked, what, "not checked, because it takes too long now", "null check"}
 	case err != nil:
-		return finding{warn, what, "cannot be compared: " + firstLine(err), fix}
+		return finding{mark: warn, what: what, text: "cannot be compared: " + firstLine(err)}
 	case len(stale) > 0:
 		return finding{problem, what, strings.Join(stale, "\n"), fix}
 	}

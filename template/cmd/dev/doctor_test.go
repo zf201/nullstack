@@ -11,9 +11,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
 
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/testkit"
@@ -73,7 +77,7 @@ func newHealthy(t *testing.T) healthy {
 		write(t, h.root, name, content)
 	}
 	for name, script := range map[string]string{
-		"go": "echo go1.27.5", "node": "echo v24.16.0", "npm": "echo 11.12.0", "git": "echo 'git version 2.50.1 (Apple Git-155)'", "env": "",
+		"go": "echo go1.27.5", "node": "echo v24.16.0", "npm": "echo 11.12.0", "git": "echo 'git version 2.50.1 (Apple Git-155)'", "env": `shift; exec "$@"`,
 		"docker": "if [ $1 = compose ]; then echo 2.40.0-desktop.1; else echo 29.0.1; fi",
 	} {
 		program(t, h.bin, name, script)
@@ -128,14 +132,12 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		want []string // the rest of it, with the fix
 		code int
 	}{
-		"old Go": {func(t *testing.T, h healthy) { program(t, h.bin, "go", "echo go1.26.2") },
-			"✗ Go ", []string{"1.26.2", "1.27.5", "fix: https://go.dev/dl"}, 1},
 		"wrong Node": {func(t *testing.T, h healthy) { program(t, h.bin, "node", "echo v23.1.0") },
 			"✗ Node.js ", []string{"23.1.0", "^24.15.0", "fix: https://nodejs.org"}, 1},
 		"no Node": {func(t *testing.T, h healthy) { os.Remove(filepath.Join(h.bin, "node")) },
 			"✗ Node.js ", []string{"not installed", "fix: https://nodejs.org"}, 1},
 		"broken Node": {func(t *testing.T, h healthy) { program(t, h.bin, "node", "echo 'libuv is missing' >&2; exit 1") },
-			"✗ Node.js ", []string{"does not work: libuv is missing"}, 1},
+			"✗ Node.js ", []string{"does not work: libuv is missing", "fix: https://nodejs.org"}, 1},
 		"old npm": {func(t *testing.T, h healthy) { program(t, h.bin, "npm", "echo 11.7.0") },
 			"! npm ", []string{"11.7.0", "11.10.0", "fix: npm install --global npm@11"}, 0},
 		"no git": {func(t *testing.T, h healthy) { os.Remove(filepath.Join(h.bin, "git")) },
@@ -154,27 +156,54 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		"old Compose": {func(t *testing.T, h healthy) {
 			program(t, h.bin, "docker", "echo 2.1.0")
 			h.setting(t, "DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/app")
-		}, "✗ Docker ", []string{"2.1.0", "2.1.1"}, 1},
+		}, "✗ Docker ", []string{"2.1.0", "2.1.1", "fix: https://docs.docker.com"}, 1},
 		"no Compose": {func(t *testing.T, h healthy) {
 			program(t, h.bin, "docker", "exit 1")
 			h.setting(t, "DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/app")
-		}, "✗ Docker ", []string{"no Compose"}, 1},
+		}, "✗ Docker ", []string{"no Compose", "fix: https://docs.docker.com"}, 1},
 
 		"no .env": {func(t *testing.T, h healthy) { h.remove(t, ".env") },
 			"! .env ", []string{"missing", "fix: install -m 600 .env.example .env"}, 0},
 		"broken .env": {func(t *testing.T, h healthy) { write(t, h.root, ".env", h.env+"s3cret\n") },
-			"✗ .env ", []string{"line 8 is not NAME=value", "fix: correct .env"}, 1},
+			"✗ .env ", []string{"line 8 is not NAME=value", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"broken .env is one problem": {func(t *testing.T, h healthy) { write(t, h.root, ".env", h.env+"s3cret\n") },
-			"- database ", []string{"because .env is not right"}, 1},
+			"- database ", []string{"because the settings are not right"}, 1},
 		"no DATABASE_URL": {func(t *testing.T, h healthy) { h.setting(t, "DATABASE_URL", "") },
-			"- database ", []string{"because .env is not right"}, 1},
+			"- database ", []string{"because the settings are not right"}, 1},
 		"wrong setting of the environment": {func(t *testing.T, h healthy) { t.Setenv("ENV", "s3cret") },
-			"✗ .env ", []string{"ENV must be", "The environment wins over .env for ENV", "fix: correct "}, 1},
+			"✗ .env ", []string{"ENV must be", "The environment wins over .env for ENV", "fix: unset ENV\n"}, 1},
+		"wrong settings of both": {func(t *testing.T, h healthy) {
+			t.Setenv("ENV", "s3cret")
+			h.setting(t, "MAIL_FROM", "s3cret")
+		}, "✗ .env ", []string{"fix: unset ENV, and correct .env; .env.example explains each setting\n"}, 1},
+		"wrong setting only in the environment": {func(t *testing.T, h healthy) { t.Setenv("CACHE_URL", "s3cret") },
+			"✗ .env ", []string{"fix: change CACHE_URL in the environment\n"}, 1},
+		"environment without .env": {func(t *testing.T, h healthy) {
+			h.remove(t, ".env")
+			t.Setenv("ENV", "test")
+		}, "✗ .env ", []string{"DATABASE_URL is required", "fix: set what is missing in the environment\n"}, 1},
+		"wrong example": {func(t *testing.T, h healthy) {
+			h.remove(t, ".env")
+			write(t, h.root, ".env.example", strings.Replace(h.env, "ENV=development", "ENV=s3cret", 1))
+		}, "✗ .env ", []string{"fix: correct .env.example\n"}, 1},
+		"wrong login of the environment": {func(t *testing.T, h healthy) {
+			t.Setenv("DATABASE_URL", regexp.MustCompile(`//[^@]*@`).ReplaceAllString(h.database, "//nobody:s3cret@"))
+		}, "✗ database ", []string{"nobody", "fix: unset DATABASE_URL\n"}, 1},
+		"wrong login of the example": {func(t *testing.T, h healthy) {
+			h.remove(t, ".env")
+			write(t, h.root, ".env.example", regexp.MustCompile(`//[^@]*@127`).ReplaceAllString(h.env, "//nobody:s3cret@127"))
+		}, "✗ database ", []string{"nobody", "fix: copy .env.example to .env, and change DATABASE_URL there\n"}, 1},
+		"wrong port of the environment": {func(t *testing.T, h healthy) { t.Setenv("WEB_PORT", "s3cret") },
+			"✗ WEB_PORT ", []string{"fix: unset WEB_PORT\n"}, 1},
+		"port of the environment is also PORT": {func(t *testing.T, h healthy) {
+			h.setting(t, "WEB_PORT", "18460")
+			t.Setenv("PORT", "18460")
+		}, "✗ WEB_PORT ", []string{"18460 is also PORT", "fix: unset PORT\n"}, 1},
 		"wrong settings": {func(t *testing.T, h healthy) {
 			h.setting(t, "ENV", "s3cret")
 			h.setting(t, "MAIL_FROM", "s3cret")
 			write(t, h.root, ".env", read(t, h.root, ".env")+"CACHE_URL=redis://:s3cret/x@127.0.0.1\n")
-		}, "✗ .env ", []string{"ENV must be", "\n                   MAIL_FROM must be", "CACHE_URL"}, 1},
+		}, "✗ .env ", []string{"ENV must be", "\n                   MAIL_FROM must be", "CACHE_URL", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"settings of the environment": {func(t *testing.T, h healthy) { t.Setenv("SMTP_URL", "smtp://a:s3cret@127.0.0.1:25") },
 			"✓ .env ", []string{"valid", "The environment wins over .env for SMTP_URL"}, 0},
 		"another DATABASE_URL": {func(t *testing.T, h healthy) { t.Setenv("DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/blog") },
@@ -188,10 +217,26 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		}, "✗ database ", []string{"no Postgres answers on 127.0.0.1:", ", although a program listens there", "fix: null db up"}, 1},
 		"database without TLS": {func(t *testing.T, h healthy) {
 			h.setting(t, "DATABASE_URL", strings.Replace(h.database, "sslmode=disable", "sslmode=require", 1))
-		}, "✗ database ", []string{"TLS", "fix: correct DATABASE_URL"}, 1},
+		}, "✗ database ", []string{"TLS", "fix: change DATABASE_URL in .env\n"}, 1},
 		"database elsewhere": {func(t *testing.T, h healthy) {
 			h.setting(t, "DATABASE_URL", "postgres://app:s3cret@db.example.com:5432/app")
-		}, "✗ database ", []string{"only works on a local database", "fix: correct DATABASE_URL"}, 1},
+		}, "✗ database ", []string{"only works on a local database", "fix: change DATABASE_URL in .env\n"}, 1},
+		"locked database": {func(t *testing.T, h healthy) {
+			conn, err := pgx.Connect(t.Context(), h.database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { conn.Close(context.Background()) })
+			if _, err := conn.Exec(t.Context(), "BEGIN; LOCK TABLE goose_db_version"); err != nil {
+				t.Fatal(err)
+			}
+		}, "! database ", []string{"is busy", "fix: try again in a moment\n"}, 0},
+		"database that starts": {func(t *testing.T, h healthy) {
+			h.setting(t, "DATABASE_URL", "postgres://app:s3cret@"+refusing(t, "57P03", "the database system is starting up")+"/app?sslmode=disable")
+		}, "! database ", []string{"the database system is starting up", "fix: try again in a moment\n"}, 0},
+		"full database": {func(t *testing.T, h healthy) {
+			h.setting(t, "DATABASE_URL", "postgres://app:s3cret@"+refusing(t, "53300", "too many clients")+"/app?sslmode=disable")
+		}, "✗ database ", []string{"it refuses: too many clients\n"}, 1},
 		"no such database": {func(t *testing.T, h healthy) {
 			local, err := db.ParseLocal(h.database)
 			if err != nil {
@@ -201,16 +246,16 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		}, "✗ database ", []string{`database "nowhere" does not exist`, "fix: null db reset --yes"}, 1},
 		"refused login": {func(t *testing.T, h healthy) {
 			h.setting(t, "DATABASE_URL", regexp.MustCompile(`//[^@]*@`).ReplaceAllString(h.database, "//nobody:s3cret@"))
-		}, "✗ database ", []string{"it refuses: ", "nobody", "fix: correct DATABASE_URL"}, 1},
+		}, "✗ database ", []string{"it refuses: ", "nobody", "fix: change DATABASE_URL in .env\n"}, 1},
 		"pending migrations": {func(t *testing.T, h healthy) { h.setting(t, "DATABASE_URL", testkit.EmptyDatabase(t)) },
 			"! migrations ", []string{"pending: 00001_base.sql, ", " more", "fix: null db migrate"}, 0},
 
 		"wrong port": {func(t *testing.T, h healthy) { h.setting(t, "WEB_PORT", "s3cret") },
-			"✗ WEB_PORT ", []string{"number from 1 to 65535"}, 1},
+			"✗ WEB_PORT ", []string{"number from 1 to 65535", "fix: change WEB_PORT in .env\n"}, 1},
 		"one port for both": {func(t *testing.T, h healthy) {
 			h.setting(t, "PORT", "18460")
 			h.setting(t, "WEB_PORT", "18460")
-		}, "✗ WEB_PORT ", []string{"18460 is also PORT"}, 1},
+		}, "✗ WEB_PORT ", []string{"18460 is also PORT", "fix: change WEB_PORT in .env\n"}, 1},
 
 		"no web packages": {func(t *testing.T, h healthy) { h.remove(t, "web/node_modules") },
 			"✗ web packages ", []string{"not installed", "fix: npm ci --prefix web"}, 1},
@@ -218,16 +263,20 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 			write(t, h.root, "web/package-lock.json", `{"packages": {"node_modules/a": {"version": "1.0.1", "integrity": "y"}, "node_modules/@b/c": {"version": "1.0.0"}}}`)
 		}, "✗ web packages ", []string{"package-lock.json: @b/c, a", "fix: npm ci --prefix web"}, 1},
 		"package of another branch": {func(t *testing.T, h healthy) { write(t, h.root, "web/package-lock.json", `{"packages": {}}`) },
-			"✗ web packages ", []string{"package-lock.json: a"}, 1},
+			"✗ web packages ", []string{"package-lock.json: a", "fix: npm ci --prefix web"}, 1},
 		"other package manager": {func(t *testing.T, h healthy) { h.remove(t, "web/node_modules/.package-lock.json") },
 			"✗ web packages ", []string{"cannot be compared", "fix: npm ci --prefix web"}, 1},
 
 		"generators not built": {func(t *testing.T, h healthy) { program(t, h.bin, "env", "[ $3 != tool ]") },
 			"- generated files ", []string{"not built yet", "fix: null gen"}, 0},
-		"module not downloaded": {func(t *testing.T, h healthy) {
-			program(t, h.bin, "env", "[ $3 != list ] || { echo no such module; exit 1; }")
-		},
-			"- generated files ", []string{"cannot load the app: no such module", "fix: go build ./cmd/app"}, 0},
+		"modules not downloaded": {func(t *testing.T, h healthy) {
+			program(t, h.bin, "env", `[ $3 != list ] || { echo internal/goarch
+echo 'go: downloading example.com/lib v1.2.3' >&2
+echo 'cmd/app/app.go:3:2: example.com/lib@v1.2.3: module lookup disabled by GOPROXY=off' >&2; exit 1; }`)
+		}, "- generated files ", []string{"the Go modules are not downloaded yet\n", "fix: go mod download\n"}, 0},
+		"import that leads nowhere": {func(t *testing.T, h healthy) {
+			program(t, h.bin, "env", "[ $3 != list ] || { echo internal/goarch; echo 'cmd/app/app.go:3:2: no required module' >&2; exit 1; }")
+		}, "- generated files ", []string{"cannot load the app: cmd/app/app.go:3:2: no required module\n"}, 0},
 		"old generated file": {func(t *testing.T, h healthy) {
 			write(t, h.root, "api/openapi.json", "old")
 			generatedKinds = []generator{{"document", func(_ context.Context, fresh string) error {
@@ -253,6 +302,9 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 					t.Errorf("%q has no %q in\n%s", c.line, want, stdout)
 				}
 			}
+			if hasFix := slices.ContainsFunc(c.want, func(s string) bool { return strings.HasPrefix(s, "fix: ") }); strings.Contains(finding, "fix: ") != hasFix {
+				t.Errorf("a fix is there or missing, unlike in the test:\n%s", finding)
+			}
 			if strings.Contains(stdout, secret) {
 				t.Errorf("doctor shows a value that may be secret:\n%s", stdout)
 			}
@@ -261,6 +313,29 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 			}
 		})
 	}
+}
+
+// refusing returns the address of a Postgres that refuses everybody.
+func refusing(t *testing.T, code, message string) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			conn.Read(make([]byte, 1024)) // who wants to connect
+			answer, _ := (&pgproto3.ErrorResponse{Severity: "FATAL", Code: code, Message: message}).Encode(nil)
+			conn.Write(answer)
+			conn.Close()
+		}
+	}()
+	return l.Addr().String()
 }
 
 // silent returns the address of a server that never says anything.
@@ -272,6 +347,14 @@ func silent(t *testing.T) string {
 	}
 	t.Cleanup(func() { l.Close() })
 	return l.Addr().String()
+}
+
+func TestMajorVersion(t *testing.T) {
+	for version, want := range map[string]int{"13.23": 13, "19beta1": 19, "9.6.24": 9, "": 0, "devel": 0} {
+		if got := major(version); got != want {
+			t.Errorf("major(%q) = %d, want %d", version, got, want)
+		}
+	}
 }
 
 // findingOf returns the finding that starts with this, with its other lines.
@@ -306,13 +389,24 @@ func TestDoctorSeesWhoUsesAPort(t *testing.T) {
 		t.Errorf("used by another program: doctor = %d\n%s", code, stdout)
 	}
 
+	// What null dev has started is stopped with it.
+	program(t, h.bin, "lsof", `case "$*" in
+*"-p 7 "*) echo p7; echo capp1; echo n`+h.root+`;;
+*"-p 6 "*) echo p6; echo cdev-1f2e; echo n`+h.root+`;;
+*) echo p7; echo R6; echo capp1;;
+esac`)
+	if _, stdout, _ := runIn(t, h.root, "doctor"); !strings.Contains(findingOf(stdout, "! PORT "), "fix: kill 6, or Ctrl+C where null dev runs\n") {
+		t.Errorf("used by null dev:\n%s", stdout)
+	}
+
 	if err != nil {
 		t.Skip("lsof is not installed")
 	}
 	// This test itself runs in the project's folder.
 	program(t, h.bin, "lsof", "exec "+lsof+` "$@"`)
 	code, stdout, _ = runIn(t, h.root, "doctor")
-	if got := findingOf(stdout, "✓ PORT "); code != 0 || !strings.Contains(got, fmt.Sprintf("used by this project: dev.test, process %d", os.Getpid())) {
+	if got := findingOf(stdout, "! PORT "); code != 0 || !strings.Contains(got, fmt.Sprintf("used by this project: dev.test, process %d", os.Getpid())) ||
+		!strings.Contains(got, fmt.Sprintf("fix: kill %d\n", os.Getpid())) {
 		t.Errorf("used by this project: doctor = %d\n%s", code, stdout)
 	}
 }

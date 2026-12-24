@@ -119,7 +119,7 @@ Checks your computer and the project, and says for each problem how to repair it
 | ✗ | a problem that you have to repair |
 | - | not checked, because something else has to be repaired first |
 
-The exit code is 1 if there is a problem, and 0 if there are only warnings. A port that `null dev` of the same project uses is fine. To see whose port it is, `lsof` has to be installed.
+The exit code is 1 if there is a problem, and 0 if there are only warnings. If `null dev` of the same project already runs, its ports are a warning that says how to stop it. To see whose port it is, `lsof` has to be installed.
 
 If the commands of the project cannot be built, `null doctor` cannot run either. Then `null` shows what Go says, or where to get Go.
 

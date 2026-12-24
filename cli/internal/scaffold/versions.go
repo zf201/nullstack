@@ -22,15 +22,6 @@ const (
 // oldestCompose is the first version with "up --wait", which null db up uses.
 const oldestCompose = "2.1.1"
 
-func goNeeded(project fs.FS) string {
-	mod, _ := fs.ReadFile(project, "go.mod")
-	found := regexp.MustCompile(`(?m)^go (\S+)`).FindSubmatch(mod)
-	if found == nil {
-		return ""
-	}
-	return string(found[1])
-}
-
 func nodeNeeded(project fs.FS) string {
 	content, _ := fs.ReadFile(project, "web/package.json")
 	var manifest struct{ Engines struct{ Node string } }

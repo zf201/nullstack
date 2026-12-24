@@ -79,20 +79,9 @@ func findProject(ctx context.Context) (p projectFacts, err error) {
 	}
 
 	settings := findSettings()
-	names, err := settingNames()
-	if err != nil {
-		return p, err
-	}
-	if settings.err != nil {
-		return p, settings.err
-	}
 	p.Environment = "unknown"
-	if env := settings.getenv("ENV"); slices.Contains([]string{"development", "test", "production"}, env) {
-		p.Environment = env
-	}
-	p.Settings = map[string]bool{}
-	for _, name := range names {
-		p.Settings[name] = settings.getenv(name) != ""
+	if settings.err == nil {
+		p.readSettings(settings.getenv)
 	}
 
 	database := findDatabase(ctx, settings)
@@ -107,11 +96,25 @@ func findProject(ctx context.Context) (p projectFacts, err error) {
 		p.Versions.Node = &v
 	}
 	// The app knows best, but it may not build.
-	if operations, err := output(ctx, "", "go", "run", "./cmd/app", "routes"); err == nil {
+	if operations, err := offline(ctx, "run", "./cmd/app", "routes"); err == nil {
 		n := bytes.Count(operations, []byte("\n"))
 		p.Operations = &n
 	}
 	return p, nil
+}
+
+func (p *projectFacts) readSettings(getenv func(string) string) {
+	if env := getenv("ENV"); slices.Contains([]string{"development", "test", "production"}, env) {
+		p.Environment = env
+	}
+	names, err := settingNames()
+	if err != nil || len(names) == 0 {
+		return // without the example nobody knows which there are
+	}
+	p.Settings = map[string]bool{}
+	for _, name := range names {
+		p.Settings[name] = getenv(name) != ""
+	}
 }
 
 func known(s string) *string {
@@ -197,7 +200,7 @@ func (p projectFacts) write(w io.Writer) error {
 	row("module", p.Module)
 	row("nullstack", p.MadeFrom)
 	row("environment", p.Environment)
-	operations := "unknown, because the app does not build"
+	operations := "unknown, because the app does not build here; see null doctor"
 	if p.Operations != nil {
 		operations = fmt.Sprint(*p.Operations)
 	}
@@ -215,16 +218,20 @@ func (p projectFacts) write(w io.Writer) error {
 	}
 
 	heading("Settings")
-	names := func(set bool) (names []string) {
+	names := func(set bool) string {
+		if p.Settings == nil {
+			return "unknown"
+		}
+		var names []string
 		for _, name := range slices.Sorted(maps.Keys(p.Settings)) {
 			if p.Settings[name] == set {
 				names = append(names, name)
 			}
 		}
-		return names
+		return list(names)
 	}
-	row("set", list(names(true)))
-	row("not set", list(names(false)))
+	row("set", names(true))
+	row("not set", names(false))
 
 	heading("Database")
 	if p.Database.Problem != nil {
