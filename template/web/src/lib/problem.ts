@@ -38,7 +38,7 @@ export function isProblem(error: unknown): error is Problem {
   );
 }
 
-/** Reports whether the API does not know who asks. LoadError is the place to lead to a sign-in, once there is one. */
+/** Reports whether the API does not know who asks. query.ts then leads to the sign-in. */
 export const isSignedOut = (error: unknown): boolean => isProblem(error) && error.status === 401;
 
 /** Reports whether the server took longer than query.ts allows. */

@@ -56,6 +56,13 @@ export const icons = {
     </>
   ),
   "loader-circle": <path d="M21 12a9 9 0 1 1-6.219-8.56" />,
+  "log-out": (
+    <>
+      <path d="m16 17 5-5-5-5" />
+      <path d="M21 12H9" />
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+    </>
+  ),
   menu: (
     <>
       <path d="M4 5h16" />
@@ -126,6 +133,12 @@ export const icons = {
       <path d="M20 12h2" />
       <path d="m6.34 17.66-1.41 1.41" />
       <path d="m19.07 4.93-1.41 1.41" />
+    </>
+  ),
+  user: (
+    <>
+      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+      <circle cx="12" cy="7" r="4" />
     </>
   ),
   users: (

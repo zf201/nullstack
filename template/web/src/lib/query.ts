@@ -1,6 +1,7 @@
-import { QueryClient } from "@tanstack/preact-query";
+import { MutationCache, QueryCache, QueryClient } from "@tanstack/preact-query";
 import { client } from "../api/client.gen";
-import { isProblem, isTimeout } from "./problem";
+import { isProblem, isSignedOut, isTimeout } from "./problem";
+import { setSession } from "./session";
 
 // Every answer has to be JSON, except for calls that ask for something else with
 // parseAs. Otherwise a page of HTML, such as the sign-in page of a hotel network,
@@ -26,7 +27,13 @@ client.interceptors.request.use((request, options) => {
 });
 
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  // The session may end at any time, also in another tab. Every request notices it here.
+  const onError = (error: unknown) => {
+    if (isSignedOut(error)) setSession(queryClient, null);
+  };
+  const queryClient = new QueryClient({
+    queryCache: new QueryCache({ onError }),
+    mutationCache: new MutationCache({ onError }),
     defaultOptions: {
       queries: {
         // What the API refused, it refuses again. Other failures may pass.
@@ -37,4 +44,5 @@ export function createQueryClient(): QueryClient {
       mutations: { networkMode: "always" },
     },
   });
+  return queryClient;
 }

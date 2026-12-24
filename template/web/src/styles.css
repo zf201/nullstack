@@ -61,6 +61,8 @@
   --text-sm--line-height: 20px;
   --text-base: 16px; /* dialog title; inputs on touch screens, or iOS zooms in */
   --text-base--line-height: 24px;
+  --text-code: 24px; /* the code to sign in */
+  --text-code--line-height: 32px;
   --text-xl: 20px; /* page title */
   --text-xl--line-height: 28px;
 
