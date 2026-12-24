@@ -95,7 +95,8 @@ func PendingApp(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 	}
 	// Status would create goose's table in a database that has none.
 	var migrated bool
-	if err := pool.QueryRow(ctx, "SELECT to_regclass('goose_db_version') IS NOT NULL").Scan(&migrated); err != nil {
+	const exists = "SELECT EXISTS (SELECT FROM pg_tables WHERE schemaname = current_schema() AND tablename = 'goose_db_version')"
+	if err := pool.QueryRow(ctx, exists).Scan(&migrated); err != nil {
 		return nil, err
 	}
 	var pending []string

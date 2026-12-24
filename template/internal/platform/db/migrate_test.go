@@ -93,6 +93,26 @@ func TestMigrateListsWhatIsPending(t *testing.T) {
 	}
 }
 
+// An app in a schema of its own can see the table of another one in public.
+func TestPendingLooksOnlyInItsOwnSchema(t *testing.T) {
+	ctx := context.Background()
+	url := testkit.EmptyDatabase(t)
+	if _, err := db.Migrate(ctx, url, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(t, url).Exec(ctx, "CREATE SCHEMA own"); err != nil {
+		t.Fatal(err)
+	}
+	pool := open(t, url+"&search_path=own,public")
+	pending, err := db.PendingApp(ctx, pool)
+	if err != nil || !slices.Equal(pending, appFiles(t)) {
+		t.Errorf("PendingApp = %q, %v; want every file of the app", pending, err)
+	}
+	if tableExists(t, pool, "own.goose_db_version") {
+		t.Error("PendingApp made a table, but it must only look")
+	}
+}
+
 func TestMigrateTwiceAtOnce(t *testing.T) {
 	ctx := context.Background()
 	url := testkit.EmptyDatabase(t)
