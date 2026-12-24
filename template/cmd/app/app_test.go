@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -241,6 +244,50 @@ func TestRunServeWithoutJobs(t *testing.T) {
 	app.stop()
 }
 
+func TestRunServeLogsToTheFile(t *testing.T) {
+	setEnv(t, "DATABASE_URL", migratedDatabase(t))
+	t.Setenv("ENV", "development")
+	path := filepath.Join(t.TempDir(), "app.log")
+	t.Setenv("LOG_FILE", path)
+
+	app := startServe(t)
+	res, err := http.Post("http://"+app.addr+"/api/customers", "application/json", strings.NewReader(`{"name":"Ana","email":"ana@example.com"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	// Mail is not the log: it stays on the console.
+	waitFor(t, "the mail", func() bool { return strings.Contains(app.stdout.String(), "Subject: New customer: Ana\n") })
+	app.stop()
+
+	logged, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []string{`"msg":"listening"`, `"msg":"stopping"`} {
+		if !strings.Contains(string(logged), message) {
+			t.Errorf("log file = %s, want %s", logged, message)
+		}
+	}
+	if strings.Contains(app.stdout.String(), `"level"`) {
+		t.Errorf("standard output = %s, want no log there", app.stdout)
+	}
+}
+
+func TestRunServeNeedsAWritableLogFile(t *testing.T) {
+	setEnv(t, "LOG_FILE", filepath.Join(t.TempDir(), "s3cret", "app.log"))
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second) // if it serves after all
+	defer cancel()
+	var stdout, stderr testkit.Buffer
+	code := run(ctx, []string{"serve"}, &stdout, &stderr)
+	if want := "LOG_FILE cannot be opened: no such file or directory\n"; code != 1 || stderr.String() != want {
+		t.Errorf("run = %d, %q; want 1 and %q", code, stderr.String(), want)
+	}
+	if stdout.String() != "" {
+		t.Errorf("output = %q, want none", stdout.String())
+	}
+}
+
 // Two instances overlap when one fails to stop. The second must not work jobs.
 func TestRunServeOnABusyPortRunsNoJobs(t *testing.T) {
 	pool := testkit.Database(t)
@@ -372,6 +419,8 @@ func TestRunMigrate(t *testing.T) {
 		}
 		return stdout.String()
 	}
+	logFile := filepath.Join(t.TempDir(), "app.log")
+	t.Setenv("LOG_FILE", logFile) // which only serve writes to
 
 	pending := command("migrate", "--status")
 	if !strings.HasPrefix(pending, "00001_base.sql\n") || !strings.Contains(pending, "\nriver 001\n") {
@@ -385,6 +434,9 @@ func TestRunMigrate(t *testing.T) {
 	}
 	if out := command("migrate", "--status"); out != "" {
 		t.Errorf("status after migrate = %q, want nothing", out)
+	}
+	if _, err := os.Stat(logFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("migrate touched the log file: %v", err)
 	}
 }
 
@@ -449,6 +501,7 @@ func setEnv(t *testing.T, name, value string) {
 		"BASE_URL":     "http://127.0.0.1:8080",
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "",
+		"LOG_FILE":     "",
 		name:           value,
 	} {
 		t.Setenv(k, v)

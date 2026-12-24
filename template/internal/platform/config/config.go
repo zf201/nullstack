@@ -21,6 +21,8 @@ type Config struct {
 	// AllowedOrigins are the other sites that may call the API from a browser, in
 	// the form in which browsers send them.
 	AllowedOrigins []string
+	// LogFile is where serve writes the log. Empty: standard output.
+	LogFile string
 }
 
 // Load reads and checks the settings. It reports all problems at once, and never
@@ -84,6 +86,8 @@ func Load(getenv func(string) string) (Config, error) {
 			c.AllowedOrigins = append(c.AllowedOrigins, origin)
 		}
 	}
+
+	c.LogFile = strings.TrimSpace(getenv("LOG_FILE"))
 
 	if len(problems) > 0 {
 		return Config{}, errors.Join(problems...)

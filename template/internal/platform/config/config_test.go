@@ -138,3 +138,10 @@ func TestLoadNeverPrintsValues(t *testing.T) {
 		t.Errorf("error shows a setting value: %v", err)
 	}
 }
+
+func TestLoadLogFile(t *testing.T) {
+	c, err := Load(valid(map[string]string{"LOG_FILE": " /var/log/app.log "}))
+	if err != nil || c.LogFile != "/var/log/app.log" {
+		t.Errorf("LogFile = %q, %v; want the path", c.LogFile, err)
+	}
+}

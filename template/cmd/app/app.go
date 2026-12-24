@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -61,7 +62,8 @@ func registerHTTP(api *httpx.API, s services) {
 	customers.RegisterHTTP(api, s.customers)
 }
 
-// serve writes the log to stdout, and also mail if there is no mail server.
+// serve writes the log to LOG_FILE, or to stdout without it, and mail to stdout
+// if there is no mail server.
 func serve(ctx context.Context, stdout io.Writer, withJobs bool) error {
 	cfg, err := loadConfig()
 	if err != nil {
@@ -71,11 +73,20 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) error {
 	if err != nil {
 		return err
 	}
+	logs := stdout
+	if cfg.LogFile != "" {
+		file, err := openLogFile(cfg.LogFile)
+		if err != nil {
+			return err
+		}
+		defer file.Close() // last, after what logs while the app stops
+		logs = file
+	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
-	l := log.New(stdout)
+	l := log.New(logs)
 	defer closePool(pool, l)
 	handler, jobClient, err := newApp(cfg, pool, sender, web.Files(), l)
 	if err != nil {
@@ -102,6 +113,19 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) error {
 		l.Warn("jobs cut off at shutdown", "error", err) // not a failure, as in httpx.Serve
 	}
 	return err
+}
+
+// openLogFile reports a failure as a problem with the setting, without its value.
+func openLogFile(path string) (io.WriteCloser, error) {
+	file, err := log.OpenFile(path, settings.LogFileSize, settings.LogFiles)
+	var failed *fs.PathError
+	if errors.As(err, &failed) {
+		err = failed.Err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("LOG_FILE cannot be opened: %w", err)
+	}
+	return file, nil
 }
 
 // newSender prints mail when there is no mail server, which production requires.
