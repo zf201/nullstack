@@ -105,10 +105,17 @@ func TestPackageAgeOfUnusualPackages(t *testing.T) {
 		"alias":           {`"node_modules/nice": {"name": "real", "version": "1.0.0", "resolved": "https://registry.npmjs.org/real/-/real-1.0.0.tgz"}`, "real 1.0.0 is 2 days old"},
 		"alias not named": {`"node_modules/nice": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/real/-/real-1.0.0.tgz"}`, "real 1.0.0 is 2 days old"},
 		"from elsewhere":  {`"node_modules/x": {"version": "1.0.0", "resolved": "git+ssh://git@example.com/x.git#abc"}`, "x 1.0.0 does not come from the npm registry"},
-		"unknown package": {`"node_modules/nowhere": {"version": "1.0.0"}`, "nowhere 1.0.0 is not in the npm registry"},
+		"unknown package": {`"node_modules/nowhere": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/nowhere/-/nowhere-1.0.0.tgz"}`, "nowhere 1.0.0 is not in the npm registry"},
 		"unknown version": {directEntry, "direct 1.0.0 is not in the npm registry"},
 		"bundled":         {`"node_modules/y/node_modules/z": {"version": "1.0.0", "inBundle": true}`, ""},
-		"local folder":    {`"node_modules/w": {"resolved": "packages/w", "link": true}`, ""},
+		"local folder":    {`"node_modules/w": {"resolved": "packages/w", "link": true}, "packages/w": {"version": "1.0.0"}`, ""},
+		"local, long":     {`"node_modules/secret": {"resolved": "packages/widgets", "link": true}, "packages/widgets": {"name": "secret", "version": "1.0.0"}`, ""},
+		"below a folder":  {`"packages/w/node_modules/real": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/real/-/real-1.0.0.tgz"}`, "real 1.0.0 is 2 days old"},
+		"tarball":         {`"node_modules/real": {"version": "1.0.0", "resolved": "https://example.com/real-1.0.0.tgz"}`, "real 1.0.0 does not come from the npm registry"},
+		"local tarball":   {`"node_modules/real": {"version": "1.0.0", "resolved": "file:real-1.0.0.tgz"}`, "real 1.0.0 does not come from the npm registry"},
+		"other registry":  {`"node_modules/real": {"version": "1.0.0", "resolved": "https://npm.example.com/real/-/real-1.0.0.tgz"}`, "real 1.0.0 does not come from the npm registry"},
+		"no address":      {`"node_modules/real": {"version": "1.0.0"}`, "real 1.0.0 does not come from the npm registry"},
+		"odd address":     {`"node_modules/real": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/real-1.0.0.tgz"}`, "real 1.0.0 does not come from the npm registry"},
 	} {
 		var out strings.Builder
 		p := packageAge{registry: registry.URL, now: now, timeout: 5 * time.Second}
@@ -118,3 +125,63 @@ func TestPackageAgeOfUnusualPackages(t *testing.T) {
 		}
 	}
 }
+
+// What is not from the npm registry may have a private name.
+func TestPackageAgeAsksOnlyAboutPublicPackages(t *testing.T) {
+	asked := make(chan string, 20)
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.URL.Path
+		http.NotFound(w, r)
+	}))
+	p := packageAge{registry: registry.URL, now: now, timeout: 5 * time.Second}
+	p.check(t.Context(), io.Discard, lockfile(
+		`"packages/widgets": {"name": "secret", "version": "1.0.0"}`,
+		`"node_modules/secret": {"resolved": "packages/widgets", "link": true}`,
+		`"node_modules/private": {"version": "1.0.0", "resolved": "https://npm.example.com/private/-/private-1.0.0.tgz"}`,
+		`"node_modules/unsaid": {"version": "1.0.0"}`,
+	), nil)
+	registry.Close()
+	close(asked)
+	for path := range asked {
+		t.Errorf("asked the registry about %s", path)
+	}
+}
+
+func TestPackageAgeNeedsAList(t *testing.T) {
+	registry := fakeRegistry(t, nil)
+	for _, lock := range []string{`{}`, `{"lockfileVersion": 1, "dependencies": {"x": {"version": "1.0.0"}}}`, `{"packages": {}}`, ``} {
+		p := packageAge{registry: registry.URL, now: now, timeout: 5 * time.Second}
+		if err := p.check(t.Context(), io.Discard, []byte(lock), nil); err == nil || !strings.Contains(err.Error(), "package-lock.json") {
+			t.Errorf("check(%s) = %v, want a failure that names the file", lock, err)
+		}
+	}
+}
+
+// A source that changed under the same version is another package.
+func TestPackageAgeSeesAnotherSource(t *testing.T) {
+	entry := func(host string) []byte {
+		return lockfile(`"node_modules/x": {"version": "1.0.0", "resolved": "https://` + host + `/x.tgz"}`)
+	}
+	p := packageAge{registry: "http://127.0.0.1:1", now: now, timeout: 5 * time.Second}
+	if err := p.check(t.Context(), io.Discard, entry("a.example.com"), entry("a.example.com")); err != nil {
+		t.Errorf("check = %v, want a package as on the main branch left alone", err)
+	}
+	if err := p.check(t.Context(), io.Discard, entry("b.example.com"), entry("a.example.com")); err == nil {
+		t.Error("a package from another place passed")
+	}
+}
+
+// The requests run beside the step, where its own recovery does not reach.
+func TestPackageAgeSurvivesAPanic(t *testing.T) {
+	p := packageAge{registry: "http://127.0.0.1:1", now: now, timeout: 5 * time.Second, transport: panicking{}}
+	failed := RunSteps(t.Context(), io.Discard, []Step{{Name: "package age", Run: func(ctx context.Context, w io.Writer) error {
+		return p.check(ctx, w, lockfile(directEntry), nil)
+	}}})
+	if failed != 1 {
+		t.Errorf("failed = %d, want 1: a panic is no missing network", failed)
+	}
+}
+
+type panicking struct{}
+
+func (panicking) RoundTrip(*http.Request) (*http.Response, error) { panic("oh no") }

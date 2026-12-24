@@ -95,6 +95,6 @@ func (l *labelled) flush() {
 	unfinished := len(l.partial) > 0
 	l.mu.Unlock()
 	if unfinished {
-		l.Write([]byte("\n"))
+		_, _ = l.Write([]byte("\n"))
 	}
 }

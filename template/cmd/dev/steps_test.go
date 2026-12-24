@@ -104,3 +104,14 @@ func eventually(t *testing.T, what string, done func() bool) {
 		}
 	}
 }
+
+func TestPanicFailsOnlyItsStep(t *testing.T) {
+	var out bytes.Buffer
+	failed := RunSteps(t.Context(), &out, []Step{
+		{Name: "broken", Run: func(context.Context, io.Writer) error { panic("oh no") }},
+		{Name: "good", Cmd: []string{"true"}},
+	})
+	if failed != 1 || !strings.Contains(out.String(), "oh no") || !strings.Contains(out.String(), "steps_test.go") || !strings.Contains(out.String(), "✓ good") {
+		t.Errorf("failed = %d, %s; want the panic, where it was, and the other step", failed, out.String())
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/modules/customers"
+	"example.com/app/internal/platform/cache"
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/httpx"
@@ -31,7 +32,7 @@ import (
 // newApp connects the modules, and serves files as the web app. It returns every
 // route, so tests can call the app without a port, and the jobs, which the caller
 // may start.
-func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, files fs.FS, l *slog.Logger) (http.Handler, *jobs.Client, error) {
+func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache *cache.Cache, files fs.FS, l *slog.Logger) (http.Handler, *jobs.Client, error) {
 	// Services save jobs, and jobs call services. So the client is made first,
 	// with a registry that is still empty, then the services, and last the
 	// workers. They only have to be registered before the jobs start.
@@ -42,6 +43,8 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, files fs.
 	}
 	customerService := customers.NewService(pool, customers.NewNotifier(jobClient))
 	customers.RegisterJobs(registry, customerService, sender, cfg.MailFrom)
+	// A module that caches gets appCache in its NewService.
+	cache.RegisterJobs(registry, appCache)
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
@@ -95,7 +98,13 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) (err error) {
 	}
 	l := log.New(logs)
 	defer closePool(pool, l)
-	handler, jobClient, err := newApp(cfg, pool, sender, web.Files(), l)
+	store, closeStore, err := cache.New(cfg.CacheURL, pool)
+	if err != nil {
+		return fmt.Errorf("CACHE_URL %w", err)
+	}
+	defer closeStore.Close()
+	appCache := cache.NewCache(store, cachePrefix(cfg.BaseURL, pool), l)
+	handler, jobClient, err := newApp(cfg, pool, sender, appCache, web.Files(), l)
 	if err != nil {
 		return err
 	}
@@ -106,6 +115,7 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) (err error) {
 	if err != nil {
 		return err
 	}
+	appCache.Check(ctx)
 	if withJobs {
 		if err := jobClient.Start(ctx); err != nil {
 			listener.Close()

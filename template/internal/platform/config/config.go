@@ -2,12 +2,15 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/mail"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"example.com/app/internal/platform/cache"
 )
 
 // Config holds every setting of the app.
@@ -23,6 +26,8 @@ type Config struct {
 	AllowedOrigins []string
 	// LogFile is where serve writes the log. Empty: standard output.
 	LogFile string
+
+	CacheURL string // memory, postgres, or a redis:// or rediss:// address
 }
 
 // Load reads and checks the settings. It reports all problems at once, and never
@@ -88,6 +93,10 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	c.LogFile = strings.TrimSpace(getenv("LOG_FILE"))
+	c.CacheURL = cmp.Or(getenv("CACHE_URL"), "postgres")
+	if err := cache.CheckURL(c.CacheURL); err != nil {
+		problem("CACHE_URL " + err.Error())
+	}
 
 	if len(problems) > 0 {
 		return Config{}, errors.Join(problems...)
