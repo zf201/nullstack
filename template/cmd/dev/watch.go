@@ -19,7 +19,7 @@ type files map[string]version
 // scan lists the files below root. One that disappears meanwhile is left out.
 func scan(root string) files {
 	found := files{}
-	walkProject(root, func(name string, entry os.DirEntry) error {
+	_ = walkProject(root, func(name string, entry os.DirEntry) error {
 		switch path.Ext(name) {
 		case ".go", ".sql", ".mod":
 			if info, err := entry.Info(); err == nil {

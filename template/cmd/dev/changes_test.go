@@ -119,3 +119,33 @@ func TestMainBranchLockfile(t *testing.T) {
 		t.Errorf("without a main branch = %q, want none", base)
 	}
 }
+
+// The boundary test reads packages without importing them, so no import shows
+// that a change concerns it.
+func TestFastRunsTheBoundaryTestAfterAGoChange(t *testing.T) {
+	project := repository(t, "app")
+	write(t, project, "internal/platform/boundaries_test.go", "package platform_test\n")
+	git(t, project, "add", "-A")
+	git(t, project, "commit", "-q", "-m", "one")
+
+	for _, c := range []struct {
+		file, content, packages string
+	}{
+		{"above/above.go", "package above\n", "x/above x/internal/platform"},
+		{"middle/testdata/x.txt", "", "x/middle x/tested x/top"},
+		{"web/app.ts", "x", ""},
+	} {
+		write(t, project, c.file, c.content)
+		got, err := findChanges(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got.packages)
+		want := strings.Fields(c.packages)
+		slices.Sort(want)
+		if !slices.Equal(got.packages, want) {
+			t.Errorf("%s: packages = %q, want %q", c.file, got.packages, want)
+		}
+		git(t, project, "stash", "-q", "-u")
+	}
+}

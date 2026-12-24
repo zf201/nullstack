@@ -19,6 +19,9 @@ If `null` is not installed, `go run ./cmd/dev check` is `null check`, and so on.
 | `null db shell` | to look into the database: `echo 'SELECT 1' \| null db shell` |
 | `null routes` | to see the API |
 
+`null check` also runs the linters. They guard the layers below, and each
+finding says what to do or names the command that repairs it.
+
 One Go test: `go test ./internal/modules/customers -run TestName`. One web test:
 `npm test --prefix web -- CustomerForm`. After cloning: `npm ci --prefix web`.
 
@@ -41,6 +44,8 @@ api/openapi.json         generated from the operations
 web/src/api/             generated from openapi.json
 web/src/pages/           one per address, listed in App.tsx
 web/src/features/<name>/ the parts of the pages
+web/src/layouts/         frames that pages share, once one is needed
+web/src/ui/              parts without business meaning, once one is needed
 web/src/lib/             shared helpers
 web/src/test/            helpers for web tests
 ```
@@ -63,9 +68,7 @@ A new module also needs a block in `sqlc.yaml` and lines in `cmd/app/app.go`:
 
 - `http.go` turns requests into calls of the service and back. Rules live in the
   service, which knows nothing of HTTP. SQL lives in `queries.sql`.
-- Imports go one way: `cmd/app` → `modules` → `platform` → `settings`. Neither
-  `platform` nor `settings` imports a module. A module may import another one's
-  root package, never what is inside it.
+- Imports go one way: `cmd/app` → `modules` → `platform` → `settings`.
 - For what the caller did wrong, services return `apperr.NotFound`, `Conflict` or
   `Invalid`; the API shows these word for word. Every other error is logged, and
   the caller only sees a 500. So wrap unexpected errors, and never put an internal
@@ -97,14 +100,13 @@ A new module also needs a block in `sqlc.yaml` and lines in `cmd/app/app.go`:
 
 ## Web
 
-- Pages use features, and features use `lib` and `api`. A feature does not import
-  another feature.
+- Imports go one way: `pages` → `features` → `layouts` → `ui`. All use `lib`,
+  and only pages and features call the API.
 - Call the API with the options in `src/api/@tanstack/preact-query.gen.ts`, not
   with `fetch`.
 - Show errors with `messageFor` and `fieldErrors` from `lib/problem.ts`. The server
   decides what is valid; checks in the browser only help.
-- Import from `preact`. There is no `preact/compat`, so libraries made for React do
-  not work.
+- There is no `preact/compat`, so libraries made for React do not work.
 - Tests answer requests with `serve` from `src/test/server.ts`.
 
 ## Cache

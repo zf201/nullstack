@@ -31,12 +31,7 @@ export function messageFor(error: unknown, shownFields: readonly string[] = []):
 /** Reports whether error is the API's own answer. */
 export function isProblem(error: unknown): error is Problem {
   return (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    typeof error.status === "number" &&
-    "title" in error &&
-    typeof error.title === "string"
+    typeof error === "object" && error !== null && "status" in error && typeof error.status === "number" && "title" in error && typeof error.title === "string"
   );
 }
 

@@ -33,7 +33,7 @@ func runCommand(cmd *exec.Cmd) error {
 		return err
 	}
 	err := cmd.Wait()
-	signalGroup(cmd, syscall.SIGKILL)
+	_ = signalGroup(cmd, syscall.SIGKILL)
 	return err
 }
 
@@ -76,7 +76,7 @@ func startIn(dir string, out io.Writer, args ...string) (*process, error) {
 	p := &process{cmd: cmd, done: make(chan struct{})}
 	go func() {
 		p.err = cmd.Wait()
-		signalGroup(cmd, syscall.SIGKILL) // what it left behind
+		_ = signalGroup(cmd, syscall.SIGKILL) // what it left behind
 		close(p.done)
 	}()
 	return p, nil
@@ -88,14 +88,14 @@ func (p *process) stop(grace time.Duration, now <-chan struct{}) {
 	if p.ended() {
 		return
 	}
-	signalGroup(p.cmd, syscall.SIGTERM)
+	_ = signalGroup(p.cmd, syscall.SIGTERM)
 	select {
 	case <-p.done:
 		return
 	case <-now:
 	case <-time.After(grace):
 	}
-	signalGroup(p.cmd, syscall.SIGKILL)
+	_ = signalGroup(p.cmd, syscall.SIGKILL)
 	<-p.done
 }
 

@@ -85,7 +85,7 @@ func dev(ctx context.Context, t *tool, _ []string) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return fmt.Errorf("the web server stopped: %v", vite.err)
+			return fmt.Errorf("the web server stopped: %v", vite.err) //nolint:errorlint // the error can be nil, which %w prints badly
 		case <-api.ended():
 			api.reportEnd()
 		case <-ticks:
@@ -173,7 +173,7 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 		}
 		var applied []byte
 		if applied, err = output(ctx, "", binary, "migrate"); string(applied) != "nothing to apply\n" {
-			a.out.Write(applied)
+			_, _ = a.out.Write(applied)
 		}
 	}
 	if ctx.Err() != nil {
