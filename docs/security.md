@@ -27,6 +27,7 @@ So an app in production starts and shows its pages, but every operation that nee
 - **The browser loads only from your own app.** A Content Security Policy blocks other addresses and all inline scripts and styles. Other sites cannot show your app in a frame. This holds for the built app: under `null dev` the pages come from Vite, without this policy, so try the built app before you rely on something from another address. To allow an address, see [Settings](settings.md#constants-in-settingsgo).
 - **HTTPS.** In production, `BASE_URL` must be `https://`, and browsers are told to use only HTTPS for a year. The app itself listens on `127.0.0.1`, so a web server with a certificate goes in front of it.
 - **Errors do not tell secrets.** The answer only says "Internal Server Error", and the reason is [in the log](logs.md). Messages about wrong settings never show a password.
+- **Backups are encrypted** before they leave the server, with a key that cannot open them again. They leave out the rows that nobody needs after a restore. See [Backups](backups.md).
 - **Search engines** are asked to leave the API alone, by `web/public/robots.txt`. That is a request, not a protection.
 
 ## Packages

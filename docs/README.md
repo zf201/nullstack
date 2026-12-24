@@ -13,6 +13,7 @@ This page lists the documentation, and says how to work on nullstack itself.
 | [The web app](frontend.md) | make a page or a form, or change the look |
 | [Jobs and mail](jobs-and-mail.md) | do work in the background, or send mail |
 | [Cache](cache.md) | keep a slow result for a while |
+| [Backups](backups.md) | save the database every day, test a restore, and get data back |
 | [Logs](logs.md) | find out what the app did |
 | [Security](security.md) | see what is protected, and what is not yet |
 

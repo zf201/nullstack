@@ -247,36 +247,45 @@ func resetQuestion(local db.Local) string {
 	return fmt.Sprintf("Delete everything in the database %s on %s:%s?", local.Name, local.Host, local.Port)
 }
 
-// confirm takes only y and yes as a yes. A read cannot be stopped, so it is left
-// behind when ctx ends.
+// confirm takes only y and yes as a yes.
 func confirm(ctx context.Context, in io.Reader, out io.Writer, question string) bool {
-	fmt.Fprint(out, question, " [y/N] ")
+	answer := strings.ToLower(answerTo(ctx, in, out, question+" [y/N] "))
+	return answer == "y" || answer == "yes"
+}
+
+// answerTo returns the line that a person types, or nothing when ctx ends. A read
+// cannot be stopped, so it is left behind then.
+func answerTo(ctx context.Context, in io.Reader, out io.Writer, question string) string {
+	fmt.Fprint(out, question)
 	answers := make(chan string, 1)
 	go func() {
 		answer, _ := bufio.NewReader(in).ReadString('\n')
-		answers <- strings.ToLower(strings.TrimSpace(answer))
+		answers <- strings.TrimSpace(answer)
 	}()
 	select {
 	case answer := <-answers:
 		if c, ok := out.(*console); ok {
 			c.open = false // whoever answered has ended the line
 		}
-		return answer == "y" || answer == "yes"
+		return answer
 	case <-ctx.Done():
 		fmt.Fprintln(out)
-		return false
+		return ""
 	}
 }
 
 // dbShell becomes psql, so that the terminal and its signals are psql's alone.
 func dbShell(ctx context.Context, t *tool, _ []string) error {
-	_, local, err := localDatabase(t.out)
+	cfg, local, err := localDatabase(t.out)
 	if err != nil {
 		return err
 	}
 	if path, err := exec.LookPath("psql"); err == nil {
-		// The password is not an argument, which other users of the computer can see.
-		return syscall.Exec(path, []string{"psql"}, shellEnvironment(os.Environ(), local))
+		env, err := db.ToolEnvironment(os.Environ(), cfg.DatabaseURL)
+		if err != nil {
+			return err
+		}
+		return syscall.Exec(path, []string{"psql"}, env)
 	}
 
 	docker, err := exec.LookPath("docker")
@@ -296,20 +305,4 @@ func dbShell(ctx context.Context, t *tool, _ []string) error {
 	}
 	args = append(args, "postgres", "psql", "--username", local.User, "--dbname", local.Name)
 	return syscall.Exec(docker, args, os.Environ())
-}
-
-// shellEnvironment leads psql to the database that was checked, and to no other.
-// All inherited PG variables go, because some win over PGHOST: PGHOSTADDR and
-// PGSERVICE.
-func shellEnvironment(inherited []string, local db.Local) []string {
-	env := slices.DeleteFunc(slices.Clone(inherited), func(entry string) bool { return strings.HasPrefix(entry, "PG") })
-	for _, v := range [][2]string{
-		{"PGHOST", local.Host}, {"PGPORT", local.Port}, {"PGUSER", local.User},
-		{"PGPASSWORD", local.Password}, {"PGDATABASE", local.Name}, {"PGSSLMODE", local.SSLMode},
-	} {
-		if v[1] != "" {
-			env = append(env, v[0]+"="+v[1])
-		}
-	}
-	return env
 }

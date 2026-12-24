@@ -375,14 +375,6 @@ func silent(t *testing.T) string {
 	return l.Addr().String()
 }
 
-func TestMajorVersion(t *testing.T) {
-	for version, want := range map[string]int{"13.23": 13, "19beta1": 19, "9.6.24": 9, "": 0, "devel": 0} {
-		if got := major(version); got != want {
-			t.Errorf("major(%q) = %d, want %d", version, got, want)
-		}
-	}
-}
-
 // findingOf returns the finding that starts with this, with its other lines.
 func findingOf(out, start string) (found string) {
 	for line := range strings.Lines("\n" + out) {

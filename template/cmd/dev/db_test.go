@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -25,6 +24,7 @@ func setEnv(t *testing.T, name, value string) {
 		"BASE_URL":     "http://127.0.0.1:8080",
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "smtp://mail.example.com",
+		"BACKUP":       "off",
 	} {
 		t.Setenv(k, v)
 	}
@@ -247,30 +247,6 @@ func TestDotEnvIsMadeFromTheExample(t *testing.T) {
 	_, stdout, _ = runIn(t, root, "db", "reset", "--yes")
 	if got := read(t, root, ".env"); !strings.Contains(got, "MINE") || strings.Contains(stdout, ".env") {
 		t.Errorf(".env = %q after %q, want it left alone", got, stdout)
-	}
-}
-
-func TestShellGoesOnlyToTheCheckedDatabase(t *testing.T) {
-	inherited := []string{
-		"PATH=/bin", "PGHOSTADDR=10.0.0.5", "PGSERVICE=other", "PGSERVICEFILE=/x", "PGOPTIONS=-c x=y",
-		"PGHOST=db.example.com", "PGDATABASE=othershop", "PGSSLMODE=require", "PSQL_PAGER=less",
-	}
-	local := db.Local{Host: "127.0.0.1", Port: "5432", User: "ana", Password: "s3cret", Name: "shop", SSLMode: "disable"}
-	got := shellEnvironment(inherited, local)
-	slices.Sort(got)
-	want := []string{
-		"PATH=/bin", "PGDATABASE=shop", "PGHOST=127.0.0.1", "PGPASSWORD=s3cret", "PGPORT=5432",
-		"PGSSLMODE=disable", "PGUSER=ana", "PSQL_PAGER=less",
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("environment = %q, want %q", got, want)
-	}
-
-	local.SSLMode, local.Password = "", ""
-	for _, entry := range shellEnvironment(inherited, local) {
-		if strings.HasPrefix(entry, "PGSSLMODE") || strings.HasPrefix(entry, "PGPASSWORD") {
-			t.Errorf("environment has %q, want nothing for what is not set", entry)
-		}
 	}
 }
 

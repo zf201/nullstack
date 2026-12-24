@@ -21,6 +21,8 @@ commands:
   serve --no-jobs    run the web server; jobs are saved but not run
   migrate            apply the pending database migrations
   migrate --status   list the pending database migrations
+  backup             back up the database now
+  backup --status    show the last good backup; fails if it is missing or too old
   job run <kind>     run a job now, or list the jobs; only for development
   openapi            print the API as an OpenAPI document
   routes             list the operations of the API and who may call them`
@@ -43,6 +45,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = migrate(ctx, stdout, stderr)
 	case slices.Equal(args, []string{"migrate", "--status"}):
 		err = migrationStatus(ctx, stdout)
+	case slices.Equal(args, []string{"backup"}):
+		err = backupNow(ctx, stdout)
+	case slices.Equal(args, []string{"backup", "--status"}):
+		err = backupStatus(ctx, stdout)
 	case slices.Equal(args, []string{"job", "run"}):
 		err = runJob(ctx, "", stdout, stderr)
 	case len(args) == 3 && args[0] == "job" && args[1] == "run":

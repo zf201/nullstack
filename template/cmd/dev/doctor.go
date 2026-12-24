@@ -14,7 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	"example.com/app/internal/platform/backup"
 	"example.com/app/internal/platform/config"
+	"example.com/app/internal/platform/db"
 )
 
 const (
@@ -46,12 +48,16 @@ func doctor(ctx context.Context, t *tool, _ []string) error {
 		func() finding { return lookAtWebPort(ctx, settings, cfg.Port) },
 		func() finding { return lookAtDatabase(database) },
 		func() finding { return lookAtMigrations(database) },
+		func() finding { return lookAtBackup(ctx, cfg, database) },
 		lookAtPackages,
 		func() finding { return lookAtGenerated(ctx) },
 	} {
 		f := look()
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if f.what == "" {
+			continue
 		}
 		f.write(t.out)
 		found[f.mark]++
@@ -327,17 +333,10 @@ func lookAtDatabase(d databaseFacts) finding {
 		return finding{warn, what, d.problem, d.fix}
 	case d.problem != "":
 		return finding{problem, what, d.problem, d.fix}
-	case major(d.version) > 0 && major(d.version) < oldestPostgres:
+	case db.Major(d.version) > 0 && db.Major(d.version) < oldestPostgres:
 		return finding{problem, what, d.name + ", Postgres " + d.version, fmt.Sprintf("use Postgres %d or newer", oldestPostgres)}
 	}
 	return finding{mark: fine, what: what, text: d.name + ", Postgres " + d.version}
-}
-
-// major reads 19beta1 as 19, and what does not start with a number as 0.
-func major(version string) int {
-	end := strings.IndexFunc(version+".", func(r rune) bool { return r < '0' || r > '9' })
-	n, _ := strconv.Atoi(version[:end])
-	return n
 }
 
 func lookAtMigrations(d databaseFacts) finding {
@@ -349,6 +348,26 @@ func lookAtMigrations(d databaseFacts) finding {
 		return finding{warn, what, fmt.Sprintf("%d pending: %s; null dev applies them", len(d.pending), some(d.pending)), "null db migrate"}
 	}
 	return finding{mark: fine, what: what, text: "all applied"}
+}
+
+// lookAtBackup finds nothing to say where nobody uses backups, as in most projects on
+// most computers.
+func lookAtBackup(ctx context.Context, cfg config.Config, d databaseFacts) finding {
+	const what = "backups"
+	if err := checkBackupFile(); err != nil {
+		return finding{problem, what, err.Error(), ""}
+	}
+	switch {
+	case cfg.Backup == nil:
+		return finding{}
+	case d.problem != "":
+		return finding{mark: unchecked, what: what, text: "not checked, because the database cannot be asked"}
+	}
+	_, version, err := backup.FindPGDump(ctx, cfg.Backup.PGDump, d.version)
+	if err != nil {
+		return finding{mark: problem, what: what, text: err.Error()}
+	}
+	return finding{mark: fine, what: what, text: "with pg_dump " + version}
 }
 
 func lookAtPackages() finding {

@@ -9,6 +9,7 @@ import (
 
 func valid(overrides map[string]string) func(string) string {
 	env := map[string]string{
+		"BACKUP":       "off",
 		"ENV":          "development",
 		"DATABASE_URL": "postgres://app:app@127.0.0.1:5432/app",
 		"BASE_URL":     "http://127.0.0.1:8080",

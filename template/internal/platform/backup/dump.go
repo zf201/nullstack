@@ -1,0 +1,132 @@
+package backup
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"filippo.io/age"
+
+	"example.com/app/internal/platform/db"
+	"example.com/app/internal/settings"
+)
+
+// dump writes the encrypted database to w. It returns nil only if pg_dump has ended
+// well and all of its output is written.
+func (m *Maker) dump(ctx context.Context, w io.Writer) error {
+	server, err := db.ServerVersion(ctx, m.databaseURL)
+	if err != nil {
+		return err
+	}
+	program, _, err := FindPGDump(ctx, m.config.PGDump, server)
+	if err != nil {
+		return err
+	}
+	env, err := db.ToolEnvironment(os.Environ(), m.databaseURL)
+	if err != nil {
+		return err
+	}
+	to, err := recipient(m.config.PublicKey)
+	if err != nil {
+		return fmt.Errorf("the public key %w", err)
+	}
+	encrypted, err := age.Encrypt(w, to)
+	if err != nil {
+		return err
+	}
+
+	// The lock is for a migration that runs at this moment.
+	args := []string{"--format=custom", "--no-password", "--lock-wait-timeout=60s"}
+	for _, table := range settings.BackupWithoutRows {
+		args = append(args, `--exclude-table-data="`+table+`"`)
+	}
+	cmd := exec.CommandContext(ctx, program, args...)
+	out, said := &dumpWriter{w: encrypted}, &tail{}
+	cmd.Env, cmd.Stdout, cmd.Stderr = env, out, said
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = time.Second // then it is killed
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("pg_dump failed: %w: %s", err, cmp.Or(said.String(), "it did not say why"))
+	}
+	if !out.started() {
+		return errors.New("pg_dump ended well, but did not write a backup: is BACKUP_PG_DUMP another program?")
+	}
+	return encrypted.Close()
+}
+
+// FindPGDump returns the pg_dump in PATH, or the one of the setting, and its version.
+// One that is older than the server is an error, because it refuses to work.
+func FindPGDump(ctx context.Context, setting, server string) (path, version string, err error) {
+	path, err = exec.LookPath(cmp.Or(setting, "pg_dump"))
+	switch {
+	case err != nil && setting != "":
+		return "", "", errors.New("BACKUP_PG_DUMP is not the path of a program that can be run")
+	case err != nil:
+		return "", "", fmt.Errorf("pg_dump is not in PATH: install the client programs of Postgres %d or newer, "+
+			"or set BACKUP_PG_DUMP to the path of its pg_dump", db.Major(server))
+	}
+	if version, err = ProgramVersion(ctx, path); err != nil {
+		return "", "", err
+	}
+	if db.Major(version) < db.Major(server) {
+		return "", "", fmt.Errorf("pg_dump %s is older than the database server, which is Postgres %s: "+
+			"set BACKUP_PG_DUMP to the path of a pg_dump %d or newer", version, server, db.Major(server))
+	}
+	return path, version, nil
+}
+
+var programVersion = regexp.MustCompile(`\(PostgreSQL\) (\d\S*)`)
+
+// ProgramVersion returns the version of a program of Postgres, such as 13.23.
+func ProgramVersion(ctx context.Context, path string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	found := programVersion.FindSubmatch(out)
+	if err != nil || found == nil {
+		return "", errors.New("pg_dump does not say its version: is BACKUP_PG_DUMP another program?")
+	}
+	return string(found[1]), nil
+}
+
+// magic is how each file starts that pg_dump writes in its custom format.
+const magic = "PGDMP"
+
+// dumpWriter keeps the start of what goes through it.
+type dumpWriter struct {
+	w     io.Writer
+	start []byte
+}
+
+func (d *dumpWriter) Write(p []byte) (int, error) {
+	if missing := len(magic) - len(d.start); missing > 0 {
+		d.start = append(d.start, p[:min(missing, len(p))]...)
+	}
+	return d.w.Write(p)
+}
+
+func (d *dumpWriter) started() bool { return string(d.start) == magic }
+
+// tail keeps the last lines that a program writes.
+type tail struct{ content []byte }
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.content = append(t.content, p...)
+	if more := len(t.content) - 2000; more > 0 {
+		t.content = bytes.Clone(t.content[more:])
+	}
+	return len(p), nil
+}
+
+func (t *tail) String() string { return strings.TrimSpace(strings.ToValidUTF8(string(t.content), "?")) }

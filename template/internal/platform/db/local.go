@@ -102,6 +102,44 @@ func Describe(address string) string {
 // Recreate drops the local database at address, with everything in it, and
 // creates it again without tables. Clients that are connected to it are cut off.
 func Recreate(ctx context.Context, address string) error {
+	return onServerOf(ctx, address, func(name string) []string { return []string{dropDatabase + name + force, "CREATE DATABASE " + name} })
+}
+
+// Drop drops the local database at address, if it exists, with everything in it.
+func Drop(ctx context.Context, address string) error {
+	return onServerOf(ctx, address, func(name string) []string { return []string{dropDatabase + name + force} })
+}
+
+// Replace drops the local database at address, if it exists, and gives its name to the
+// database by of the same server.
+func Replace(ctx context.Context, address, by string) error {
+	by = pgx.Identifier{by}.Sanitize()
+	return onServerOf(ctx, address, func(name string) []string {
+		return []string{dropDatabase + name + force, "ALTER DATABASE " + by + " RENAME TO " + name}
+	})
+}
+
+const dropDatabase, force = "DROP DATABASE IF EXISTS ", " WITH (FORCE)"
+
+// Named returns the address of another database of the same server.
+func Named(address, name string) (string, error) {
+	if err := CheckAddress(address); err != nil {
+		return "", err
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		return "", errInvalidURL
+	}
+	options := slices.DeleteFunc(strings.Split(u.RawQuery, "&"), func(option string) bool {
+		return strings.HasPrefix(option, "dbname=") || strings.HasPrefix(option, "database=") // which win over the path
+	})
+	u.Path, u.RawPath, u.RawQuery = "/"+name, "", strings.Join(options, "&")
+	return u.String(), nil
+}
+
+// onServerOf runs statements about the local database at address, whose name they
+// get in quotes.
+func onServerOf(ctx context.Context, address string, statements func(name string) []string) error {
 	local, err := ParseLocal(address)
 	if err != nil {
 		return err
@@ -123,8 +161,7 @@ func Recreate(ctx context.Context, address string) error {
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
 
-	name := pgx.Identifier{local.Name}.Sanitize()
-	for _, sql := range []string{"DROP DATABASE IF EXISTS " + name + " WITH (FORCE)", "CREATE DATABASE " + name} {
+	for _, sql := range statements(pgx.Identifier{local.Name}.Sanitize()) {
 		if _, err := conn.Exec(ctx, sql); err != nil {
 			return err
 		}
