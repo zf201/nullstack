@@ -4,13 +4,14 @@ package selfupdate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"time"
 )
@@ -24,8 +25,8 @@ const (
 type Go interface {
 	// Latest returns the newest release, or "" if there is none yet.
 	Latest(ctx context.Context) (string, error)
-	// Install puts that version of null into BinDir.
-	Install(ctx context.Context, version string) error
+	// Install builds that version of null into the folder dir.
+	Install(ctx context.Context, version, dir string) error
 	BinDir(ctx context.Context) (string, error)
 }
 
@@ -88,33 +89,98 @@ func Update(ctx context.Context, g Go, w io.Writer, current, running string, che
 	installed := filepath.Join(dir, "null")
 	// Asked before the install, which replaces the file.
 	other := realPath(running) != realPath(installed)
-	if err := g.Install(ctx, latest); err != nil {
-		return fmt.Errorf("the update failed, null %s stays: %w", current, err)
+	elsewhere := fmt.Sprintf("The null you ran is another copy, %s, which stays at %s. Put %s first in your PATH, or remove that copy.\n", running, current, dir)
+	if other {
+		why, err := keeps(ctx, installed, latest)
+		if err != nil {
+			return err
+		}
+		if why != "" {
+			fmt.Fprintf(w, "%s %s, so it is not replaced.\n%s", installed, why, elsewhere)
+			return nil
+		}
 	}
-	if err := verify(ctx, installed, latest); err != nil {
-		return err
+	if err := install(ctx, g, installed, latest); err != nil {
+		return fmt.Errorf("the update failed, null %s stays: %w", current, err)
 	}
 	fmt.Fprintf(w, "Updated %s to %s.\n", installed, latest)
 	if other {
-		fmt.Fprintf(w, "The null you ran is another copy, %s, which stays at %s. Put %s first in your PATH, or remove that copy.\n", running, current, dir)
+		fmt.Fprint(w, elsewhere)
 	}
 	return nil
 }
 
-// verify asks the installed program which version it is.
-func verify(ctx context.Context, path, want string) error {
+// keeps says why the program at path, which is not the one that was called,
+// must not give way to latest, or "" if it may.
+func keeps(ctx context.Context, path, latest string) (why string, err error) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	there, err := versionOf(ctx, path)
+	switch {
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil:
+		return fmt.Sprintf("does not say which version it is (%v)", err), nil
+	case !semver.MatchString(there):
+		return "is a local build, which may hold changes that no release has", nil
+	case compare(latest, there) == 0:
+		return "is already " + there, nil
+	case compare(latest, there) < 0:
+		return fmt.Sprintf("is %s, newer than the newest release", there), nil
+	}
+	return "", nil
+}
+
+// install puts that version of null at path. It is built in a folder beside it
+// and replaces what is there only once it has run, in one step. So a failure
+// leaves the old program as it was, and Go never writes into a program that is
+// running, which macOS would then kill at every later start.
+func install(ctx context.Context, g Go, path, version string) error {
+	dir := filepath.Dir(path)
+	var temp string
+	err := os.MkdirAll(dir, 0o777)
+	if err == nil {
+		temp, err = os.MkdirTemp(dir, ".null-update-")
+	}
+	if err != nil {
+		return fmt.Errorf("cannot write to %s: %w", dir, err)
+	}
+	defer os.RemoveAll(temp)
+
+	if err := g.Install(ctx, version, temp); err != nil {
+		return err
+	}
+	built := filepath.Join(temp, "null")
+	got, err := versionOf(ctx, built)
+	switch {
+	case err != nil:
+		return fmt.Errorf("the new null does not run: %w", err)
+	case got != version:
+		return fmt.Errorf("the new null says it is %s, not %s", got, version)
+	case ctx.Err() != nil:
+		return ctx.Err()
+	}
+	return os.Rename(built, path)
+}
+
+// versionOf asks a null which version it is.
+func versionOf(ctx context.Context, path string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "version")
+	// An older null hands "version" to the project around it.
+	cmd.Dir = os.TempDir()
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("installed %s, but %s does not run: %w", want, path, err)
+		return "", err
 	}
-	if !slices.Contains(strings.Fields(string(out)), want) {
-		return fmt.Errorf("installed %s, but %s says %q", want, path, strings.TrimSpace(string(out)))
+	fields := strings.Fields(string(out))
+	if len(fields) < 2 || fields[0] != "null" {
+		return "", fmt.Errorf("it answers %q", strings.TrimSpace(string(out)))
 	}
-	return nil
+	return fields[1], nil
 }
 
 func realPath(path string) string {

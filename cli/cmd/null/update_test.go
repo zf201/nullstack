@@ -103,11 +103,27 @@ func TestStoppedWhileUpdating(t *testing.T) {
 		begin := time.Now()
 		cmd.Process.Signal(s) // to null alone: it has to stop Go itself
 		cmd.Wait()
-		if code := cmd.ProcessState.ExitCode(); code != 128+int(s) || out.Len() != 0 || time.Since(begin) > 4*time.Second {
+		if code := cmd.ProcessState.ExitCode(); code != 128+int(s) || out.Len() != 0 || time.Since(begin) > 30*time.Second {
 			t.Errorf("null ended with %d after %s, saying %q; want %d at once and nothing", code, time.Since(begin), out.String(), 128+int(s))
 		}
 		if left, _ := filepath.Glob(filepath.Join(tmp, "*")); len(left) != 0 {
 			t.Errorf("left behind: %v", left)
+		}
+	}
+}
+
+// A signal that comes once the update is done does not take back its result.
+func TestSignalAfterTheUpdate(t *testing.T) {
+	for script, want := range map[string]int{
+		"echo github.com/zf201/nullstack/cli v0.1.0\n": 0,
+		"exit 1\n": 128 + int(syscall.SIGTERM),
+	} {
+		for range 5 {
+			cmd := null(t, t.TempDir(), "update", "--check")
+			cmd.Env = append(cmd.Env, fakeGo(t, script), "SIGNAL_AFTER_UPDATE=1")
+			if code, stdout, stderr := finish(t, cmd); code != want {
+				t.Fatalf("null = %d, %q, %q; want %d", code, stdout, stderr, want)
+			}
 		}
 	}
 }

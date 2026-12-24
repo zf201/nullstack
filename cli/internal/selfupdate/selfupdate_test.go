@@ -1,11 +1,15 @@
 package selfupdate
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -17,21 +21,30 @@ type fake struct {
 	bin, latest           string
 	latestErr, installErr error
 	builds                string // what the installed null says it is, if not what was asked for
+	during                func()
 	asked                 int
 	installed             []string
 }
 
 func (f *fake) Latest(context.Context) (string, error) { f.asked++; return f.latest, f.latestErr }
 func (f *fake) BinDir(context.Context) (string, error) { return f.bin, nil }
-func (f *fake) Install(_ context.Context, v string) error {
+func (f *fake) Install(ctx context.Context, v, dir string) error {
 	f.installed = append(f.installed, v)
+	if f.during != nil {
+		f.during()
+	}
 	if f.installErr != nil {
 		return f.installErr
 	}
 	if f.builds != "" {
 		v = f.builds
 	}
-	return os.WriteFile(filepath.Join(f.bin, "null"), []byte("#!/bin/sh\necho 'null "+v+" (go1.26.0)'\n"), 0o755)
+	return os.WriteFile(filepath.Join(dir, "null"), program(v), 0o755)
+}
+
+// program is a null that only knows its version.
+func program(version string) []byte {
+	return []byte("#!/bin/sh\necho 'null " + version + " (go1.26.0)'\n")
 }
 
 // installation is a Go bin folder with a null in it, and a fake Go around it.
@@ -39,7 +52,7 @@ func installation(t *testing.T, latest string) (*fake, string) {
 	t.Helper()
 	bin := t.TempDir()
 	running := filepath.Join(bin, "null")
-	if err := os.WriteFile(running, []byte("old"), 0o755); err != nil {
+	if err := os.WriteFile(running, program("v0.1.0"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return &fake{bin: bin, latest: latest}, running
@@ -143,7 +156,7 @@ func TestInstallFails(t *testing.T) {
 	if !errors.Is(err, f.installErr) || !strings.Contains(err.Error(), "v0.1.0 stays") {
 		t.Errorf("err = %v; want the error and that v0.1.0 stays", err)
 	}
-	if content, _ := os.ReadFile(running); string(content) != "old" || strings.Contains(out, "Updated") {
+	if content, _ := os.ReadFile(running); !bytes.Equal(content, program("v0.1.0")) || strings.Contains(out, "Updated") {
 		t.Errorf("content %q, output %q", content, out)
 	}
 }
@@ -245,7 +258,7 @@ func TestIgnoresPreReleases(t *testing.T) {
 		if err != nil || got != test.want {
 			t.Errorf("Latest of %q = %q, %v; want %q", test.versions, got, err, test.want)
 		}
-		wants(t, calls(), "|list -m -versions github.com/zf201/nullstack/cli|GO111MODULE=on|GOWORK=off|")
+		wants(t, calls(), "|list -mod=readonly -modfile= -m -versions github.com/zf201/nullstack/cli|GO111MODULE=on|GOWORK=off|")
 	}
 }
 
@@ -256,10 +269,10 @@ func TestGoRunsOutsideTheProject(t *testing.T) {
 	t.Setenv("GOSUMDB", "")
 	calls := fakeGo(t, "")
 	var stderr bytes.Buffer
-	if err := (Toolchain{Stderr: &stderr}).Install(context.Background(), "v0.2.0"); err != nil {
+	if err := (Toolchain{Stderr: &stderr}).Install(context.Background(), "v0.2.0", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	wants(t, calls(), "|install github.com/zf201/nullstack/cli/cmd/null@v0.2.0|", "GOSUMDB=|GOFLAGS=-trimpath")
+	wants(t, calls(), "|install -mod=readonly github.com/zf201/nullstack/cli/cmd/null@v0.2.0|", "GOSUMDB=|GOFLAGS=-trimpath")
 	real, err := filepath.EvalSymlinks(project)
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +303,7 @@ func TestSaysThatChecksumsAreOff(t *testing.T) {
 		// What go env says, which covers the user's settings file and GOPRIVATE.
 		fakeGo(t, `[ "$1" = env ] && printf '%s\n' '`+test.sumdb+`' '`+test.nosumdb+"'\nexit 0\n")
 		var stderr bytes.Buffer
-		if err := (Toolchain{Stderr: &stderr}).Install(context.Background(), "v0.2.0"); err != nil {
+		if err := (Toolchain{Stderr: &stderr}).Install(context.Background(), "v0.2.0", t.TempDir()); err != nil {
 			t.Fatal(err)
 		}
 		got := stderr.String()
@@ -311,7 +324,7 @@ func TestInstallLeavesNoWorkFolder(t *testing.T) {
 mkdir "$GOTMPDIR/go-build1" && echo "$GOTMPDIR" > `+built+`
 exit 1
 `)
-		if err := (Toolchain{Stderr: new(bytes.Buffer)}).Install(context.Background(), "v0.2.0"); err == nil {
+		if err := (Toolchain{Stderr: new(bytes.Buffer)}).Install(context.Background(), "v0.2.0", t.TempDir()); err == nil {
 			t.Fatal("no error")
 		}
 		content, err := os.ReadFile(built)
@@ -339,14 +352,28 @@ func TestListFails(t *testing.T) {
 	}
 }
 
+// Asked of the real go, which needs no network for it.
 func TestBinDir(t *testing.T) {
-	for _, test := range []struct{ gobin, gopath, want string }{
-		{"/x/bin", "/y", "/x/bin"},
-		{"", "/y:/z", "/y/bin"},
+	a, b := t.TempDir(), t.TempDir()
+	list := a + string(os.PathListSeparator) + b
+	for _, test := range []struct{ gobin, gopath, goos, want string }{
+		{"/x/bin", a, "", "/x/bin"},
+		{"", a, "", filepath.Join(a, "bin")},
+		{"", list, "", filepath.Join(a, "bin")},
+		// Go would put programs for another system elsewhere, but null is for this one.
+		{"", a, "plan9", filepath.Join(a, "bin")},
+		{"some/bin", a, "", ""},
 	} {
-		fakeGo(t, `printf '%s\n' '`+test.gobin+`' '`+test.gopath+"'\n")
-		if got, err := (Toolchain{}).BinDir(context.Background()); got != test.want || err != nil {
-			t.Errorf("BinDir = %q, %v; want %q", got, err, test.want)
+		t.Setenv("GOENV", "off")
+		t.Setenv("GOBIN", test.gobin)
+		t.Setenv("GOPATH", test.gopath)
+		t.Setenv("GOOS", test.goos)
+		got, err := Toolchain{Stderr: io.Discard}.BinDir(context.Background())
+		if got != test.want || (err != nil) != (test.want == "") {
+			t.Errorf("GOBIN=%q GOPATH=%q GOOS=%q: BinDir = %q, %v; want %q", test.gobin, test.gopath, test.goos, got, err, test.want)
+		}
+		if test.want == "" && err != nil && !strings.Contains(err.Error(), "some/bin") {
+			t.Errorf("err = %v, want it to name the folder", err)
 		}
 	}
 }
@@ -355,5 +382,212 @@ func TestToolchainWithoutGo(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if _, err := (Toolchain{}).Latest(context.Background()); !errors.Is(err, ErrNoGo) {
 		t.Errorf("err = %v, want ErrNoGo", err)
+	}
+}
+
+// content fails the test unless the file holds the program of that version, and
+// is the only thing in its folder.
+func onlyNull(t *testing.T, path, version string) {
+	t.Helper()
+	if content, err := os.ReadFile(path); err != nil || !bytes.Equal(content, program(version)) {
+		t.Errorf("%s holds %q, %v; want %s", path, content, err, version)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(entries) != 1 {
+		t.Errorf("the bin folder holds %v, %v; want only null", entries, err)
+	}
+}
+
+// The new program is built and tried out beside the old one, which is replaced
+// only then.
+func TestReplacesOnlyWithAVersionThatRuns(t *testing.T) {
+	for name, spoil := range map[string]func(*fake){
+		"wrong version": func(f *fake) { f.builds = "v0.9.0" },
+		"local build":   func(f *fake) { f.builds = "dev" },
+		"install fails": func(f *fake) { f.installErr = errors.New("broken") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, running := installation(t, "v0.2.0")
+			spoil(f)
+			f.during = func() { onlyNullStays(t, running) }
+			out, err := update(t, f, "v0.1.0", running, false)
+			if err == nil || !strings.Contains(err.Error(), "v0.1.0 stays") || strings.Contains(out, "Updated") {
+				t.Errorf("err = %v, output %q", err, out)
+			}
+			onlyNull(t, running, "v0.1.0")
+		})
+	}
+}
+
+// onlyNullStays says that the old program is still whole while Go builds.
+func onlyNullStays(t *testing.T, path string) {
+	t.Helper()
+	if content, err := os.ReadFile(path); err != nil || !bytes.Equal(content, program("v0.1.0")) {
+		t.Errorf("during the install %s holds %q, %v", path, content, err)
+	}
+}
+
+func TestSuccessLeavesOnlyNull(t *testing.T) {
+	f, running := installation(t, "v0.2.0")
+	if _, err := update(t, f, "v0.1.0", running, false); err != nil {
+		t.Fatal(err)
+	}
+	onlyNull(t, running, "v0.2.0")
+}
+
+func TestStoppedBeforeTheNewOneTakesOver(t *testing.T) {
+	f, running := installation(t, "v0.2.0")
+	ctx, cancel := context.WithCancel(context.Background())
+	f.during = cancel
+	err := Update(ctx, f, io.Discard, "v0.1.0", running, false)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want canceled", err)
+	}
+	onlyNull(t, running, "v0.1.0")
+}
+
+// With a folder that cannot be written to, Go would write into the running
+// program, which macOS then kills at every later start.
+func TestReadOnlyBinFolder(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write to any folder")
+	}
+	f, running := installation(t, "v0.2.0")
+	if err := os.Chmod(f.bin, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(f.bin, 0o755) })
+	_, err := update(t, f, "v0.1.0", running, false)
+	if err == nil || !strings.Contains(err.Error(), "cannot write to "+f.bin) || !strings.Contains(err.Error(), "v0.1.0 stays") || f.installed != nil {
+		t.Errorf("err = %v, installed %v", err, f.installed)
+	}
+	onlyNull(t, running, "v0.1.0")
+}
+
+func TestCreatesTheBinFolder(t *testing.T) {
+	f, _ := installation(t, "v0.2.0")
+	f.bin = filepath.Join(t.TempDir(), "go", "bin")
+	if _, err := update(t, f, "v0.1.0", filepath.Join(t.TempDir(), "null"), false); err != nil {
+		t.Fatal(err)
+	}
+	onlyNull(t, filepath.Join(f.bin, "null"), "v0.2.0")
+}
+
+// The copy in Go's bin folder may be another one than the one that was called.
+// It is replaced only if it is an older release.
+func TestLooksAtTheOtherCopy(t *testing.T) {
+	for _, test := range []struct {
+		there string
+		want  []string // what the output says if it is left alone
+	}{
+		{"dev", []string{"local build"}},
+		{"v0.3.0", []string{"v0.3.0"}},
+		{"v0.2.0", []string{"already", "v0.2.0"}},
+		{"v0.2.1-0.20261224120000-0123456789ab", []string{"v0.2.1-0.2026"}},
+		{"", []string{"does not say which version it is"}},
+		{"v0.1.5", nil},
+		{"v0.2.0-rc.1", nil},
+	} {
+		t.Run(test.there, func(t *testing.T) {
+			f, installed := installation(t, "v0.2.0")
+			before := program(test.there)
+			if test.there == "" {
+				before = []byte("#!/bin/sh\nexit 2\n")
+			}
+			if err := os.WriteFile(installed, before, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			running := filepath.Join(t.TempDir(), "null")
+			if err := os.WriteFile(running, program("v0.1.0"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			out, err := update(t, f, "v0.1.0", running, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.want == nil {
+				onlyNull(t, installed, "v0.2.0")
+				return
+			}
+			wants(t, out, append(test.want, installed, running)...)
+			if content, _ := os.ReadFile(installed); !bytes.Equal(content, before) || f.installed != nil {
+				t.Errorf("replaced: %q, installed %v", content, f.installed)
+			}
+		})
+	}
+}
+
+// What the user builds for does not matter: null is updated for this machine.
+func TestInstallIsForThisMachine(t *testing.T) {
+	t.Setenv("GOOS", "plan9")
+	t.Setenv("GOARCH", "386")
+	t.Setenv("GOBIN", "/elsewhere")
+	seen := filepath.Join(t.TempDir(), "seen")
+	fakeGo(t, `[ "$1" = install ] && echo "$GOOS $GOARCH $GOBIN $*" > `+seen+"\nexit 0\n")
+	dir := t.TempDir()
+	if err := (Toolchain{Stderr: io.Discard}).Install(context.Background(), "v0.2.0", dir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(seen)
+	want := runtime.GOOS + " " + runtime.GOARCH + " " + dir + " install -mod=readonly github.com/zf201/nullstack/cli/cmd/null@v0.2.0\n"
+	if err != nil || string(got) != want {
+		t.Errorf("go got %q, %v; want %q", got, err, want)
+	}
+}
+
+// The real go, with a module proxy of two releases in a folder, and settings
+// that are meant for a project.
+func TestFlagsForProjectsDoNotBreakGo(t *testing.T) {
+	proxy := t.TempDir()
+	at := filepath.Join(proxy, module, "@v")
+	if err := os.MkdirAll(at, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gomod := "module " + module + "\n\ngo 1.26.0\n"
+	for _, v := range []string{"v0.1.0", "v0.2.0"} {
+		var archive bytes.Buffer
+		z := zip.NewWriter(&archive)
+		for name, content := range map[string]string{"go.mod": gomod, "cmd/null/main.go": "package main\n\nfunc main() {}\n"} {
+			w, err := z.Create(module + "@" + v + "/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Write([]byte(content))
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for name, content := range map[string]string{
+			v + ".zip": archive.String(), v + ".mod": gomod,
+			v + ".info": `{"Version":"` + v + `","Time":"2026-12-24T00:00:00Z"}`, "list": "v0.1.0\nv0.2.0\n",
+		} {
+			if err := os.WriteFile(filepath.Join(at, name), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cache, err := exec.Command("go", "env", "GOCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOCACHE", strings.TrimSpace(string(cache)))
+	t.Setenv("GOENV", "off")
+	t.Setenv("GOPATH", t.TempDir())
+	t.Setenv("GOPROXY", "file://"+proxy)
+	t.Setenv("GOSUMDB", "off")
+	for _, flag := range []string{"-mod=vendor", "-modfile=" + filepath.Join(proxy, "other.mod")} {
+		// -modcacherw so that the test can remove what Go downloads.
+		t.Setenv("GOFLAGS", "-modcacherw "+flag)
+		var stderr bytes.Buffer
+		toolchain := Toolchain{Stderr: &stderr}
+		if got, err := toolchain.Latest(context.Background()); got != "v0.2.0" || err != nil {
+			t.Errorf("%s: Latest = %q, %v", flag, got, err)
+		}
+		dir := t.TempDir()
+		if err := toolchain.Install(context.Background(), "v0.2.0", dir); err != nil {
+			t.Errorf("%s: Install: %v, %s", flag, err, stderr.String())
+		} else if _, err := os.Stat(filepath.Join(dir, "null")); err != nil {
+			t.Error(err)
+		}
 	}
 }

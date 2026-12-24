@@ -24,6 +24,9 @@ func versionCommand(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// afterUpdate lets a test act once the update is done.
+var afterUpdate = func() {}
+
 func updateCommand(args []string, stdout, stderr io.Writer) int {
 	checkOnly := len(args) == 1 && args[0] == "--check"
 	if len(args) > 0 && !checkOnly {
@@ -56,6 +59,7 @@ func updateCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}()
 	err = selfupdate.Update(ctx, selfupdate.Toolchain{Stderr: stderr}, stdout, selfupdate.Current(), running, checkOnly)
+	afterUpdate()
 	signal.Stop(signals)
 	cancel()
 	s := <-stopped
@@ -67,7 +71,8 @@ func updateCommand(args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch {
-	case s != nil:
+	// A signal that came too late to stop anything does not undo the result.
+	case s != nil && err != nil:
 		return 128 + int(s.(syscall.Signal)) // as a shell reports it
 	case errors.Is(err, selfupdate.ErrNoGo):
 		fmt.Fprintln(stderr, updateNeedsGo())

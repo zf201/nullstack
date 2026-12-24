@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -21,14 +22,17 @@ var ErrNoGo = errors.New("go is not installed or not in PATH")
 type Toolchain struct{ Stderr io.Writer }
 
 // Latest asks for the releases. Go leaves out the ones that were retracted.
+//
+// Flags in the user's GOFLAGS that are meant for a project, such as -mod=vendor,
+// would make Go fail outside of one, so the calls say otherwise themselves.
 func (t Toolchain) Latest(ctx context.Context) (string, error) {
 	var stderr strings.Builder
-	out, err := t.run(ctx, &stderr, nil, "list", "-m", "-versions", module)
+	out, err := t.run(ctx, &stderr, nil, "list", "-mod=readonly", "-modfile=", "-m", "-versions", module)
 	if errors.Is(err, ErrNoGo) {
 		return "", err
 	}
 	if err != nil {
-		return "", fmt.Errorf("%s\nnull could not ask for the releases: check the network connection and GOPROXY (%w)", strings.TrimSpace(stderr.String()), err)
+		return "", fmt.Errorf("%s\nnull could not ask for the releases. If Go's message does not say why, the network or GOPROXY may be the reason (%w)", strings.TrimSpace(stderr.String()), err)
 	}
 	latest := ""
 	// The first field is the module, the rest are its versions.
@@ -40,7 +44,7 @@ func (t Toolchain) Latest(ctx context.Context) (string, error) {
 	return latest, nil
 }
 
-func (t Toolchain) Install(ctx context.Context, version string) error {
+func (t Toolchain) Install(ctx context.Context, version, dir string) error {
 	// GONOSUMDB is GOPRIVATE if it is not set itself. If this fails, the
 	// install says what is wrong.
 	out, _ := t.run(ctx, io.Discard, nil, "env", "GOSUMDB", "GONOSUMDB", "GOTMPDIR")
@@ -48,35 +52,41 @@ func (t Toolchain) Install(ctx context.Context, version string) error {
 	if off := unverified(settings[0], settings[1]); off != "" {
 		fmt.Fprintf(t.Stderr, "note: your Go settings (%s) switch off checksum verification for null, so Go installs it unverified.\n", off)
 	}
-	// Interrupted, "go install" leaves its work folder behind, so it gets one
-	// that is removed here.
+	// Interrupted, Go leaves its work folder behind, so it gets one that is
+	// removed here.
 	work, err := os.MkdirTemp(settings[2], "null-update-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(work)
-	_, err = t.run(ctx, t.Stderr, []string{"GOTMPDIR=" + work}, "install", command+"@"+version)
+	// null is for this machine, whatever the user builds for.
+	env := []string{"GOBIN=" + dir, "GOOS=" + runtime.GOOS, "GOARCH=" + runtime.GOARCH, "GOTMPDIR=" + work}
+	_, err = t.run(ctx, t.Stderr, env, "install", "-mod=readonly", command+"@"+version)
 	if err != nil && !errors.Is(err, ErrNoGo) {
 		return fmt.Errorf("go install: %w", err)
 	}
 	return err
 }
 
-// BinDir is where "go install" puts programs.
+// BinDir is where "go install" puts programs for this machine.
 func (t Toolchain) BinDir(ctx context.Context) (string, error) {
 	out, err := t.run(ctx, t.Stderr, nil, "env", "GOBIN", "GOPATH")
 	if err != nil {
 		return "", err
 	}
-	gobin, gopath, _ := strings.Cut(out, "\n")
-	if gobin != "" {
-		return gobin, nil
+	dir, gopath, _ := strings.Cut(out, "\n")
+	if dir == "" {
+		list := filepath.SplitList(strings.TrimSpace(gopath))
+		if len(list) == 0 {
+			return "", errors.New("go has neither GOBIN nor GOPATH")
+		}
+		dir = filepath.Join(list[0], "bin")
 	}
-	list := filepath.SplitList(strings.TrimSpace(gopath))
-	if len(list) == 0 {
-		return "", errors.New("go has neither GOBIN nor GOPATH")
+	// Go refuses to install into a relative folder.
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("Go's bin folder %s is not an absolute path, see GOBIN and GOPATH", dir)
 	}
-	return filepath.Join(list[0], "bin"), nil
+	return dir, nil
 }
 
 // unverified returns the setting by which Go would not check null against the
@@ -127,7 +137,7 @@ func (t Toolchain) run(ctx context.Context, stderr io.Writer, env []string, args
 	cmd.Env = append(os.Environ(), "PWD="+dir, "GO111MODULE=on", "GOWORK=off")
 	cmd.Env = append(cmd.Env, env...)
 	cmd.Stdout, cmd.Stderr = &out, stderr
-	// Interrupted, Go removes its own work folder before it ends.
+	// Interrupted, Go stops what it started before it ends.
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 5 * time.Second
 	err = cmd.Run()

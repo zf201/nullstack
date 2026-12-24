@@ -63,9 +63,11 @@ func build(root string, signals <-chan os.Signal) (binary string, stopped os.Sig
 	cmd := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", next, "./cmd/dev")
 	cmd.Dir = root
 	// The commands run here, whatever the caller builds for.
-	cmd.Env = append(cmd.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH)
+	// Interrupted, Go leaves its work folder behind, so it gets the one that is
+	// removed here.
+	cmd.Env = append(cmd.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "GOTMPDIR="+work)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr // standard output is the command's
-	// Interrupted, Go removes its own work folder before it ends.
+	// Interrupted, Go stops what it started before it ends.
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {

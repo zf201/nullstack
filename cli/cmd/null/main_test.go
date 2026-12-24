@@ -28,9 +28,12 @@ func TestMain(m *testing.M) {
 	os.Exit(testMain(m))
 }
 
-// stage makes something happen between the build and the command taking over.
+// stage makes something happen between the build and the command taking over, or
+// after an update.
 func stage() {
 	switch {
+	case os.Getenv("SIGNAL_AFTER_UPDATE") != "":
+		afterUpdate = func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }
 	case os.Getenv("SIGNAL_AFTER_BUILD") != "":
 		afterBuild = func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }
 	case os.Getenv("HOLD_AFTER_BUILD") != "":
@@ -632,5 +635,39 @@ func TestSignalAfterTheBuild(t *testing.T) {
 		if code != 128+int(syscall.SIGTERM) && endedBy(cmd) != syscall.SIGTERM || stdout != "" {
 			t.Fatalf("null = %d, %q, %q; want it stopped by the signal", code, stdout, stderr)
 		}
+	}
+}
+
+// Interrupted, Go leaves its work folder behind, so it gets one that null removes.
+func TestStoppedBuildLeavesNoWorkFolder(t *testing.T) {
+	root := newProject(t, fakeDev)
+	path := fakeGo(t, `mkdir "$GOTMPDIR/go-build1" && echo "$GOTMPDIR"
+exec sleep 60
+`)
+	tmp := t.TempDir()
+	cmd := null(t, root, "check")
+	cmd.Env = append(cmd.Env, path, "TMPDIR="+tmp)
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	lines := bufio.NewReader(stderr)
+	line, err := lines.ReadString('\n')
+	work := strings.TrimSpace(line)
+	if err != nil || !filepath.IsAbs(work) {
+		t.Fatalf("Go's work folder = %q, %v", line, err)
+	}
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
+	io.Copy(io.Discard, lines)
+	cmd.Wait()
+	if _, err := os.Stat(work); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the work folder %s is still there: %v", work, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "go-build*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
