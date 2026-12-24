@@ -54,7 +54,7 @@ nullstack is the company starter. A new project begins with the boring parts fin
 
 **Tooling:** golangci-lint, govulncheck, ESLint, Prettier, Vitest, Playwright, npm **(call)**. Tasks run through the `null` command, there is no Makefile **(call)**.
 
-**Database:** PostgreSQL everywhere, also in development and tests. cPanel hosts may offer only an old version (13 was seen), so the code must run on 13 and CI tests both 13 and the current version. Milestone 1 confirms that River and goose work on 13. If River does not, a small jobs table of our own, built on `FOR UPDATE SKIP LOCKED`, replaces it behind the same `platform/jobs` package.
+**Database:** PostgreSQL everywhere, also in development and tests. cPanel hosts may offer only an old version (13 was seen), so the code must run on 13 and CI tests both 13 and the current version. River was tested on 13.23 on 2026-12-24: its migrations, transactional, unique and scheduled jobs all work.
 
 Rules: exact versions, lockfiles committed, npm install scripts disabled, new releases adopted after 7 days except security fixes, one batch update a month. A new runtime dependency needs a decision record.
 
@@ -330,7 +330,7 @@ Not part of the first version. A workflow for push-to-deploy, off by default. It
 
 Each ends with something that runs and is reviewed.
 
-1. **Skeleton.** Template with one module end to end, generated types, test kit, basic mail and jobs, the `null` command with `dev`, `check`, `gen` and `db`, CI on Postgres 13 and current. Confirms River on Postgres 13.
+1. **Skeleton.** Template with one module end to end, generated types, test kit, basic mail and jobs, the `null` command with `dev`, `check`, `gen` and `db`, CI on Postgres 13 and current.
 2. **Deploy.** The server commands of `null`, on cPanel. Daily encrypted backup to S3, migrations, rollback, restore. Tested with a failing migration and under traffic.
 3. **Frontend base.** Tokens, seed components, SearchPicker, layouts, generated index, lint rules, `/dev/ui`.
 4. **Sign-in and users.** Codes, sessions, invitations, roles, access tests, screens.
