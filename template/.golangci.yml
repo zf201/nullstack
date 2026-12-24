@@ -38,6 +38,11 @@ linters:
           deny:
             - pkg: example.com/app
               desc: settings holds only constants, so move this code next to the code that uses the constants
+        sql:
+          files: ["${config-path}/internal/modules/**"]
+          deny:
+            - pkg: database/sql$ # database/sql/driver is for types of columns
+              desc: SQL run through database/sql passes the other rules, so put it in the module's queries.sql, run null gen and call internal/db
         http:
           files:
             - $all
@@ -57,11 +62,18 @@ linters:
         - io.WriteString # output for a person, or a hash, which cannot fail
 
     forbidigo:
+      # Calls are recognised by the declared type. An embedded *pgxpool.Pool, a
+      # type such as "type T pgx.Tx" or a module's own interface with QueryRow
+      # pass unnoticed.
       analyze-types: true # so that any variable name is recognised
       forbid:
         - pkg: ^github\.com/jackc/pgx/v5(/pgxpool|/pgconn)?$
           pattern: ^(pgxpool\.(Pool|Conn|Tx)|pgx\.(Conn|Tx)|pgconn\.PgConn)\.(Query|QueryRow|Exec|ExecParams|SendBatch|CopyFrom)$
-          msg: put the SQL in the module's queries.sql, run null gen and call the generated method of internal/db
+          msg: &sql put the SQL in the module's queries.sql, run null gen and call the generated method of internal/db
+        # What sqlc takes, a pool or a transaction.
+        - pkg: /internal/modules/[^/]+/internal/db$
+          pattern: ^db\.DBTX\.(Query|QueryRow|Exec|SendBatch|CopyFrom)$
+          msg: *sql
 
     gosec:
       excludes:

@@ -90,3 +90,11 @@ func TestEveryLinterStepNamesItsFix(t *testing.T) {
 		}
 	}
 }
+
+// --fix repairs few of the findings, so the line must not promise more.
+func TestGoLintFixSaysWhatItCanDo(t *testing.T) {
+	steps := slices.DeleteFunc(checkSteps(nil), func(s Step) bool { return s.Name != "go lint" })
+	if len(steps) != 1 || !strings.Contains(steps[0].Fix, "what each message above says") || !strings.Contains(steps[0].Fix, "only some") {
+		t.Errorf("fix = %+v, want the messages first, and that --fix repairs only some", steps)
+	}
+}

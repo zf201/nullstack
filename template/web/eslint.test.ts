@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ESLint } from "eslint";
@@ -94,10 +94,17 @@ import { total } from "../lib/money";
 
 export const serve = (order: Order) => total(order);
 `,
-  "src/features/orders/Row.test.tsx": `import { serve } from "../../test/server";
+  "src/features/orders/Row.test.tsx": `import { expect, test } from "vitest";
+import { serve } from "../../test/server";
 import { Row } from "./Row";
 
-export const tested = [serve, Row];
+test("row", () => {
+  expect({ row: { id: "1" }, serve, Row }).toEqual({ row: { id: expect.any(String) }, serve, Row: expect.objectContaining({ name: expect.any(String) }) });
+});
+`,
+  "src/lib/alias.ts": `import { total } from "@/lib/money";
+
+export const aliased = total;
 `,
 
   // Directions of imports.
@@ -110,6 +117,14 @@ export const used = [Row, OrdersPage, App, serve];
 `,
   "src/features/billing/indirect.ts": `export { Row } from "../orders/Row"; // want boundaries/dependencies another feature
 export const later = () => import("../orders/OrderList"); // want boundaries/dependencies another feature
+`,
+  "src/features/billing/extension.ts": `import { Row } from "../orders/Row.js"; // want boundaries/dependencies another feature
+
+export const used = Row;
+`,
+  "src/features/billing/alias.ts": `import { Row } from "@/features/orders/Row"; // want boundaries/dependencies another feature
+
+export const used = Row;
 `,
   "src/layouts/Wrong.tsx": `import type { Order } from "../api"; // want boundaries/dependencies show what they are given
 import { OrderList } from "../features/orders/OrderList"; // want boundaries/dependencies through props
@@ -151,6 +166,12 @@ import { forwardRef } from "preact/compat"; // want no-restricted-imports preact
 export const used: unknown[] = [useState, render, forwardRef];
 `,
 
+  "src/lib/compat.ts": `export const compat = () => import("preact/compat"); // want no-restricted-syntax preact/hooks
+`,
+  "src/components/lazy.ts": `export const card = 1; // want no-restricted-syntax pages, features/<name>, layouts, ui or lib
+export const later = () => import("react-dom/client"); // want no-restricted-syntax preact/hooks
+`,
+
   // Bugs.
   "src/lib/bugs.ts": `export const anything = (value: any) => value as unknown; // want @typescript-eslint/no-explicit-any any
 
@@ -189,6 +210,8 @@ const rules = [
   "@typescript-eslint/no-misused-promises",
   "boundaries/dependencies",
   "jsx-a11y-x/alt-text",
+  "jsx-a11y-x/click-events-have-key-events",
+  "jsx-a11y-x/label-has-associated-control",
   "no-restricted-imports",
   "no-restricted-syntax",
   "react-hooks/exhaustive-deps",
@@ -201,9 +224,15 @@ let results: ESLint.LintResult[];
 beforeAll(async () => {
   project = await realpath(await mkdtemp(path.join(tmpdir(), "eslint-")));
   const web = import.meta.dirname;
-  for (const name of ["eslint.config.js", "tsconfig.json", "package.json"]) {
+  for (const name of ["eslint.config.js", "eslint.resolver.js", "tsconfig.json", "package.json"]) {
     await cp(path.join(web, name), path.join(project, name));
   }
+  // A project may add an alias, which the layer rules have to follow.
+  const tsconfig = path.join(project, "tsconfig.json");
+  const options = '"compilerOptions": {';
+  const original = await readFile(tsconfig, "utf8");
+  expect(original).toContain(options);
+  await writeFile(tsconfig, original.replace(options, `${options} "paths": { "@/*": ["./src/*"] },`));
   await symlink(path.join(web, "node_modules"), path.join(project, "node_modules"));
   for (const [name, content] of Object.entries(samples)) {
     await mkdir(path.dirname(path.join(project, name)), { recursive: true });

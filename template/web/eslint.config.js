@@ -20,6 +20,11 @@ const layers = [
   { category: "tests", pattern: "src/**/*.test.{ts,tsx}" },
 ];
 
+// no-restricted-imports does not see import(). A file has one list of
+// no-restricted-syntax, so every block that sets the rule names all it needs.
+const noReact = "Import from preact or preact/hooks; there is no preact/compat, so choose a library made for Preact.";
+const noLazyReact = { selector: "ImportExpression[source.value=/^(react|react-dom|preact\\u002Fcompat)(\\u002F|$)/]", message: noReact };
+
 const of = (categories) => ({ file: { categories } });
 
 const forbidden = (from, to, message) => ({ from: of(from), disallow: { to: of(to) }, message });
@@ -33,12 +38,17 @@ export default defineConfig(
     rules: { "@typescript-eslint/no-unused-vars": "off" }, // tsc reports them
   },
   {
+    // expect.any and expect.objectContaining are typed as any.
+    files: ["**/*.test.{ts,tsx}"],
+    rules: { "@typescript-eslint/no-unsafe-assignment": "off" },
+  },
+  {
     files: ["src/**/*.{ts,tsx}"],
     plugins: { boundaries, "react-hooks": hooks, "jsx-a11y-x": a11y },
     settings: {
       "boundaries/files": layers,
       "boundaries/root-path": import.meta.dirname,
-      "import/resolver": { node: { extensions: [".ts", ".tsx"] } },
+      "import/resolver": { [`${import.meta.dirname}/eslint.resolver.js`]: { tsconfig: `${import.meta.dirname}/tsconfig.json` } },
       "jsx-a11y-x": { attributes: { for: ["for", "htmlFor"] } }, // Preact takes both
     },
     rules: {
@@ -76,14 +86,10 @@ export default defineConfig(
       "no-restricted-imports": [
         "error",
         {
-          patterns: [
-            {
-              regex: "^(react|react-dom|preact/compat)(/|$)",
-              message: "Import from preact or preact/hooks; there is no preact/compat, so choose a library made for Preact.",
-            },
-          ],
+          patterns: [{ regex: "^(react|react-dom|preact/compat)(/|$)", message: noReact }],
         },
       ],
+      "no-restricted-syntax": ["error", noLazyReact],
     },
   },
   {
@@ -92,6 +98,7 @@ export default defineConfig(
     rules: {
       "no-restricted-syntax": [
         "error",
+        noLazyReact,
         { selector: "Program", message: "This folder is no layer: move the file to pages, features/<name>, layouts, ui or lib." },
       ],
     },

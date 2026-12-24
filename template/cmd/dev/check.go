@@ -26,7 +26,7 @@ func checkSteps(goPackages []string) []Step {
 	return []Step{
 		{Name: "go test", Cmd: append([]string{"go", "test"}, goPackages...)},
 		{Name: "go vet", Cmd: []string{"go", "vet", "./..."}},
-		{Name: "go lint", Cmd: strings.Fields(golangciLint), Fix: golangciLint + " --fix"},
+		{Name: "go lint", Cmd: strings.Fields(golangciLint), Fix: "do what each message above says; only some are repaired by: " + golangciLint + " --fix"},
 		{Name: "gofmt", Run: gofmt},
 		{Name: "web types", Dir: "web", Cmd: []string{"node_modules/.bin/tsc", "--noEmit"}},
 		{Name: "web tests", Dir: "web", Cmd: []string{"node_modules/.bin/vitest", "run"}},

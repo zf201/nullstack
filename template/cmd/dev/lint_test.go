@@ -56,7 +56,15 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// DBTX is what sqlc writes: a pool or a transaction.
+type DBTX interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
 
 func Count(ctx context.Context, tx pgx.Tx) (n int, err error) {
 	err = tx.QueryRow(ctx, "SELECT count(*) FROM orders").Scan(&n)
@@ -170,6 +178,42 @@ func Queries(ctx context.Context, pool *pgxpool.Pool, held *pgxpool.Conn, conn *
 	return rows.Err()
 }
 `,
+	"internal/modules/orders/dbtx.go": `package orders
+
+import (
+	"context"
+
+	"example.com/app/internal/modules/orders/internal/db"
+)
+
+func Direct(ctx context.Context, d db.DBTX) error {
+	var n int
+	if err := d.QueryRow(ctx, "SELECT 1").Scan(&n); err != nil { // want forbidigo queries.sql
+		return err
+	}
+	if _, err := d.Exec(ctx, "SELECT 1"); err != nil { // want forbidigo queries.sql
+		return err
+	}
+	rows, err := d.Query(ctx, "SELECT 1") // want forbidigo queries.sql
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	return rows.Err()
+}
+`,
+	"internal/modules/orders/sql.go": `package orders
+
+import (
+	"database/sql" // want depguard queries.sql
+	"database/sql/driver"
+)
+
+var (
+	_ *sql.DB
+	_ driver.Valuer
+)
+`,
 	"cmd/app/main.go": `package main
 
 import (
@@ -272,6 +316,13 @@ func TestLintersReportWhatTheyShould(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Go keeps the result until a file that this test opened changes. These two
+	// say which version of the linter runs, so that an upgrade runs it again.
+	for _, name := range []string{"tools/go.mod", "tools/go.sum"} {
+		if _, err := os.ReadFile(filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	binary, err := output(t.Context(), root, "go", "tool", "-modfile=tools/go.mod", "-n", "golangci-lint")
 	if err != nil {
