@@ -41,6 +41,19 @@
 -// and empty on the last page.
 +// and empty on the last page. The name repeats the module's, because the API has
 +// one set of type names for all modules.
+=== migrations.sql
+-    status     text NOT NULL CHECK (status IN ('lead', 'active', 'former')),
+-    notes      text NOT NULL DEFAULT '' CHECK (char_length(notes) <= 2000),
+-    version    integer NOT NULL DEFAULT 1,
++CREATE UNIQUE INDEX customers_email_key ON customers (lower(email));
++
++-- +goose Up
++-- The version counts the changes of a customer, so that nobody overwrites one they
++-- have not seen.
++ALTER TABLE customers
++    ADD COLUMN status  text NOT NULL DEFAULT 'lead' CHECK (status IN ('lead', 'active', 'former')),
++    ADD COLUMN notes   text NOT NULL DEFAULT '' CHECK (char_length(notes) <= 2000),
++    ADD COLUMN version integer NOT NULL DEFAULT 1;
 === queries.sql
 -INSERT INTO customers (name, email, status, notes)
 -VALUES (@name, @email, @status, @notes)

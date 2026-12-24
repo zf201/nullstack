@@ -3,6 +3,10 @@
 # with the fields of customers, and compares the two. What may differ is recorded in
 # example.diff: the example has rules of its own.
 #
+# It does not compare the tests, of which the example has more, jobs.go, and the lines
+# in app.go, App.tsx and nav.ts. The fields that customers do not have, and
+# --belongs-to, are only tried by null check in a new project.
+#
 #   .github/compare-example.sh <folder of a project>            fails if something else differs
 #   .github/compare-example.sh <folder of a project> --record   writes example.diff again
 #
@@ -16,11 +20,11 @@ trap 'rm -rf "$work"' EXIT
 # The word is as long as customers, so nothing is aligned or broken differently.
 go run ./cmd/dev make module merchants --fields "name:string email:email status:lead|active|former notes:text?" >/dev/null
 
-# The table of customers grew in two migrations, so it is not compared.
 collect() { # <name of the module> <type>
   mkdir -p "$work/$1"
-  # Tests are not compared, because the example has more of them, and neither are jobs.
   cp internal/modules/"$1"/*.* web/src/features/"$1"/*.* web/src/pages/"$2"*Page.tsx "$work/$1/"
+  # The table of customers grew in two migrations.
+  cat db/migrations/*_"${1%s}"*.sql >"$work/$1/migrations.sql"
   rm -f "$work/$1"/*test* "$work/$1"/jobs.go
   for file in "$work/$1"/*; do
     # The path of the project's Go code is another one in every project.

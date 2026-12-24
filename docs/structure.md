@@ -86,6 +86,26 @@ One rule has no check yet: **a module does not write SQL for the tables of anoth
 
 By hand, copy the layout of `internal/modules/customers`, make its service in `addModules` in `cmd/app/app.go`, and add its jobs and its operations there. A test fails if you forget it. `null gen` finds the `queries.sql` of every module by itself.
 
+## Remove the example
+
+Make your first module, without `--belongs-to customers`, and commit. Then remove the customers, in this order:
+
+1. If other modules belong to customers, remove those or their connection first.
+2. Delete the files of the example:
+
+```sh
+rm -r internal/modules/customers web/src/features/customers web/src/pages/Customer*.tsx
+rm web/src/App.customers.test.tsx cmd/app/customers_test.go db/migrations/*customer*.sql
+```
+
+3. Delete the lines about customers in `cmd/app/app.go`, `web/src/App.tsx` and `web/src/nav.ts`. The address `/` then leads to the first page in `nav.ts`.
+4. `web/src/pages/dev/OrderForm.tsx`, the form shown on the page Components, searches customers. Let it search your module: replace `listCustomers`, and return `id` and `name` of each record. Its test has a customer, too.
+5. Run `null gen`, `null db reset` and `null check`. The reset deletes your local data.
+
+Delete the migrations only as long as no server has run them. After that, write a new one with `DROP TABLE customers`.
+
+`cmd/app/customers_test.go` also tests the commands of the app with the example's job. Keep those tests if you like, with a job and an operation of your own.
+
 ## Use the data of another module
 
 A project belongs to a customer, and a list of projects shows the customer's name. The module `projects` stores the ID, and asks the service of customers for the name. `null make module projects … --belongs-to customers` writes all of this; here is how it works, for when you connect two modules that are there.
