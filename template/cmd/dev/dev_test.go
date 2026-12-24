@@ -169,3 +169,30 @@ func TestConsoleTellsWhenNobodyReads(t *testing.T) {
 		t.Error("a closed output did not stop the command")
 	}
 }
+
+func TestLastWordsOfTheAPIAreShown(t *testing.T) {
+	for name, end := range map[string]func(a *apiServer){
+		"stopped": func(a *apiServer) { a.stop(nil) },
+		"crashed": func(a *apiServer) { <-a.ended(); a.reportEnd() },
+	} {
+		script := "printf 'last words'"
+		if name == "stopped" {
+			script += "; while :; do sleep 0.05; done"
+		}
+		out := &testkit.Buffer{}
+		label := (&console{w: out}).labelled("api")
+		p, err := start(label, "sh", "-c", script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the output", func() bool {
+			label.mu.Lock()
+			defer label.mu.Unlock()
+			return len(label.partial) > 0
+		})
+		end(&apiServer{out: label, process: p, grace: time.Second})
+		if !strings.Contains(out.String(), "api │ last words\n") {
+			t.Errorf("%s: output = %q, want the unfinished line", name, out.String())
+		}
+	}
+}

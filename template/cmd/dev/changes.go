@@ -70,11 +70,11 @@ func findChanges(ctx context.Context) (changes, error) {
 			}
 		}
 		isGo := path.Ext(file) == ".go"
-		if embedded || !isGo && (inWeb || path.Ext(file) == ".md") {
+		if embedded || !isGo && (inWeb || path.Ext(file) == ".md" && !inTestdata(file)) {
 			continue
 		}
 		owner, exact := ownerOf(file, packages)
-		if owner == "" || isGo && !exact && !strings.Contains(file, "/testdata/") {
+		if owner == "" || isGo && !exact && !inTestdata(file) {
 			allGo = true // such as go.mod, or a package that is gone
 			continue
 		}
@@ -86,6 +86,10 @@ func findChanges(ctx context.Context) (changes, error) {
 		c.packages = affectedBy(direct, packages)
 	}
 	return c, nil
+}
+
+func inTestdata(file string) bool {
+	return slices.Contains(strings.Split(file, "/"), "testdata")
 }
 
 // goPackage is a part of what go list prints.

@@ -162,10 +162,8 @@ func dbShell(ctx context.Context, t *tool, _ []string) error {
 		return err
 	}
 	if path, err := exec.LookPath("psql"); err == nil {
-		// Not as arguments, which other users of the computer can see.
-		env := append(os.Environ(), "PGHOST="+local.Host, "PGPORT="+local.Port, "PGUSER="+local.User,
-			"PGPASSWORD="+local.Password, "PGDATABASE="+local.Name)
-		return syscall.Exec(path, []string{"psql"}, env)
+		// The password is not an argument, which other users of the computer can see.
+		return syscall.Exec(path, []string{"psql"}, shellEnvironment(os.Environ(), local))
 	}
 
 	docker, err := exec.LookPath("docker")
@@ -185,4 +183,20 @@ func dbShell(ctx context.Context, t *tool, _ []string) error {
 	}
 	args = append(args, "postgres", "psql", "--username", local.User, "--dbname", local.Name)
 	return syscall.Exec(docker, args, os.Environ())
+}
+
+// shellEnvironment leads psql to the database that was checked, and to no other.
+// All inherited PG variables go, because some win over PGHOST: PGHOSTADDR and
+// PGSERVICE.
+func shellEnvironment(inherited []string, local db.Local) []string {
+	env := slices.DeleteFunc(slices.Clone(inherited), func(entry string) bool { return strings.HasPrefix(entry, "PG") })
+	for _, v := range [][2]string{
+		{"PGHOST", local.Host}, {"PGPORT", local.Port}, {"PGUSER", local.User},
+		{"PGPASSWORD", local.Password}, {"PGDATABASE", local.Name}, {"PGSSLMODE", local.SSLMode},
+	} {
+		if v[1] != "" {
+			env = append(env, v[0]+"="+v[1])
+		}
+	}
+	return env
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,31 @@ const (
 	// slowAfter is when a command says that it still works.
 	slowAfter = 20 * time.Second
 )
+
+// fixable is an error that knows which command repairs it.
+type fixable struct {
+	error
+	fix string
+}
+
+// panicked is the error of a check that broke down itself.
+type panicked struct {
+	value any
+	stack []byte
+}
+
+func (p panicked) Error() string { return fmt.Sprintf("panic: %v\n%s", p.value, p.stack) }
+
+// recovered runs f and turns a panic into an error, so that the command still
+// stops its other programs and removes its temporary files.
+func recovered(f func() error) (err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			err = panicked{value, debug.Stack()}
+		}
+	}()
+	return f()
+}
 
 // RunSteps runs the steps, several at a time, and returns how many failed. It
 // writes one line for each step that passes. For the others it ends with their
@@ -88,7 +114,7 @@ func (s Step) run(ctx context.Context) (out string, err error) {
 	}
 	var buf bytes.Buffer
 	if s.Run != nil {
-		err = s.Run(ctx, &buf)
+		err = recovered(func() error { return s.Run(ctx, &buf) })
 	} else {
 		cmd := newCommand(ctx, s.Dir, s.Cmd...)
 		cmd.Stdout, cmd.Stderr = &buf, &buf
@@ -107,8 +133,12 @@ func (s Step) explain(w io.Writer, out string, err error) string {
 		text += paint(w, faint, "$ "+line) + "\n"
 	}
 	text += endLine(out) + endLine(err.Error())
-	if s.Fix != "" {
-		text += paint(w, amber, "fix: "+s.Fix) + "\n"
+	fix := s.Fix
+	if own, ok := errors.AsType[fixable](err); ok {
+		fix = own.fix
+	}
+	if fix != "" {
+		text += paint(w, amber, "fix: "+fix) + "\n"
 	}
 	return text
 }

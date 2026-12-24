@@ -1,11 +1,15 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
+	"os"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -16,14 +20,33 @@ import (
 // Local is a database on this computer.
 type Local struct {
 	Host, Port, User, Password, Name string
+	SSLMode                          string // empty if not set
 }
+
+var errIncomplete = errors.New("the database address must name the host and the database, as in postgres://user:password@127.0.0.1:5432/name")
 
 // ParseLocal refuses every address that is not on this computer. The commands
 // for development use it before they change or delete anything.
-func ParseLocal(url string) (Local, error) {
-	config, err := pgconn.ParseConfig(url)
+func ParseLocal(address string) (Local, error) {
+	u, err := url.Parse(address)
 	if err != nil {
 		return Local{}, errInvalidURL
+	}
+	// pgx fills in what is missing from PGHOST, PGDATABASE and the like, which
+	// may lead to the database of another project.
+	query := u.Query()
+	host := cmp.Or(query.Get("host"), u.Hostname())
+	name := cmp.Or(query.Get("dbname"), query.Get("database"), strings.Trim(u.Path, "/"))
+	if u.Scheme != "postgres" && u.Scheme != "postgresql" || host == "" || name == "" {
+		return Local{}, errIncomplete
+	}
+	config, err := pgconn.ParseConfig(address)
+	if err != nil {
+		return Local{}, errors.New("the database address is not valid, or a PG variable in the environment is not, such as PGSERVICE")
+	}
+	first, _, _ := strings.Cut(host, ",")
+	if config.Host != first || config.Database != name {
+		return Local{}, errIncomplete // such as an empty option after a full address
 	}
 	// An address can name several servers, also in its options.
 	hosts := []string{config.Host}
@@ -31,7 +54,7 @@ func ParseLocal(url string) (Local, error) {
 		hosts = append(hosts, f.Host)
 	}
 	for _, host := range hosts {
-		if ip := net.ParseIP(host); host != "localhost" && !ip.IsLoopback() {
+		if ip := net.ParseIP(host); !strings.EqualFold(host, "localhost") && !ip.IsLoopback() {
 			return Local{}, fmt.Errorf("this only works on a local database, not on %s", host)
 		}
 	}
@@ -41,22 +64,23 @@ func ParseLocal(url string) (Local, error) {
 		User:     config.User,
 		Password: config.Password,
 		Name:     config.Database,
+		SSLMode:  cmp.Or(query.Get("sslmode"), os.Getenv("PGSSLMODE")), // as pgx reads it
 	}, nil
 }
 
-// Recreate drops the local database at url, with everything in it, and creates it
-// again without tables. Clients that are connected to it are cut off.
-func Recreate(ctx context.Context, url string) error {
-	local, err := ParseLocal(url)
+// Recreate drops the local database at address, with everything in it, and
+// creates it again without tables. Clients that are connected to it are cut off.
+func Recreate(ctx context.Context, address string) error {
+	local, err := ParseLocal(address)
 	if err != nil {
 		return err
 	}
 	// Postgres cannot drop the database one is connected to.
 	const maintenance = "postgres"
-	if local.Name == maintenance || local.Name == "" {
-		return errors.New("the database address must name the app's own database")
+	if local.Name == maintenance {
+		return errors.New("the database address must name the app's own database, not " + maintenance)
 	}
-	config, err := pgx.ParseConfig(url)
+	config, err := pgx.ParseConfig(address)
 	if err != nil {
 		return errInvalidURL
 	}
