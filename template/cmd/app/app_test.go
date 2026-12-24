@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/platform/config"
+	"example.com/app/internal/platform/httpx"
 	"example.com/app/internal/platform/mail"
 	"example.com/app/internal/platform/testkit"
 	"example.com/app/internal/settings"
@@ -594,6 +595,23 @@ func TestRunOpenAPI(t *testing.T) {
 	}
 	if _, err := os.Stat(logFile); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("openapi touched the log file: %v", err)
+	}
+}
+
+// Everyone on the internet may call these. An operation belongs here only if that is
+// what it is for, such as signing in.
+var publicOperations = []string{}
+
+func TestOnlyTheseOperationsArePublic(t *testing.T) {
+	var public []string
+	for _, o := range describedAPI().Operations() {
+		if o.Access == httpx.Public() {
+			public = append(public, o.ID)
+		}
+	}
+	slices.Sort(public)
+	if want := slices.Sorted(slices.Values(publicOperations)); !slices.Equal(public, want) {
+		t.Errorf("public operations = %q, want %q: use httpx.SignedIn(), or add it to publicOperations if everyone may call it", public, want)
 	}
 }
 

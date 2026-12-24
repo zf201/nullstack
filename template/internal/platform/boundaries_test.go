@@ -9,10 +9,12 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,6 +127,59 @@ func init() { orders.RegisterJobs() }
 	}
 }
 
+func TestJobsHoldNoText(t *testing.T) {
+	problems, err := jobsWithText("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+}
+
+func TestJobWithTextIsReported(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"internal/modules/orders/jobs.go": `package orders
+
+type paidJob struct {
+	OrderID, UserID uuid.UUID
+	Lines           []uuid.UUID
+	Attempt         int
+	At              time.Time
+}
+
+func (paidJob) Kind() string { return "orders.paid" }
+
+func (*sentJob) Kind() string { return "orders.sent" }
+
+type notAJob struct{ Name string }
+`,
+		"internal/modules/orders/orders.go": `package orders
+
+type sentJob struct {
+	OrderID uuid.UUID
+	Email   string
+	Order
+}
+
+type Order struct{ Name string }
+`,
+	})
+	problems, err := jobsWithText(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const advice = ", but a job may hold only IDs, numbers and times, because it stays in the database and its backups: read the rest when it runs"
+	want := []string{
+		"internal/modules/orders: sentJob holds Email string" + advice,
+		"internal/modules/orders: sentJob holds Order" + advice,
+	}
+	if !slices.Equal(problems, want) {
+		t.Errorf("problems = %q, want %q", problems, want)
+	}
+}
+
 func writeProject(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for name, content := range files {
@@ -192,6 +247,58 @@ func unconnected(root string) (problems []string, err error) {
 		})
 		if err != nil {
 			return nil, err
+		}
+	}
+	return problems, nil
+}
+
+// harmless are the types of the fields that a job may have.
+var harmless = regexp.MustCompile(`^(\[\]|\*)?(uuid\.UUID|time\.Time|bool|u?int(8|16|32|64)?)$`)
+
+// jobsWithText returns the fields of jobs, which are the structs with a method Kind,
+// that could hold personal data.
+func jobsWithText(root string) (problems []string, err error) {
+	dirs, err := filepath.Glob(filepath.Join(root, "internal", "modules", "*"))
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range dirs {
+		var jobs []string
+		structs := map[string]*ast.StructType{}
+		err := parseGo(dir, func(file *ast.File) {
+			ast.Inspect(file, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.FuncDecl:
+					if n.Recv != nil && n.Name.Name == "Kind" {
+						jobs = append(jobs, strings.TrimPrefix(types.ExprString(n.Recv.List[0].Type), "*"))
+					}
+				case *ast.TypeSpec:
+					if s, ok := n.Type.(*ast.StructType); ok {
+						structs[n.Name.Name] = s
+					}
+				}
+				return true
+			})
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, job := range jobs {
+			if structs[job] == nil {
+				continue
+			}
+			for _, field := range structs[job].Fields.List {
+				kind := types.ExprString(field.Type)
+				if harmless.MatchString(kind) {
+					continue
+				}
+				names := []string{}
+				for _, name := range field.Names {
+					names = append(names, name.Name+" ")
+				}
+				problems = append(problems, fmt.Sprintf("internal/modules/%s: %s holds %s%s, but a job may hold only IDs, numbers and times, because it stays in the database and its backups: read the rest when it runs",
+					filepath.Base(dir), job, strings.Join(names, ""), kind))
+			}
 		}
 	}
 	return problems, nil
