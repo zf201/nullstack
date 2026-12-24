@@ -128,7 +128,7 @@ func TestAllowedOriginsReachTheAPI(t *testing.T) {
 }
 
 func TestRunRejectsUnknownCommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run", "a", "extra"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run", "a", "extra"}, {"backup", "extra"}} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), args, &bytes.Buffer{}, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "serve") {
@@ -571,6 +571,7 @@ func setEnv(t *testing.T, name, value string) {
 		"SMTP_URL":     "",
 		"LOG_FILE":     "",
 		"CACHE_URL":    "",
+		"BACKUP":       "off",
 		name:           value,
 	} {
 		t.Setenv(k, v)

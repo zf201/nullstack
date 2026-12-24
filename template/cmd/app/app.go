@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/modules/customers"
+	"example.com/app/internal/platform/backup"
 	"example.com/app/internal/platform/cache"
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/db"
@@ -58,6 +59,9 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache 
 		return nil, nil, err
 	}
 	cache.RegisterJobs(jobClient, appCache)
+	if cfg.Backup != nil {
+		backup.RegisterJobs(jobClient, backup.New(*cfg.Backup, cfg.DatabaseURL, version), sender, l)
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
@@ -106,6 +110,7 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) (err error) {
 	app.cache.Check(ctx)
 	warnPending(ctx, app.pool, l)
 	if withJobs {
+		warnBackup(ctx, cfg, l)
 		if err := app.jobs.Start(ctx); err != nil {
 			listener.Close()
 			return err

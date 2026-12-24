@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"example.com/app/internal/platform/backup"
 	"example.com/app/internal/platform/cache"
 )
 
@@ -30,6 +31,8 @@ type Config struct {
 	LogFile string
 
 	CacheURL string // memory, postgres, or a redis:// or rediss:// address
+
+	Backup *backup.Config // nil if backups are off
 }
 
 // invalid is what is wrong with one setting.
@@ -122,6 +125,8 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := cache.CheckURL(c.CacheURL); err != nil {
 		problem("CACHE_URL", "CACHE_URL "+err.Error())
 	}
+
+	c.Backup = loadBackup(getenv, c.Env == "production", problem)
 
 	if len(problems) > 0 {
 		return Config{}, errors.Join(problems...)
