@@ -79,6 +79,9 @@ func Register[I, O any](a *API, access Access, op huma.Operation, h func(context
 		if answer := expected(err); answer != nil {
 			return nil, answer
 		}
+		if abandoned(ctx, err) {
+			panic(http.ErrAbortHandler) // ends the request without an answer
+		}
 		requestLog(ctx).Error("unexpected error", "error", err)
 		return nil, newProblem(http.StatusInternalServerError, "")
 	})

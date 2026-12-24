@@ -7,6 +7,7 @@ import (
 
 func valid(overrides map[string]string) func(string) string {
 	env := map[string]string{
+		"ENV":          "development",
 		"DATABASE_URL": "postgres://app:app@127.0.0.1:55432/app",
 		"BASE_URL":     "https://app.example.com",
 		"MAIL_FROM":    "app@example.com",
@@ -45,7 +46,7 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadReportsEveryProblem(t *testing.T) {
 	_, err := Load(func(string) string { return "" })
-	for _, name := range []string{"DATABASE_URL", "BASE_URL", "MAIL_FROM"} {
+	for _, name := range []string{"ENV must be development, test or production", "DATABASE_URL", "BASE_URL", "MAIL_FROM"} {
 		wantError(t, err, name)
 	}
 }
@@ -65,9 +66,11 @@ func TestLoadNeedsSMTPOnlyInProduction(t *testing.T) {
 }
 
 func TestLoadRejectsBadEnvAndPort(t *testing.T) {
-	_, err := Load(valid(map[string]string{"ENV": "prod", "PORT": "70000"}))
-	wantError(t, err, "ENV")
-	wantError(t, err, "PORT")
+	for _, env := range []string{"", "prod", "Development"} {
+		_, err := Load(valid(map[string]string{"ENV": env, "PORT": "70000"}))
+		wantError(t, err, "ENV must be development, test or production")
+		wantError(t, err, "PORT")
+	}
 }
 
 func TestLoadNeverPrintsValues(t *testing.T) {

@@ -3,6 +3,8 @@ package httpx_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -159,4 +161,71 @@ func TestServerSurvivesPanics(t *testing.T) {
 			t.Errorf("log lacks %q: %s", want, logged)
 		}
 	}
+}
+
+func TestAbandonedRequest(t *testing.T) {
+	gone := func(ctx context.Context) error { return fmt.Errorf("list things: %w", ctx.Err()) }
+	broken := func(context.Context) error { return errors.New("broken") }
+	for name, c := range map[string]struct {
+		auth, handler func(context.Context) error
+		unexpected    bool
+	}{
+		"handler gives up":       {nil, gone, false},
+		"authenticator gives up": {gone, nil, false},
+		"handler fails":          {nil, broken, true},
+		"authenticator fails":    {broken, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, abandon := context.WithCancel(context.Background())
+			defer abandon()
+			// waitUntilGone leaves the request and returns once the server knows.
+			waitUntilGone := func(server context.Context) {
+				abandon()
+				<-server.Done()
+			}
+			auth := authFunc(func(server context.Context) error {
+				if c.auth == nil {
+					return nil
+				}
+				waitUntilGone(server)
+				return c.auth(server)
+			})
+			api, h, logged := newAPI(auth)
+			httpx.Register(api, httpx.Public(), operation("GET", "/api/things"),
+				func(server context.Context, _ *struct{}) (*struct{}, error) {
+					waitUntilGone(server)
+					return nil, c.handler(server)
+				})
+			server := httptest.NewServer(h)
+			defer server.Close()
+
+			r, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/api/things", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res, err := http.DefaultClient.Do(r); err == nil {
+				res.Body.Close()
+				t.Fatalf("status = %d, want an abandoned request", res.StatusCode)
+			}
+			server.Close() // waits for the log lines
+
+			if got := strings.Contains(logged.String(), `"level":"ERROR"`); got != c.unexpected {
+				t.Errorf("logged as an error = %t, want %t: %s", got, c.unexpected, logged)
+			}
+			if got := strings.Contains(logged.String(), `"status":499`); got == c.unexpected {
+				t.Errorf("logged with 499 = %t, want %t: %s", got, !c.unexpected, logged)
+			}
+		})
+	}
+}
+
+// authFunc signs nobody in, and fails with the error of the function.
+type authFunc func(context.Context) error
+
+func (f authFunc) User(r *http.Request) (*httpx.User, error) { return nil, f(r.Context()) }
+
+func TestCancelledWorkOfALiveRequestIsUnexpected(t *testing.T) {
+	api, h, logged := newAPI(testkit.Authenticator{})
+	httpx.Register(api, httpx.Public(), operation("GET", "/api/things"), failing(fmt.Errorf("list things: %w", context.Canceled)))
+	assertHiddenAndLogged(t, testkit.Client(t, h).Get("/api/things"), logged, "context canceled")
 }

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,29 @@ func TestRunServeExitsZeroWhenCancelled(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("serve did not stop")
+	}
+}
+
+func TestRunServeNeedsEnv(t *testing.T) {
+	for name, clear := range map[string]func(){
+		"unset": func() { os.Unsetenv("ENV") },
+		"empty": func() { os.Setenv("ENV", "") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			setEnv(t, "PORT", "18081")
+			clear() // setEnv restores it after the test
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+
+			var stdout, stderr bytes.Buffer
+			code := run(ctx, []string{"serve"}, &stdout, &stderr)
+			if code != 1 || !strings.Contains(stderr.String(), "ENV must be") {
+				t.Errorf("run = %d, %q; want 1 and the reason", code, stderr.String())
+			}
+			if stdout.Len() > 0 {
+				t.Errorf("the server started: %s", stdout.String())
+			}
+		})
 	}
 }
 

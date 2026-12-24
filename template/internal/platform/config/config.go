@@ -40,8 +40,6 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	switch c.Env {
-	case "":
-		c.Env = "development"
 	case "development", "test":
 	case "production":
 		required("SMTP_URL")
@@ -49,6 +47,8 @@ func Load(getenv func(string) string) (Config, error) {
 			problem("BASE_URL must start with https:// in production")
 		}
 	default:
+		// No default: development signs everyone in, so a server that lacks the
+		// setting must not start.
 		problem("ENV must be development, test or production")
 	}
 

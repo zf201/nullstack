@@ -95,6 +95,8 @@ func (a *API) require(access Access) func(huma.Context, func(huma.Context)) {
 		r, w := humago.Unwrap(ctx)
 		user, err := a.auth.User(r)
 		switch {
+		case abandoned(r.Context(), err):
+			panic(http.ErrAbortHandler) // ends the request without an answer
 		case err != nil:
 			requestLog(r.Context()).Error("cannot tell who is signed in", "error", err)
 			writeProblem(w, newProblem(http.StatusInternalServerError, ""))

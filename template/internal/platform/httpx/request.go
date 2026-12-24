@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,10 @@ import (
 
 	"github.com/google/uuid"
 )
+
+// statusAbandoned is only for the log: nobody is left to receive an answer. It is
+// the number nginx uses.
+const statusAbandoned = 499
 
 type logKey struct{}
 
@@ -33,7 +38,11 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	// The pattern, because the path and the query can hold personal data.
 	_, route, _ := strings.Cut(pattern, " ")
 	defer func() {
-		l.Info("request", "method", r.Method, "route", route, "status", answer.status, "durationMs", time.Since(start).Milliseconds())
+		status := answer.status
+		if status == 0 && r.Context().Err() != nil {
+			status = statusAbandoned
+		}
+		l.Info("request", "method", r.Method, "route", route, "status", status, "durationMs", time.Since(start).Milliseconds())
 	}()
 	defer recoverPanic(answer, l)
 
@@ -48,6 +57,12 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.routes.ServeHTTP(answer, r)
+}
+
+// abandoned reports whether err only says that the client has gone away. Work
+// that was cancelled while the client still waits is a real error.
+func abandoned(ctx context.Context, err error) bool {
+	return errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled)
 }
 
 // recoverPanic is deferred, and turns a panic into a logged 500.
