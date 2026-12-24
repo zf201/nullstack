@@ -20,16 +20,19 @@ import (
 // notes only say what is left to do. files are what belongs in the commit, and
 // parent is where the project will be.
 func firstCommit(ctx context.Context, dir, parent string, files []string, o Options) (notes []string) {
-	// What the user ignores everywhere, such as dist or .env*, can be a part of the
-	// project that a clone does not work without.
-	const add = "git -c core.excludesFile=/dev/null add ."
 	message := fmt.Sprintf("Start %s from nullstack %s", o.Name, o.Version)
-	commit := fmt.Sprintf("git commit -m %q", message)
+	// The user reads these commands above the project, maybe in a repository with
+	// other work in it, so each one names the project's folder.
+	commit := fmt.Sprintf("git -C %s commit -m %q", o.Name, message)
+	// What the user or the repository around ignores, such as dist or .env*, can be
+	// a part of the project that a clone does not work without. .env itself stays
+	// out, because the project ignores it.
+	add := fmt.Sprintf("git -C %[1]s -c core.excludesFile=/dev/null add . && git -C %[1]s add --force .env.example web/dist/.gitkeep", o.Name)
 	if repository := repositoryAround(parent); repository != "" {
-		return []string{fmt.Sprintf("It is inside the git repository %s, so it has none of its own, and is not committed yet. Then: %s && %s", repository, add, commit)}
+		return []string{fmt.Sprintf("It is inside the git repository %s, so it has none of its own, and is not committed yet. Then: %s && %s -- .", repository, add, commit)}
 	}
 	if _, err := exec.LookPath("git"); err != nil {
-		return []string{"There is no first commit, because git is not installed: https://git-scm.com/downloads. Then: git init && " + add + " && " + commit}
+		return []string{"There is no first commit, because git is not installed: https://git-scm.com/downloads. Then: git init " + o.Name + " && " + add + " && " + commit}
 	}
 	if _, err := git(ctx, dir, "init", "--quiet"); err != nil {
 		return []string{fmt.Sprintf("There is no git repository: %v", err)}
