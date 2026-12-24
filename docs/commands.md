@@ -293,6 +293,52 @@ null job run
 null job run customers.created
 ```
 
+### `null backup keygen`
+
+Makes the key pair for the [backups](backups.md). It saves the private key in a file outside the project that only you can read, and prints the public one for the server. The first time, it also puts empty lines for the access to the bucket into that file.
+
+**If you lose the private key, you lose the backups.** Copy the file to two safe places.
+
+| Flag | Meaning |
+|---|---|
+| `--replace` | make a new key, and keep the old one in the file for the backups there are; without it, the command refuses if there is a key |
+
+### `null backup list`
+
+Lists the backups in the bucket, the newest first, with size and age. It fails if the newest is older than 48 hours.
+
+### `null backup verify`
+
+Restores the newest backup, or the one that you name, into a database of its own on your computer, lists the tables with their rows, and deletes the database. It fails if the backup cannot be read, is not from this app, or has rows that should not be in it, and also if the newest is older than 48 hours.
+
+```sh
+null backup verify
+```
+
+### `null backup restore`
+
+Loads a backup into the database of `DATABASE_URL`, which has to be on your computer.
+
+```sh
+null backup restore daily/shop-20270131T030000Z-v1.4.0.dump.age --into look_inside
+```
+
+If the database has tables, you have to type its name first, which only works at a terminal. It is replaced only after the backup is restored completely, so a wrong key or a damaged file changes nothing. Stop `null dev` before you replace its database.
+
+| Flag | Meaning |
+|---|---|
+| `--into <database>` | another database of the same server; it is made if there is none |
+
+### `null backup rules`
+
+Shows after how many days the bucket deletes backups. It fails if that is not what `internal/settings/settings.go` says.
+
+| Flag | Meaning |
+|---|---|
+| `--set` | set the rules; it refuses if the bucket has rules that are not from here |
+
+It needs a key that may [read and change the rules](backups.md#set-it-up). The key of the app must not.
+
 ## The app itself
 
 The binary of a project has its own commands. While you develop, the commands above call them for you. To build and start it by hand, in the project's main folder:
@@ -321,6 +367,14 @@ Applies the migrations that the database does not have yet.
 | Flag | Meaning |
 |---|---|
 | `--status` | only list them |
+
+### `app backup`
+
+Makes a [backup](backups.md) now, into the folder `other/`, and prints its name. It uses the settings of the app.
+
+| Flag | Meaning |
+|---|---|
+| `--status` | only show the last good backup and its age; it fails if there is none, or if it is older than 48 hours |
 
 ### `app job`
 

@@ -18,8 +18,7 @@ If `null` is not installed, `go run ./cmd/dev check` is `null check`, and so on.
 | `null db reset` | to start over, after stopping `null dev`; deletes all local data, so without a terminal it needs `--yes` |
 | `null db shell` | to look into the database: `echo 'SELECT 1' \| null db shell` |
 | `null job run <kind>` | to run a job now; without a kind it lists them |
-| `null routes` | to see the API |
-| `null about --json` | to see versions, settings that are set, and pending migrations |
+| `null routes`, `null about --json` | to see the API; versions, which settings are set, pending migrations |
 | `null doctor` | when something does not work here; it says how to repair it |
 
 The linters guard the layers below; each finding says what to do. One Go test:
@@ -111,6 +110,7 @@ A new module: commit, then `null make module projects --fields "title:string due
 - During a deploy the old version of the app runs on the new tables. So add first, and
   remove or rename in a later release. A new required column needs a default.
 - A migration runs once, in a transaction. Never edit one that was applied: add another.
+- Rows that must not be in a backup: `settings.BackupWithoutRows`. Files are in none.
 
 ## Web
 

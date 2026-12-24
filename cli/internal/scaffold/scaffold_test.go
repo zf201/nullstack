@@ -153,6 +153,7 @@ var leftover = regexp.MustCompile(`(?i)null[^a-z0-9]?app|example\.com/app\b|\b(5
 // Where the word nullstack is right in a project.
 var ofNullstack = map[string][]string{
 	"compose.yaml":             {`name: "nullstack-demo-shop-`},
+	"cmd/dev/backup.go":        {`projectID = "nullstack-demo-shop-`},
 	"cmd/dev/packages.go":      {`"User-Agent", "nullstack"`},
 	"cmd/dev/packages_test.go": {`User-Agent`},
 	"README.md":                {`github.com/zf201/nullstack/`},

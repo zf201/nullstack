@@ -48,6 +48,46 @@ The mail server. Required in production only; without it, mail is printed.
 - `smtp://user:password@host:587` switches to TLS with STARTTLS. Only a mail server on the same machine, such as `smtp://localhost:25`, is used without TLS.
 - `smtps://user:password@host:465` uses TLS from the start.
 
+## Backups
+
+Production needs these, or `BACKUP=off`. On your computer leave them empty, and there are none. As soon as one is set, all but `BACKUP_PG_DUMP` are required. [Backups](backups.md) shows how to get the values.
+
+### `BACKUP`
+
+`off` switches the backups off. Otherwise leave it empty. In production the log then warns at each start.
+
+### `BACKUP_ENDPOINT`
+
+The address of the storage, such as `https://s3.eu-1.example.com`. The name of the bucket goes into the path of each request. If the provider wants it in the name of the host, write it there: `https://my-bucket.s3.eu-1.example.com`.
+
+### `BACKUP_REGION`
+
+The region that the provider names, such as `eu-1`. It is part of the signature, so it must be right.
+
+### `BACKUP_BUCKET`
+
+The name of the bucket. Each app has its own.
+
+### `BACKUP_ACCESS_KEY`
+
+The name of the app's key for the bucket. It should be allowed to [add and read, but not to delete](backups.md#set-it-up).
+
+### `BACKUP_SECRET_KEY`
+
+The secret of that key.
+
+### `BACKUP_PUBLIC_KEY`
+
+The public key that [`null backup keygen`](commands.md#null-backup-keygen) printed. It starts with `age1pq1` and has about 2000 characters. The app refuses to start if it finds the private key here.
+
+### `BACKUP_PG_DUMP`
+
+The path of `pg_dump`, such as `/usr/lib/postgresql/19/bin/pg_dump`. Default: the one in `PATH`. It must not be older than the database server.
+
+### `ALERT_EMAIL`
+
+Who gets a mail when a backup fails for good, or when the last good one is older than 48 hours.
+
 ## Optional
 
 ### `PORT`
@@ -76,6 +116,9 @@ The tests read these from the environment, not from `.env`:
 
 - `TEST_DATABASE_URL`: another Postgres server for the tests. Default: the one of `compose.yaml`. Each test makes its own database there, and removes it.
 - `TEST_REDIS_URL`: a Redis. Without it, the tests that need one are skipped.
+- `TEST_S3_URL`: an empty bucket on an S3-compatible server, such as `http://access:secret@127.0.0.1:9000/test`. Without it, the tests of the storage only use an imitation.
+
+The tests of the backups need `pg_dump` and `pg_restore` in the version of the test server: in `PATH`, or in its Docker container.
 
 ## Constants in settings.go
 
@@ -89,6 +132,9 @@ The tests read these from the environment, not from `.env`:
 | Jobs | how many run at a time and for how long, and how long finished ones are kept |
 | Cache | limits in memory, time to wait, how often to clean up |
 | Mail | how long sending may take |
+| Backups | the name, when they are made and checked, how long one may take, how long they are kept |
+| Tables without rows in a backup | what a backup leaves out |
+| Storage | how much is in memory during an upload, how long a request may take |
 | Log file | size, and number of files |
 | Lists | entries on a page |
 | Other addresses | from where the browser may load scripts, styles, fonts and images |

@@ -33,6 +33,7 @@ Status: early. There is no sign-in and no deployment yet. In development everyon
 - [The web app](https://raw.githubusercontent.com/zf201/nullstack/main/docs/frontend.md): to make a page or a form from the components that exist, or change the look
 - [Jobs and mail](https://raw.githubusercontent.com/zf201/nullstack/main/docs/jobs-and-mail.md): to do work in the background, at regular times, or by mail
 - [Cache](https://raw.githubusercontent.com/zf201/nullstack/main/docs/cache.md): to keep a slow result in Postgres, memory or Redis
+- [Backups](https://raw.githubusercontent.com/zf201/nullstack/main/docs/backups.md): to set up daily encrypted backups, test a restore, or get data back after a loss
 - [Logs](https://raw.githubusercontent.com/zf201/nullstack/main/docs/logs.md): to find out what the app did, or to write to its log
 - [Security](https://raw.githubusercontent.com/zf201/nullstack/main/docs/security.md): to see what is protected, what is missing, and how to report a problem
 

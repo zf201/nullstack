@@ -372,7 +372,7 @@ func agreed(answer, name string) error {
 }
 
 // ruleID starts the names of the rules that null backup sets.
-const ruleID = "nullstack-backup-"
+const ruleID = "backup-"
 
 func wantedRules() (rules []s3.Rule) {
 	for _, r := range []struct {
