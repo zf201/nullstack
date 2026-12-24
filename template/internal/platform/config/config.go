@@ -3,11 +3,10 @@ package config
 
 import (
 	"cmp"
+	"encoding/base64"
 	"errors"
 	"fmt"
-	"net"
 	"net/mail"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,6 +23,8 @@ type Config struct {
 	SMTPURL     string
 	MailFrom    string
 	Port        int
+	// AppKey is the secret for the hashes that only this app can make.
+	AppKey []byte
 	// AllowedOrigins are the other sites that may call the API from a browser, in
 	// the form in which browsers send them.
 	AllowedOrigins []string
@@ -76,21 +77,24 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	switch c.Env {
-	case "development":
-		if c.BaseURL != "" && !onThisComputer(c.BaseURL) {
-			problem("BASE_URL", "ENV=development signs everyone in without a password, so BASE_URL must be on this computer, "+
-				"such as http://127.0.0.1:8080; a server needs ENV=production")
-		}
-	case "test":
+	case "development", "test":
 	case "production":
 		required("SMTP_URL")
 		if c.BaseURL != "" && !strings.HasPrefix(c.BaseURL, "https://") {
 			problem("BASE_URL", "BASE_URL must start with https:// in production")
 		}
 	default:
-		// No default: development signs everyone in, so a server that lacks the
-		// setting must not start.
+		// No default: a server that lacks the setting must not start with the checks
+		// of development, which are fewer.
 		problem("ENV", "ENV must be development, test or production")
+	}
+
+	if v := required("APP_KEY"); v != "" {
+		key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(v))
+		if err != nil || len(key) < 32 {
+			problem("APP_KEY", "APP_KEY must be at least 32 random bytes in base64; make one with: openssl rand -base64 32")
+		}
+		c.AppKey = key
 	}
 
 	if c.MailFrom != "" {
@@ -134,17 +138,8 @@ func Load(getenv func(string) string) (Config, error) {
 	return c, nil
 }
 
-func onThisComputer(address string) bool {
-	u, err := url.Parse(address)
-	return err == nil && IsLocalHost(u.Host)
-}
-
-// IsLocalHost reports whether host, with or without a port, always means the
-// computer that asks: localhost, a name under it, or a loopback address.
-func IsLocalHost(host string) bool {
-	name := strings.ToLower((&url.URL{Host: host}).Hostname())
-	return name == "localhost" || strings.HasSuffix(name, ".localhost") || net.ParseIP(name).IsLoopback()
-}
+// HTTPS reports whether people reach the app over https.
+func (c Config) HTTPS() bool { return strings.HasPrefix(strings.ToLower(c.BaseURL), "https://") }
 
 // originPattern holds a scheme, a host name or IPv6 address, and maybe a port.
 // Browsers send international names in their ASCII form, so only that can match.

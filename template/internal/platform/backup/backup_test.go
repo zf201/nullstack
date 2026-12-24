@@ -323,3 +323,17 @@ func TestTablesWithoutRowsExist(t *testing.T) {
 		t.Errorf("%s, which has no rows in a backup, so the backup could not be restored: leave out the rows of both or of none", reference)
 	}
 }
+
+// A column such as token_hash or code_hash lets somebody in, or did.
+func TestTablesWithSecretsHaveNoRows(t *testing.T) {
+	t.Parallel()
+	rows, _ := testkit.Database(t).Query(t.Context(), `SELECT DISTINCT table_name::text FROM information_schema.columns
+		WHERE table_schema = 'public' AND column_name LIKE '%\_hash' AND table_name <> ALL($1)`, settings.BackupWithoutRows)
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		t.Errorf("%s seems to hold secrets, and its rows are in the backups: add it to settings.BackupWithoutRows", table)
+	}
+}

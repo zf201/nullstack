@@ -49,6 +49,7 @@ function Other() {
   return <h1>Other</h1>;
 }
 
+const signOut = vi.fn();
 const scrollTo = vi.spyOn(window, "scrollTo");
 const address = () => location.pathname + location.search + location.hash;
 let entries: number;
@@ -59,7 +60,7 @@ beforeEach(async () => {
   history.pushState(null, "", "/people");
   render(
     <LocationProvider>
-      <AppShell nav={[{ href: "/other", label: "Others", icon: "users" }]}>
+      <AppShell nav={[{ href: "/other", label: "Others", icon: "users" }]} user={{ name: "Ana Novak", email: "ana@example.com" }} onSignOut={signOut}>
         <Router>
           <Route path="/people" component={People} />
           <Route path="/other" component={Other} />
@@ -153,4 +154,11 @@ test("a page that was broken is tried again on the next visit", async () => {
   await userEvent.click(screen.getByRole("link", { name: "Others" }));
   await screen.findByRole("heading", { name: "Other" });
   log.mockRestore();
+});
+
+test("the account menu says who is signed in, and signs out", async () => {
+  await userEvent.click(screen.getAllByRole("button", { name: "Account: Ana Novak" })[0]!);
+  screen.getAllByText("ana@example.com");
+  await userEvent.click(screen.getAllByRole("menuitem", { name: "Sign out" })[0]!);
+  expect(signOut).toHaveBeenCalledOnce();
 });

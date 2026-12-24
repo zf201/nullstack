@@ -3,20 +3,22 @@ import { expect, test, vi } from "vitest";
 import { App } from "./App";
 import { appName } from "./lib/app";
 import { renderWithQueries } from "./test/render";
-import { json, serve } from "./test/server";
+import { json, serveSignedIn } from "./test/server";
 
 // Of the pages only what does not depend on which there are: each has tests of its own.
 
 test("shows the next steps at / during development", async () => {
+  serveSignedIn(() => json({}));
   history.replaceState(null, "", "/");
   renderWithQueries(<App />);
   await screen.findByRole("heading", { name: `${appName} is running` });
 });
 
 test("leads from / to the first page in production, and marks it in the navigation", async () => {
-  serve(() => json({ items: [] }));
+  serveSignedIn(() => json({ items: [] }));
   vi.stubEnv("DEV", false);
   vi.resetModules();
+  (await import("./api/client.gen")).client.setConfig({ baseUrl: "http://localhost" }); // as test/setup.ts
   const { App: Production } = await import("./App");
   const first = (await import("./nav")).nav[0];
   history.replaceState(null, "", "/");
@@ -28,6 +30,7 @@ test("leads from / to the first page in production, and marks it in the navigati
 });
 
 test("says that a page does not exist", async () => {
+  serveSignedIn(() => json({}));
   history.replaceState(null, "", "/nope");
   renderWithQueries(<App />);
   await screen.findByRole("heading", { name: "Page not found" });

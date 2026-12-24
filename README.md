@@ -42,7 +42,7 @@ If your shell does not find `null`, see [Getting started](docs/getting-started.m
 ## Read more
 
 - [Getting started](docs/getting-started.md): from nothing to your first change
-- [All pages](docs/README.md): structure, commands, settings, types, jobs, cache, logs, security
+- [All pages](docs/README.md): structure, commands, settings, types, sign-in, jobs, cache, logs, security
 - [llms.txt](llms.txt): the same for coding agents
 
-**Status:** early. Sign-in and deployment are coming; until then nobody can sign in outside development.
+**Status:** early. Deployment is coming.

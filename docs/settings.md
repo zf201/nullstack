@@ -27,11 +27,23 @@ On your computer the settings are in `.env`. `null new` makes it from `.env.exam
 
 ### `ENV`
 
-`development`, `test` or `production`. There is no default, because in `development` everyone is signed in. For the same reason, `development` only works with a [`BASE_URL`](#base_url) on your own computer.
+`development`, `test` or `production`. There is no default, so that a server never runs by mistake without the checks of `production`: there the app needs `https://` and a mail server, and tells browsers to use only HTTPS.
 
 ### `BASE_URL`
 
-The public address of the app. In production it must start with `https://`. In development its host must be `localhost`, a name under `.localhost`, or a loopback address such as `127.0.0.1`. Today the app only uses it in the names of its cache entries, so that two apps can share one Redis.
+The address at which people open the app. In production it must start with `https://`. On your computer it is the address of the web app, so if you change `WEB_PORT`, change it too.
+
+Links in mails start with it. If it is `https://`, the cookies are only sent over HTTPS. It is also in the names of cache entries, so that two apps can share one Redis.
+
+### `APP_KEY`
+
+A secret of at least 32 random bytes, in base64. With it the app makes the hashes of the codes with which people [sign in](sign-in.md). `null new` writes one into `.env`, and so does `null dev` after a `git clone`. Make another one for each server:
+
+```sh
+openssl rand -base64 32
+```
+
+If you change it, codes that were just sent stop working, and people ask for a new one. Limits on sending codes start again. Nobody is signed out: for that, run `DELETE FROM sessions` in the database.
 
 ### `DATABASE_URL`
 
@@ -97,6 +109,8 @@ The port of the API. Default: `8080`.
 ### `ALLOWED_ORIGINS`
 
 Other sites whose pages may call the API with the user's cookies, with commas between them: `https://app.example.com,https://b.example.com`. In production each must start with `https://`. Default: none.
+
+Browsers send the cookie of the session only from sites under the same domain: `https://app.example.com` can call `https://api.example.com` for a user who is signed in, but `https://app.example.net` can call only public operations.
 
 ### `CACHE_URL`
 

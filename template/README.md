@@ -16,7 +16,7 @@ Then, in this folder, after a `git clone` also `npm ci --prefix web`:
 null dev
 ```
 
-It prints the address to open. A new database starts with the sample data of `db/seed.sql`. In development everyone is signed in, and mail is printed in the terminal.
+It prints the address to open. A new database starts with the sample data of `db/seed.sql`. Sign in as `dev@example.com`, or sign up: mail is printed in the terminal, also the one with the code.
 
 ## Check
 

@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateCustomerData, CreateCustomerErrors, CreateCustomerResponses, DeleteCustomerData, DeleteCustomerErrors, DeleteCustomerResponses, GetCustomerData, GetCustomerErrors, GetCustomerResponses, ListCustomersData, ListCustomersErrors, ListCustomersResponses, UpdateCustomerData, UpdateCustomerErrors, UpdateCustomerResponses } from './types.gen';
+import type { CreateCustomerData, CreateCustomerErrors, CreateCustomerResponses, DeleteAccountData, DeleteAccountErrors, DeleteAccountResponses, DeleteCustomerData, DeleteCustomerErrors, DeleteCustomerResponses, EnterCodeData, EnterCodeErrors, EnterCodeResponses, GetCustomerData, GetCustomerErrors, GetCustomerResponses, GetProfileData, GetProfileErrors, GetProfileResponses, ListCustomersData, ListCustomersErrors, ListCustomersResponses, SignInData, SignInErrors, SignInResponses, SignOutData, SignOutErrors, SignOutEverywhereData, SignOutEverywhereErrors, SignOutEverywhereResponses, SignOutResponses, SignUpData, SignUpErrors, SignUpResponses, UpdateCustomerData, UpdateCustomerErrors, UpdateCustomerResponses, UpdateProfileData, UpdateProfileErrors, UpdateProfileResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -50,6 +50,80 @@ export const getCustomer = <ThrowOnError extends boolean = false>(options: Optio
  */
 export const updateCustomer = <ThrowOnError extends boolean = false>(options: Options<UpdateCustomerData, ThrowOnError>): RequestResult<UpdateCustomerResponses, UpdateCustomerErrors, ThrowOnError> => (options.client ?? client).put<UpdateCustomerResponses, UpdateCustomerErrors, ThrowOnError>({
     url: '/api/customers/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete the own account for good
+ */
+export const deleteAccount = <ThrowOnError extends boolean = false>(options?: Options<DeleteAccountData, ThrowOnError>): RequestResult<DeleteAccountResponses, DeleteAccountErrors, ThrowOnError> => (options?.client ?? client).delete<DeleteAccountResponses, DeleteAccountErrors, ThrowOnError>({ url: '/api/profile', ...options });
+
+/**
+ * Get the own account
+ */
+export const getProfile = <ThrowOnError extends boolean = false>(options?: Options<GetProfileData, ThrowOnError>): RequestResult<GetProfileResponses, GetProfileErrors, ThrowOnError> => (options?.client ?? client).get<GetProfileResponses, GetProfileErrors, ThrowOnError>({ url: '/api/profile', ...options });
+
+/**
+ * Change the own account
+ */
+export const updateProfile = <ThrowOnError extends boolean = false>(options: Options<UpdateProfileData, ThrowOnError>): RequestResult<UpdateProfileResponses, UpdateProfileErrors, ThrowOnError> => (options.client ?? client).put<UpdateProfileResponses, UpdateProfileErrors, ThrowOnError>({
+    url: '/api/profile',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Ask for a code to sign in
+ *
+ * The answer is the same if the address has no account. The mail then says so.
+ */
+export const signIn = <ThrowOnError extends boolean = false>(options: Options<SignInData, ThrowOnError>): RequestResult<SignInResponses, SignInErrors, ThrowOnError> => (options.client ?? client).post<SignInResponses, SignInErrors, ThrowOnError>({
+    url: '/api/sign-in',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Sign in with the code from the mail
+ *
+ * It works only in the browser that asked for the code.
+ */
+export const enterCode = <ThrowOnError extends boolean = false>(options: Options<EnterCodeData, ThrowOnError>): RequestResult<EnterCodeResponses, EnterCodeErrors, ThrowOnError> => (options.client ?? client).post<EnterCodeResponses, EnterCodeErrors, ThrowOnError>({
+    url: '/api/sign-in/code',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Sign out in this browser
+ */
+export const signOut = <ThrowOnError extends boolean = false>(options?: Options<SignOutData, ThrowOnError>): RequestResult<SignOutResponses, SignOutErrors, ThrowOnError> => (options?.client ?? client).post<SignOutResponses, SignOutErrors, ThrowOnError>({ url: '/api/sign-out', ...options });
+
+/**
+ * Sign out in every browser
+ */
+export const signOutEverywhere = <ThrowOnError extends boolean = false>(options?: Options<SignOutEverywhereData, ThrowOnError>): RequestResult<SignOutEverywhereResponses, SignOutEverywhereErrors, ThrowOnError> => (options?.client ?? client).post<SignOutEverywhereResponses, SignOutEverywhereErrors, ThrowOnError>({ url: '/api/sign-out/everywhere', ...options });
+
+/**
+ * Ask for a code to make an account
+ *
+ * The answer is the same if the address has an account. The code then signs in to it.
+ */
+export const signUp = <ThrowOnError extends boolean = false>(options: Options<SignUpData, ThrowOnError>): RequestResult<SignUpResponses, SignUpErrors, ThrowOnError> => (options.client ?? client).post<SignUpResponses, SignUpErrors, ThrowOnError>({
+    url: '/api/sign-up',
     ...options,
     headers: {
         'Content-Type': 'application/json',

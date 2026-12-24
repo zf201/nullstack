@@ -68,7 +68,7 @@ func newHealthy(t *testing.T) healthy {
 func newHealthyWith(t *testing.T, database string) healthy {
 	t.Helper()
 	h := healthy{root: t.TempDir(), bin: t.TempDir(), database: database}
-	h.env = "ENV=development\nDATABASE_URL=" + h.database + "\nBASE_URL=http://127.0.0.1:8080\nMAIL_FROM=app@example.com\nSMTP_URL=\n" +
+	h.env = "ENV=development\nDATABASE_URL=" + h.database + "\nBASE_URL=http://127.0.0.1:8080\nAPP_KEY=" + testKey + "\nMAIL_FROM=app@example.com\nSMTP_URL=\n" +
 		"PORT=" + freePort(t) + "\nWEB_PORT=" + freePort(t) + "\n"
 	const lock = `{"packages": {"": {"name": "web"}, "node_modules/a": {"version": "1.0.0", "integrity": "x"}%s}}`
 	for name, content := range map[string]string{
@@ -92,7 +92,7 @@ func newHealthyWith(t *testing.T, database string) healthy {
 		program(t, h.bin, name, script)
 	}
 	t.Setenv("PATH", h.bin)
-	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "MAIL_FROM", "SMTP_URL", "PORT", "WEB_PORT", "CACHE_URL", "ALLOWED_ORIGINS", "LOG_FILE", "DOCKER_HOST"} {
+	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "APP_KEY", "MAIL_FROM", "SMTP_URL", "PORT", "WEB_PORT", "CACHE_URL", "ALLOWED_ORIGINS", "LOG_FILE", "DOCKER_HOST"} {
 		t.Setenv(name, "")
 		os.Unsetenv(name) // restored after the test by Setenv
 	}
@@ -179,9 +179,9 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		}, "✗ Docker ", []string{"no Compose", "fix: https://docs.docker.com"}, 1},
 
 		"no .env": {func(t *testing.T, h healthy) { h.remove(t, ".env") },
-			"! .env ", []string{"missing", "fix: install -m 600 .env.example .env"}, 0},
+			"! .env ", []string{"missing", "fix: null db up"}, 0},
 		"broken .env": {func(t *testing.T, h healthy) { write(t, h.root, ".env", h.env+"s3cret\n") },
-			"✗ .env ", []string{"line 8 is not NAME=value", "fix: correct .env; .env.example explains each setting\n"}, 1},
+			"✗ .env ", []string{"line 9 is not NAME=value", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"broken .env is one problem": {func(t *testing.T, h healthy) { write(t, h.root, ".env", h.env+"s3cret\n") },
 			"– database ", []string{"because the settings are not right"}, 1},
 		"no DATABASE_URL": {func(t *testing.T, h healthy) { h.setting(t, "DATABASE_URL", "") },
@@ -191,11 +191,9 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		"line that is no setting": {func(t *testing.T, h healthy) {
 			write(t, h.root, ".env", h.env+"s3cret\n")
 			t.Setenv("NAME", "x")
-		}, "✗ .env ", []string{"line 8 is not NAME=value", "fix: correct .env; .env.example explains each setting\n"}, 1},
-		"wrong setting that names another": {func(t *testing.T, h healthy) {
-			h.setting(t, "BASE_URL", "https://app.example.com")
-			t.Setenv("ENV", "development")
-		}, "✗ .env ", []string{"BASE_URL must be on this computer", "fix: correct .env; .env.example explains each setting\n"}, 1},
+		}, "✗ .env ", []string{"line 9 is not NAME=value", "fix: correct .env; .env.example explains each setting\n"}, 1},
+		"no APP_KEY": {func(t *testing.T, h healthy) { h.setting(t, "APP_KEY", "") },
+			"✗ .env ", []string{"APP_KEY is required", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"wrong settings of both": {func(t *testing.T, h healthy) {
 			t.Setenv("ENV", "s3cret")
 			h.setting(t, "MAIL_FROM", "s3cret")
@@ -206,6 +204,10 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 			h.remove(t, ".env")
 			t.Setenv("ENV", "test")
 		}, "✗ .env ", []string{"DATABASE_URL is required", "fix: set what is missing in the environment\n"}, 1},
+		"example without a key": {func(t *testing.T, h healthy) {
+			h.remove(t, ".env")
+			write(t, h.root, ".env.example", strings.Replace(h.env, testKey, "", 1))
+		}, "! .env ", []string{"missing", "fix: null db up"}, 0},
 		"wrong example": {func(t *testing.T, h healthy) {
 			h.remove(t, ".env")
 			write(t, h.root, ".env.example", strings.Replace(h.env, "ENV=development", "ENV=s3cret", 1))
@@ -216,7 +218,7 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		"wrong login of the example": {func(t *testing.T, h healthy) {
 			h.remove(t, ".env")
 			write(t, h.root, ".env.example", regexp.MustCompile(`//[^@]*@127`).ReplaceAllString(h.env, "//nobody:s3cret@127"))
-		}, "✗ database ", []string{"nobody", "fix: copy .env.example to .env, and change DATABASE_URL there\n"}, 1},
+		}, "✗ database ", []string{"nobody", "fix: run null db up, which makes .env, and change DATABASE_URL there\n"}, 1},
 		"wrong port of the environment": {func(t *testing.T, h healthy) { t.Setenv("WEB_PORT", "s3cret") },
 			"✗ WEB_PORT ", []string{"fix: unset WEB_PORT\n"}, 1},
 		"port of the environment is also PORT": {func(t *testing.T, h healthy) {

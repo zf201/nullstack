@@ -14,7 +14,8 @@ go build -o "$work/app" ./cmd/app
 
 export ENV=production BASE_URL=https://demo.example.com PORT="${PORT:-8080}"
 export MAIL_FROM=app@example.com SMTP_URL=smtp://127.0.0.1:25 # no mail is sent
-export ALLOWED_ORIGINS="" CACHE_URL="" LOG_FILE="" BACKUP=off
+APP_KEY=$(openssl rand -base64 32)
+export APP_KEY ALLOWED_ORIGINS="" CACHE_URL="" LOG_FILE="" BACKUP=off
 "$work/app" migrate
 "$work/app" serve &
 app=$!

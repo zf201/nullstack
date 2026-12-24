@@ -83,7 +83,7 @@ func small() fstest.MapFS {
 		"go.mod":              {Data: []byte("module example.com/app\n\ngo 1.26.0\n")},
 		"cmd/dev/main.go":     {Data: []byte("package main\n")},
 		"compose.yaml":        {Data: []byte("name: \"nullstack-nullapp\"\n# \"nullapp-password\" \"127.0.0.1:55432:5432\" \"127.0.0.1:55379:6379\"\n")},
-		".env.example":        {Data: []byte("DATABASE_URL=postgres://nullapp:nullapp-password@127.0.0.1:55432/nullapp\n")},
+		".env.example":        {Data: []byte("DATABASE_URL=postgres://nullapp:nullapp-password@127.0.0.1:55432/nullapp\nAPP_KEY=\n")},
 		".gitignore":          {Data: []byte(".env\n")},
 		"web/package.json":    {Data: []byte(`{"engines": {"node": ">=1.0.0"}}`)},
 		"web/dist/.gitkeep":   {},
@@ -212,8 +212,9 @@ func TestCreateRenames(t *testing.T) {
 			}
 		}
 	}
-	if got := read(t, dir, ".env"); got != read(t, dir, ".env.example") {
-		t.Errorf(".env = %q, want a copy of .env.example", got)
+	key := regexp.MustCompile(`(?m)^APP_KEY=[A-Za-z0-9+/]{43}=$`)
+	if got := read(t, dir, ".env"); !key.MatchString(got) || key.ReplaceAllString(got, "APP_KEY=") != read(t, dir, ".env.example") {
+		t.Errorf(".env = %q, want a copy of .env.example with a key", got)
 	}
 	info, err := os.Stat(filepath.Join(dir, ".env"))
 	if err != nil || info.Mode().Perm() != 0o600 {

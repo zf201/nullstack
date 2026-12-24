@@ -71,14 +71,14 @@ Runs the database, the API and the web app. It applies new migrations and reload
 Shop · development
 
 ✓ Database         shop on 127.0.0.1:23594                          0.0 s
-✓ Migrations       4 of the app, 8 of the job queue                 0.5 s
-✓ Sample data      12 rows added to shop on 127.0.0.1:23594
+✓ Migrations       5 of the app, 8 of the job queue                 0.5 s
+✓ Sample data      13 rows added to shop on 127.0.0.1:23594
 ✓ API              built                                            1.3 s
 ✓ Web              ready                                            1.3 s
 
 ➜ Open   http://127.0.0.1:5173
   API    http://127.0.0.1:8080
-  Mail   is printed here
+  Mail   is printed here, also the codes to sign in
   Stop   Ctrl+C; the database keeps running
 
 21:35:00  api  GET    /api/customers                         200     9 ms
@@ -188,6 +188,8 @@ POST     /api/customers        create-customer   signed in
 GET      /api/customers/{id}   get-customer      signed in
 PUT      /api/customers/{id}   update-customer   signed in
 DELETE   /api/customers/{id}   delete-customer   signed in
+…
+POST     /api/sign-in          sign-in           public
 ```
 
 ### `null about`

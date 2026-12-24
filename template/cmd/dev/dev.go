@@ -101,7 +101,7 @@ func dev(ctx context.Context, t *tool, args []string) error {
 			return
 		}
 		finished(out, "Web", "ready", begin).write(out)
-		mail := "is printed here"
+		mail := "is printed here, also the codes to sign in"
 		if cfg.SMTPURL != "" {
 			mail = "goes to the server of SMTP_URL"
 		}

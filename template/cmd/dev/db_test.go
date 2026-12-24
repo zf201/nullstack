@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -15,6 +16,9 @@ import (
 	"example.com/app/internal/platform/testkit"
 )
 
+// testKey is an APP_KEY.
+const testKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
 // setEnv gives valid settings, so that no .env is read or made.
 func setEnv(t *testing.T, name, value string) {
 	t.Helper()
@@ -22,6 +26,7 @@ func setEnv(t *testing.T, name, value string) {
 		"ENV":          "test",
 		"DATABASE_URL": "postgres://app:s3cret@127.0.0.1:1/app?sslmode=disable",
 		"BASE_URL":     "http://127.0.0.1:8080",
+		"APP_KEY":      testKey,
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "smtp://mail.example.com",
 		"BACKUP":       "off",
@@ -236,11 +241,12 @@ func TestDotEnvIsMadeFromTheExample(t *testing.T) {
 	setEnv(t, "ENV", "")
 	os.Unsetenv("ENV") // restored after the test by setEnv
 	root := t.TempDir()
-	write(t, root, ".env.example", "ENV=production\n")
+	write(t, root, ".env.example", "ENV=production\nAPP_KEY=\nMAIL_FROM=\n")
 	t.Setenv("BASE_URL", "https://app.example.com")
 	_, stdout, _ := runIn(t, root, "db", "reset", "--yes")
-	if got := read(t, root, ".env"); got != "ENV=production\n" || !strings.Contains(stdout, ".env.example") {
-		t.Errorf(".env = %q after %q, want the example and a word about it", got, stdout)
+	made := regexp.MustCompile(`^ENV=production\nAPP_KEY=[A-Za-z0-9+/]{43}=\nMAIL_FROM=\n$`)
+	if got := read(t, root, ".env"); !made.MatchString(got) || !strings.Contains(stdout, ".env.example") {
+		t.Errorf(".env = %q after %q, want the example with a key, and a word about it", got, stdout)
 	}
 
 	write(t, root, ".env", "ENV=production\nMINE=1\n")

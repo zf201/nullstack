@@ -12,6 +12,7 @@ import (
 // User is the person who makes a request.
 type User struct {
 	ID    uuid.UUID
+	Name  string
 	Email string
 }
 

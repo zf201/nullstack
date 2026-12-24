@@ -31,10 +31,19 @@ type settingsFacts struct {
 
 func findSettings() settingsFacts {
 	s := settingsFacts{file: ".env"}
-	if needsDotEnv() {
+	example := needsDotEnv()
+	if example {
 		s.file = ".env.example"
 	}
 	s.getenv, s.err = config.Environment(s.file)
+	if getenv := s.getenv; example && s.err == nil {
+		s.getenv = func(name string) string {
+			if value := getenv(name); value != "" || name != "APP_KEY" {
+				return value
+			}
+			return strings.TrimPrefix(string(withAppKey([]byte("APP_KEY="))), "APP_KEY=") // as in the new .env
+		}
+	}
 	return s
 }
 
@@ -49,7 +58,7 @@ func (s settingsFacts) change(name string) string {
 	case exported || !isFile(s.file):
 		return "change " + name + " in the environment"
 	case s.file != ".env":
-		return "copy " + s.file + " to .env, and change " + name + " there"
+		return "run null db up, which makes .env, and change " + name + " there"
 	}
 	return "change " + name + " in .env"
 }

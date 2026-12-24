@@ -10,7 +10,10 @@ client.setConfig({ baseUrl: "http://localhost" });
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  if ("document" in globalThis) localStorage.clear();
+  if ("document" in globalThis) {
+    localStorage.clear();
+    sessionStorage.clear();
+  }
 });
 
 // Preact runs effects after the next frame, which must not come when the page is gone.

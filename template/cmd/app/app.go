@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/modules/customers"
+	"example.com/app/internal/modules/users"
 	"example.com/app/internal/platform/backup"
 	"example.com/app/internal/platform/cache"
 	"example.com/app/internal/platform/config"
@@ -45,6 +46,10 @@ type parts struct {
 // operations. For the OpenAPI document all parts are empty: pass them on, but do not
 // use them here.
 func addModules(api *httpx.API, p parts) {
+	userService := users.NewService(p.pool, p.jobs, p.cfg.AppKey)
+	users.RegisterJobs(p.jobs, userService, p.sender, p.cfg.BaseURL)
+	users.RegisterHTTP(api, userService, p.cfg.HTTPS())
+
 	customerService := customers.NewService(p.pool, p.jobs)
 	customers.RegisterJobs(p.jobs, customerService, p.sender, p.cfg.MailFrom)
 	customers.RegisterHTTP(api, customerService)
@@ -65,7 +70,7 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache 
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
-	api := httpx.NewAPI(mux, version, cfg.AllowedOrigins, authenticator(cfg.Env, l), l)
+	api := httpx.NewAPI(mux, version, cfg.AllowedOrigins, users.NewAuthenticator(pool, cfg.HTTPS()), l)
 	addModules(api, parts{cfg, pool, jobClient, sender, appCache, l})
 	mux.Handle("/", httpx.Web(files))
 	return httpx.SecurityHeaders(cfg.Env == "production", mux), jobClient, nil
@@ -296,7 +301,7 @@ func routes(stdout io.Writer) error {
 // describedAPI has every operation but nothing behind them, so it needs no settings
 // and no database.
 func describedAPI() *httpx.API {
-	api := httpx.NewAPI(http.NewServeMux(), openAPIVersion, nil, signedOut{}, slog.New(slog.DiscardHandler))
+	api := httpx.NewAPI(http.NewServeMux(), openAPIVersion, nil, users.NewAuthenticator(nil, false), slog.New(slog.DiscardHandler))
 	addModules(api, parts{})
 	return api
 }

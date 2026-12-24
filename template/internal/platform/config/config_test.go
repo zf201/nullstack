@@ -13,6 +13,7 @@ func valid(overrides map[string]string) func(string) string {
 		"ENV":          "development",
 		"DATABASE_URL": "postgres://app:app@127.0.0.1:5432/app",
 		"BASE_URL":     "http://127.0.0.1:8080",
+		"APP_KEY":      "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "smtp://mail.example.com:587",
 	}
@@ -40,6 +41,7 @@ func TestLoadDefaults(t *testing.T) {
 		BaseURL:     "http://127.0.0.1:8080",
 		SMTPURL:     "smtp://mail.example.com:587",
 		MailFrom:    "app@example.com",
+		AppKey:      []byte("0123456789abcdef0123456789abcdef"),
 		Port:        8080,
 		CacheURL:    "postgres",
 	}
@@ -50,16 +52,16 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadReportsEveryProblem(t *testing.T) {
 	_, err := Load(func(string) string { return "" })
-	for _, name := range []string{"ENV must be development, test or production", "DATABASE_URL", "BASE_URL", "MAIL_FROM"} {
+	for _, name := range []string{"ENV must be development, test or production", "DATABASE_URL", "BASE_URL", "APP_KEY", "MAIL_FROM"} {
 		wantError(t, err, name)
 	}
 }
 
 func TestInvalidSettings(t *testing.T) {
 	_, err := Load(valid(map[string]string{
-		"BASE_URL": "https://app.example.com", "MAIL_FROM": "x", "PORT": "x", "ALLOWED_ORIGINS": "*", "CACHE_URL": "x",
+		"BASE_URL": "", "APP_KEY": "x", "MAIL_FROM": "x", "PORT": "x", "ALLOWED_ORIGINS": "*", "CACHE_URL": "x",
 	}))
-	want := []string{"BASE_URL", "MAIL_FROM", "PORT", "ALLOWED_ORIGINS", "CACHE_URL"}
+	want := []string{"BASE_URL", "APP_KEY", "MAIL_FROM", "PORT", "ALLOWED_ORIGINS", "CACHE_URL"}
 	if got := InvalidSettings(err); !slices.Equal(got, want) {
 		t.Errorf("InvalidSettings = %q, want %q", got, want)
 	}
@@ -70,36 +72,21 @@ func TestLoadProductionNeedsHTTPS(t *testing.T) {
 	wantError(t, err, "BASE_URL must start with https://")
 }
 
-// Development signs everyone in, so a server must not start with it.
-func TestLoadAllowsDevelopmentOnlyOnThisComputer(t *testing.T) {
-	for _, address := range []string{
-		"http://localhost:8080", "https://LocalHost", "http://shop.localhost:8080", "http://a.b.localhost",
-		"http://127.0.0.1:8080", "http://127.1.2.3", "http://[::1]:8080",
-	} {
-		if _, err := Load(valid(map[string]string{"BASE_URL": address})); err != nil {
-			t.Errorf("%s: %v", address, err)
-		}
-	}
-	for _, address := range []string{
-		"https://app.example.com", "http://localhost.example.com", "http://notlocalhost", "http://.localhost.example.com",
-		"http://localhost@app.example.com", "http://app.example.com/localhost", "http://10.0.0.5:8080", "http://0.0.0.0:8080",
-		"http://[2001:db8::1]", "http://[fe80::1]", "localhost:8080", "localhost", "http://", "http://s3cret\x7f",
-	} {
-		_, err := Load(valid(map[string]string{"BASE_URL": address, "PORT": "x"}))
-		wantError(t, err, "ENV=development signs everyone in")
-		wantError(t, err, "PORT") // listed with the others
-		if err != nil && strings.Contains(err.Error(), "s3cret") {
+func TestLoadNeedsALongAppKey(t *testing.T) {
+	for _, key := range []string{"s3cret", "c2VjcmV0", "0123456789abcdef0123456789abcde", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZQ=="} {
+		_, err := Load(valid(map[string]string{"APP_KEY": key}))
+		wantError(t, err, "openssl rand -base64 32")
+		if err != nil && strings.Contains(err.Error(), key) {
 			t.Errorf("error shows the value: %v", err)
 		}
 	}
-	for _, env := range []string{"test", "production"} {
-		if _, err := Load(valid(map[string]string{"ENV": env, "BASE_URL": "https://app.example.com"})); err != nil {
-			t.Errorf("%s: %v", env, err)
+}
+
+func TestHTTPS(t *testing.T) {
+	for address, want := range map[string]bool{"https://app.example.com": true, "HTTPS://app.example.com": true, "http://127.0.0.1:8080": false, "": false} {
+		if got := (Config{BaseURL: address}).HTTPS(); got != want {
+			t.Errorf("%q: HTTPS = %t, want %t", address, got, want)
 		}
-	}
-	_, err := Load(valid(map[string]string{"BASE_URL": ""}))
-	if err == nil || strings.Contains(err.Error(), "signs everyone in") {
-		t.Errorf("error = %v, want only that BASE_URL is required", err)
 	}
 }
 

@@ -123,6 +123,10 @@ const (
 // finished jobs, and those that still wait belong to the data.
 var BackupWithoutRows = []string{
 	"cache_entries",
+	// With these, whoever has a backup could sign in, or bring back a session that ended.
+	"sessions",
+	"sign_in_limits",
+	"sign_in_requests",
 	// Which copy of the app does what at this moment.
 	"river_leader",
 	"river_notification",
@@ -146,6 +150,37 @@ const (
 	LogFileSize = 5 << 20 // 5 MB
 	// LogFiles is how many files are kept: app.log, app.log.1 and app.log.2.
 	LogFiles = 3
+)
+
+// Signing in
+const (
+	// AppName is what mails call the app. The web app has it in web/src/lib/app.ts.
+	AppName = "Nullapp"
+	// SignInCodeTTL is how long a code works, from the moment its mail is sent.
+	SignInCodeTTL = 10 * time.Minute
+	// SignInCodeAttempts is how often somebody may type a code before it is used up.
+	// Of the 32^8 codes that is so few that nobody guesses one, also not with all the
+	// codes that the limits below allow.
+	SignInCodeAttempts = 5
+	// SignInMailPeriod is the time in which only so many mails with codes are sent:
+	SignInMailPeriod = 30 * time.Minute
+	// - to one address for one person, who is known by the network or the browser,
+	SignInMailsPerPerson = 5
+	// - to one address for all networks. Whoever has many networks can use it up, so
+	// it does not count for a browser in which the address has signed in before,
+	SignInMailsPerAddress = 12
+	// - to all addresses for one network, which can be a whole office.
+	SignInMailsPerNetwork = 40
+	// SessionIdle is how long somebody stays signed in without using the app, and
+	// SessionLongest how long at most.
+	SessionIdle    = 7 * 24 * time.Hour
+	SessionLongest = 30 * 24 * time.Hour
+	// SessionTouch is how often at most the last use of a session is written down.
+	SessionTouch = 5 * time.Minute
+	// KnownBrowserAge is how long a browser is known after somebody signed in there.
+	KnownBrowserAge = 365 * 24 * time.Hour
+	// SignInCleanInterval is how often what has expired is removed.
+	SignInCleanInterval = time.Hour
 )
 
 // Lists

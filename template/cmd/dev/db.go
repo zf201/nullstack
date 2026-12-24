@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -29,13 +31,22 @@ func environment(out io.Writer) (getenv func(string) string, err error) {
 		if err != nil {
 			return nil, err
 		}
-		// Only for this user, because passwords may be added to it.
-		if err := createFile(".env", example, 0o600); err != nil {
+		// Only for this user, because of the secrets in it.
+		if err := createFile(".env", withAppKey(example), 0o600); err != nil {
 			return nil, err
 		}
 		fmt.Fprintln(out, "made .env from .env.example")
 	}
 	return config.Environment(".env")
+}
+
+var emptyAppKey = regexp.MustCompile(`(?m)^APP_KEY=$`)
+
+// withAppKey writes a new random key into the content of .env.example, which has none.
+func withAppKey(example []byte) []byte {
+	key := make([]byte, 32)
+	rand.Read(key) // never fails
+	return emptyAppKey.ReplaceAllLiteral(example, []byte("APP_KEY="+base64.StdEncoding.EncodeToString(key)))
 }
 
 func needsDotEnv() bool {

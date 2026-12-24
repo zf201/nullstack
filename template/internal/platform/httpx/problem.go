@@ -3,7 +3,9 @@ package httpx
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -155,6 +157,9 @@ func expected(err error) error {
 			p := newProblem(http.StatusUnprocessableEntity, validationFailed)
 			p.Errors = []FieldError{{Field: e.Field, Message: e.Message}}
 			return p
+		case apperr.KindTooMany:
+			seconds := strconv.Itoa(int(math.Ceil(e.Wait.Seconds())))
+			return huma.ErrorWithHeaders(newProblem(http.StatusTooManyRequests, e.Message), http.Header{"Retry-After": {seconds}})
 		}
 	}
 	if p, ok := errors.AsType[*Problem](err); ok && p.Status < http.StatusInternalServerError {

@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import { App } from "./App";
 import { appName } from "./lib/app";
 import { renderWithQueries } from "./test/render";
-import { json, problem, serve } from "./test/server";
+import { json, problem, serveSignedIn } from "./test/server";
 
 // The customers in the whole app, as people use it.
 
@@ -24,7 +24,7 @@ function open(url: string) {
 
 test("shows a customer that was just added, and opens it", async () => {
   const saved: unknown[] = [];
-  serve((request) => {
+  serveSignedIn((request) => {
     if (request.url.endsWith("/1")) return json(ana);
     if (request.method === "GET") return json({ items: saved });
     saved.push(ana);
@@ -44,7 +44,7 @@ test("shows a customer that was just added, and opens it", async () => {
 });
 
 test("finds pages and actions with ⌘K or Ctrl+K", async () => {
-  serve(() => json({ items: [ana] }));
+  serveSignedIn(() => json({ items: [ana] }));
   open("/customers");
   await screen.findByRole("link", { name: "Ana" });
   await userEvent.keyboard("{Control>}k{/Control}");
@@ -59,7 +59,7 @@ test("finds pages and actions with ⌘K or Ctrl+K", async () => {
 });
 
 test("says that a customer does not exist, in the title, too", async () => {
-  serve(() => problem(404, "not_found", "This customer does not exist"));
+  serveSignedIn(() => problem(404, "not_found", "This customer does not exist"));
   open("/customers/9");
   await screen.findByRole("heading", { level: 1, name: "This customer does not exist" });
   await waitFor(() => expect(document.title).toBe(`This customer does not exist · ${appName}`));
@@ -68,7 +68,7 @@ test("says that a customer does not exist, in the title, too", async () => {
 test("deletes a customer on its page, and leaves the page once that worked", async () => {
   let finish = () => {};
   const isDone = new Promise<void>((resolve) => (finish = resolve));
-  serve(async (request) => {
+  serveSignedIn(async (request) => {
     if (request.method === "GET") return json(request.url.endsWith("/1") ? ana : { items: [] });
     await isDone;
     return new Response(null, { status: 204 });
@@ -83,16 +83,9 @@ test("deletes a customer on its page, and leaves the page once that worked", asy
   await screen.findByText("Ana was deleted");
 });
 
-test("says that nobody is signed in, without another try", async () => {
-  serve(() => problem(401, "unauthenticated", "Sign in first"));
-  open("/customers");
-  await screen.findByRole("heading", { name: "You are not signed in." });
-  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-});
-
 test("keeps the navigation when a page breaks, later or at once", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  serve(() => json({ items: [null] }));
+  serveSignedIn(() => json({ items: [null] }));
   open("/customers");
   await screen.findByText("This page could not be shown");
   await userEvent.click(linkTo("/dev/ui"));
@@ -103,7 +96,7 @@ test("keeps the navigation when a page breaks, later or at once", async () => {
 });
 
 test("asks before a link or a toast drops what was typed", async () => {
-  serve((request) => (request.method === "GET" && !request.url.endsWith("/1") ? json({ items: [] }) : json(ana, request.method === "GET" ? 200 : 201)));
+  serveSignedIn((request) => (request.method === "GET" && !request.url.endsWith("/1") ? json({ items: [] }) : json(ana, request.method === "GET" ? 200 : 201)));
   open("/customers");
   await screen.findByRole("heading", { name: "No customers yet" });
   await userEvent.keyboard("n");

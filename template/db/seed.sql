@@ -4,6 +4,9 @@
 --
 -- Running it again changes nothing. No mail is sent, because no job is saved.
 
+-- Sign in with this address: null dev prints the mail with the code.
+INSERT INTO users (name, email) VALUES ('Dev', 'dev@example.com') ON CONFLICT DO NOTHING;
+
 INSERT INTO customers (name, email, status, notes, created_at) VALUES
     ('Ana Novak', 'ana.novak@example.com', 'lead', 'Asked for an offer. Call back in the afternoon.', now()),
     ('Bor Žagar', 'bor.zagar@example.org', 'active', '', now() - interval '25 minutes'),
