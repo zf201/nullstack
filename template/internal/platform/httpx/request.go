@@ -109,7 +109,16 @@ type recorder struct {
 }
 
 func (r *recorder) WriteHeader(status int) {
-	if r.status == 0 {
+	if r.status != 0 {
+		// Too late to send. Huma still sets this one when the client leaves
+		// during the answer.
+		if status == statusAbandoned {
+			r.status = status
+		}
+		return
+	}
+	informational := status < 200 && status != http.StatusSwitchingProtocols
+	if !informational {
 		r.status = status
 	}
 	r.ResponseWriter.WriteHeader(status)

@@ -1,13 +1,17 @@
 package httpx_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
 	"strings"
 	"testing"
 
@@ -15,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"example.com/app/internal/platform/httpx"
+	"example.com/app/internal/platform/log"
 	"example.com/app/internal/platform/testkit"
 )
 
@@ -228,4 +233,75 @@ func TestCancelledWorkOfALiveRequestIsUnexpected(t *testing.T) {
 	api, h, logged := newAPI(testkit.Authenticator{})
 	httpx.Register(api, httpx.Public(), operation("GET", "/api/things"), failing(fmt.Errorf("list things: %w", context.Canceled)))
 	assertHiddenAndLogged(t, testkit.Client(t, h).Get("/api/things"), logged, "context canceled")
+}
+
+func TestClientLeavesDuringTheAnswer(t *testing.T) {
+	api, h, logged := newAPI(testkit.Authenticator{})
+	httpx.Register(api, httpx.Public(), operation("GET", "/api/things"),
+		func(context.Context, *struct{}) (*thingOutput, error) {
+			// More than the buffers of a connection hold.
+			return &thingOutput{thing{Name: strings.Repeat("a", 50_000_000)}}, nil
+		})
+	var serverErrors bytes.Buffer
+	server := httptest.NewUnstartedServer(h)
+	server.Config.ErrorLog = slog.NewLogLogger(log.New(&serverErrors).Handler(), slog.LevelError)
+	server.Start()
+	defer server.Close()
+
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	r, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/api/things", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leave()
+	res.Body.Close()
+	server.Close() // waits for the log lines
+
+	if serverErrors.Len() > 0 {
+		t.Errorf("the server complains: %s", &serverErrors)
+	}
+	if strings.Contains(logged.String(), "ERROR") || !strings.Contains(logged.String(), `"status":499`) {
+		t.Errorf("log = %s, want only a request with 499", logged)
+	}
+}
+
+func TestInformationalStatusComesBeforeTheAnswer(t *testing.T) {
+	type stream struct{ Body func(huma.Context) }
+	api, h, logged := newAPI(testkit.Authenticator{})
+	httpx.Register(api, httpx.Public(), operation("GET", "/api/things"),
+		func(context.Context, *struct{}) (*stream, error) {
+			return &stream{func(ctx huma.Context) {
+				ctx.SetStatus(http.StatusEarlyHints)
+				ctx.SetStatus(http.StatusAccepted)
+			}}, nil
+		})
+	server := httptest.NewServer(h)
+	defer server.Close()
+
+	var early int
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		Got1xxResponse: func(status int, _ textproto.MIMEHeader) error { early = status; return nil },
+	})
+	r, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/api/things", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	server.Close() // waits for the log line
+
+	if early != http.StatusEarlyHints || res.StatusCode != http.StatusAccepted {
+		t.Errorf("answer = %d, then %d; want 103, then 202", early, res.StatusCode)
+	}
+	if !strings.Contains(logged.String(), `"status":202`) {
+		t.Errorf("log = %s, want status 202", logged)
+	}
 }

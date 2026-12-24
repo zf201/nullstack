@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -18,6 +20,8 @@ type Problem struct {
 	Title  string       `json:"title" doc:"What went wrong, for people"`
 	Code   string       `json:"code" doc:"What went wrong, for programs, such as not_found"`
 	Errors []FieldError `json:"errors,omitempty" nullable:"false" doc:"The wrong fields of the input"`
+
+	hidden error // the cause, for the log only
 }
 
 // FieldError says what is wrong with one field. Field is its JSON name, such as
@@ -27,7 +31,13 @@ type FieldError struct {
 	Message string `json:"message"`
 }
 
-func (p *Problem) Error() string { return p.Title }
+// Error is for the log: it includes what the caller does not see.
+func (p *Problem) Error() string {
+	if p.hidden != nil {
+		return p.Title + ": " + p.hidden.Error()
+	}
+	return p.Title
+}
 
 // GetStatus and ContentType are how Huma asks an error for its status and type.
 func (p *Problem) GetStatus() int            { return p.Status }
@@ -60,40 +70,65 @@ func capitalize(s string) string {
 	if s == "" {
 		return s
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	first, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(first)) + s[size:]
 }
 
-// Huma makes its own errors through these two variables, which is its only way
-// to change their format.
+// cannotReadBody is Huma's message for a body that is cut off or badly encoded.
+const cannotReadBody = "cannot read request body"
+
+// Huma makes its errors through these two variables, which is its only way to
+// change their format.
 func init() {
+	// This one also makes the errors of huma.Error404NotFound and the like.
+	// Register logs what they hide.
 	huma.NewError = func(status int, message string, details ...error) huma.StatusError {
-		p := newProblem(status, message)
-		for _, detail := range details {
-			if detail != nil {
-				p.Errors = append(p.Errors, fieldError(detail))
-			}
+		return problemWith(status, message, details)
+	}
+	// Huma calls this one for input it refuses, which includes the errors of
+	// resolvers.
+	huma.NewErrorWithContext = func(ctx huma.Context, status int, message string, details ...error) huma.StatusError {
+		if status == http.StatusInternalServerError && message == cannotReadBody {
+			return newProblem(http.StatusBadRequest, message) // Huma blames the server
+		}
+		p := problemWith(status, message, details)
+		if status < http.StatusInternalServerError && p.hidden == nil {
+			return p
+		}
+		requestLog(ctx.Context()).Error("unexpected error", "error", p)
+		if status >= http.StatusInternalServerError {
+			return newProblem(http.StatusInternalServerError, "")
 		}
 		return p
 	}
-	huma.NewErrorWithContext = func(_ huma.Context, status int, message string, details ...error) huma.StatusError {
-		// Only Huma itself calls this. Register handles the errors of handlers,
-		// so the one 500 left is a body that is cut off or badly encoded.
-		if status == http.StatusInternalServerError {
-			return newProblem(http.StatusBadRequest, message)
+}
+
+// problemWith shows the details that are meant for the caller, and hides others.
+func problemWith(status int, message string, details []error) *Problem {
+	p := newProblem(status, message)
+	for _, detail := range details {
+		if field, ok := fieldError(detail); ok {
+			p.Errors = append(p.Errors, field)
+		} else {
+			p.hidden = errors.Join(p.hidden, detail)
 		}
-		return huma.NewError(status, message, details...)
 	}
+	return p
 }
 
 // missing finds the name of a missing field in Huma's message. The location is
 // then only the object that lacks it.
 var missing = regexp.MustCompile(`^expected (?:required )?property (\S+) to be present`)
 
-// fieldError leaves out the value, which Huma would send back.
-func fieldError(err error) FieldError {
+// fieldError reports false for an error that is not meant for the caller. It
+// leaves out the value, which Huma would send back.
+func fieldError(err error) (FieldError, bool) {
+	if e, ok := errors.AsType[*apperr.Error](err); ok {
+		return FieldError{Field: e.Field, Message: e.Message}, true
+	}
 	detailer, ok := err.(huma.ErrorDetailer)
 	if !ok {
-		return FieldError{Message: err.Error()}
+		return FieldError{}, false
 	}
 	detail := detailer.ErrorDetail()
 	location := detail.Location
@@ -102,7 +137,7 @@ func fieldError(err error) FieldError {
 	}
 	// The location starts with where the field is: body, path, query or header.
 	_, field, _ := strings.Cut(location, ".")
-	return FieldError{Field: field, Message: detail.Message}
+	return FieldError{Field: field, Message: detail.Message}, true
 }
 
 // expected returns the answer for an error that a handler returned on purpose,
@@ -126,6 +161,12 @@ func expected(err error) error {
 		return err // not p: Huma also reads response headers from err
 	}
 	return nil
+}
+
+// hidesCause reports whether err is a problem with a cause the caller does not see.
+func hidesCause(err error) bool {
+	p, ok := errors.AsType[*Problem](err)
+	return ok && p.hidden != nil
 }
 
 func writeProblem(w http.ResponseWriter, p *Problem) {

@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -113,6 +114,8 @@ func TestHandlerErrorsBecomeProblems(t *testing.T) {
 	}{
 		"not found": {apperr.NotFound("customer"), `{"status":404,"title":"Customer not found","code":"not_found"}`},
 		"conflict":  {apperr.Conflict("email_taken", "This email is taken"), `{"status":409,"title":"This email is taken","code":"email_taken"}`},
+		"no ASCII":  {apperr.Conflict("code_used", "šifra je zasedena"), `{"status":409,"title":"Šifra je zasedena","code":"code_used"}`},
+		"no title":  {apperr.Conflict("code_used", ""), `{"status":409,"title":"Conflict","code":"code_used"}`},
 		"invalid": {apperr.Invalid("name", "must not be blank"),
 			`{"status":422,"title":"Validation failed","code":"invalid","errors":[{"field":"name","message":"must not be blank"}]}`},
 		"wrapped": {fmt.Errorf("internal detail: %w", apperr.NotFound("customer")), `{"status":404,"title":"Customer not found","code":"not_found"}`},
@@ -151,11 +154,92 @@ func TestUnexpectedErrorIsHidden(t *testing.T) {
 	}
 }
 
+// resolvedInput fails in the way the caller asks for, before the handler runs.
+type resolvedInput struct {
+	Failure string `query:"failure"`
+}
+
+func (in *resolvedInput) Resolve(huma.Context) []error {
+	return map[string][]error{
+		"detail":      {&huma.ErrorDetail{Location: "query.failure", Message: "shown"}},
+		"apperr":      {fmt.Errorf("the password=x: %w", apperr.Invalid("failure", "shown"))},
+		"plain":       {errors.New("the password=x")},
+		"huma 500":    {huma.Error500InternalServerError("the password=x")},
+		"huma cause":  {huma.Error500InternalServerError("failed", errors.New("the password=x"))},
+		"unavailable": {huma.Error503ServiceUnavailable("the password=x")},
+	}[in.Failure]
+}
+
+func TestResolverErrors(t *testing.T) {
+	for failure, c := range map[string]struct {
+		status int
+		code   string
+		shown  bool
+	}{
+		"detail":      {422, "invalid", true},
+		"apperr":      {422, "invalid", true},
+		"plain":       {422, "invalid", false},
+		"huma 500":    {500, "internal", false},
+		"huma cause":  {500, "internal", false},
+		"unavailable": {500, "internal", false},
+	} {
+		t.Run(failure, func(t *testing.T) {
+			api, h, logged := newAPI(testkit.Authenticator{})
+			httpx.Register(api, httpx.Public(), operation("GET", "/api/things"),
+				func(context.Context, *resolvedInput) (*struct{}, error) { return nil, nil })
+			res := testkit.Client(t, h).Get("/api/things?failure=" + url.QueryEscape(failure))
+
+			p := res.Problem(c.status)
+			if p.Code != c.code {
+				t.Errorf("code = %q, want %q", p.Code, c.code)
+			}
+			if c.shown {
+				if want := (httpx.FieldError{Field: "failure", Message: "shown"}); len(p.Errors) != 1 || p.Errors[0] != want {
+					t.Errorf("errors = %+v, want only %+v", p.Errors, want)
+				}
+				if strings.Contains(logged.String(), "ERROR") {
+					t.Errorf("an expected error is logged as unexpected: %s", logged)
+				}
+				return
+			}
+			assertHidden(t, res, logged, "password=x")
+		})
+	}
+}
+
+func TestCauseOfAHumaErrorIsHidden(t *testing.T) {
+	cause := errors.New("the password=x")
+	for name, c := range map[string]struct {
+		err    error
+		status int
+	}{
+		"not found": {huma.Error404NotFound("no", cause), 404},
+		"internal":  {huma.Error500InternalServerError("no", cause), 500},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api, h, logged := newAPI(testkit.Authenticator{})
+			httpx.Register(api, httpx.Public(), operation("GET", "/api/things"), failing(c.err))
+			res := testkit.Client(t, h).Get("/api/things")
+			if p := res.Problem(c.status); len(p.Errors) != 0 {
+				t.Errorf("errors = %+v, want none", p.Errors)
+			}
+			assertHidden(t, res, logged, "password=x")
+		})
+	}
+}
+
 func assertHiddenAndLogged(t *testing.T, res *testkit.Response, logged *bytes.Buffer, secret string) {
 	t.Helper()
 	if p := res.Problem(http.StatusInternalServerError); p.Code != "internal" {
 		t.Errorf("code = %q, want internal", p.Code)
 	}
+	assertHidden(t, res, logged, secret)
+}
+
+// assertHidden checks that the secret is in the first log line, with the request
+// ID, and not in the answer.
+func assertHidden(t *testing.T, res *testkit.Response, logged *bytes.Buffer, secret string) {
+	t.Helper()
 	if strings.Contains(string(res.Body), secret) {
 		t.Errorf("body shows the error: %s", res.Body)
 	}
