@@ -2,9 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b0f11" media="(prefers-color-scheme: dark)" />
     <title>Nullapp</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/src/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <script src="/theme.js"></script>
   </head>
   <body>
     <div id="app"></div>

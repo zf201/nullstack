@@ -1,4 +1,5 @@
 import type { Problem } from "../api";
+import { texts } from "./texts";
 
 /** Returns the message of each wrong field by the field's name. */
 export function fieldErrors(error: unknown): Record<string, string> {
@@ -15,10 +16,10 @@ export function fieldErrors(error: unknown): Record<string, string> {
  */
 export function messageFor(error: unknown, shownFields: readonly string[] = []): string {
   // This is how fetch fails without an answer.
-  if (error instanceof TypeError) return "Could not reach the server. Check your connection and try again.";
+  if (error instanceof TypeError) return texts.problem.noConnection;
   // Such as the error page of a proxy, or an answer cut in half.
-  if (!isProblem(error)) return "The server gave an unexpected answer. Please try again later.";
-  if (error.status >= 500) return "Something went wrong on the server. Please try again later.";
+  if (!isProblem(error)) return texts.problem.unexpected;
+  if (error.status >= 500) return texts.problem.server;
 
   const all = wrongFields(error);
   const others = all.filter(({ field }) => !shownFields.includes(field));
