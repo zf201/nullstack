@@ -16,8 +16,10 @@ import { EmptyState } from "../../ui/EmptyState";
 import { Field } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
 import { type IconName, icons } from "../../ui/icons";
+import { FileInput } from "../../ui/FileInput";
 import { Input } from "../../ui/Input";
 import { Kbd } from "../../ui/Kbd";
+import { Link } from "../../ui/Link";
 import { Menu } from "../../ui/Menu";
 import { Notice } from "../../ui/Notice";
 import { SearchPicker } from "../../ui/SearchPicker";
@@ -27,6 +29,7 @@ import { Table } from "../../ui/Table";
 import { Textarea } from "../../ui/Textarea";
 import { Time } from "../../ui/Time";
 import { toast } from "../../ui/Toast";
+import { type Order, OrderForm } from "./OrderForm";
 
 /** Every component in every state, at /dev/ui. The build leaves this page out. A new component gets a section here. */
 export function ComponentsPage() {
@@ -38,7 +41,7 @@ export function ComponentsPage() {
         <Inputs />
         <Choices />
         <Pickers />
-        <Section title="Badge · Kbd · Time">
+        <Section title="Badge · Kbd · Time · Link">
           <Row>
             <Badge>Draft</Badge>
             <Badge tone="accent">New</Badge>
@@ -56,7 +59,10 @@ export function ComponentsPage() {
             <Kbd keys="mod+k" /> go to <Kbd keys="/" /> search <Kbd keys="n" /> new
           </Row>
           <Row>
-            <Time value={new Date().toISOString()} /> · <Time value="2026-01-31" />
+            <Time value={new Date().toISOString()} /> · <Time value="2026-01-31" /> · <Time value={null} />
+          </Row>
+          <Row>
+            <Link href="https://example.com" /> · <Link email="ana@example.com" />
           </Row>
         </Section>
         <Section title="Notice">
@@ -152,6 +158,8 @@ function Inputs() {
   const [wrong, setWrong] = useState("orders@harborprint");
   const [search, setSearch] = useState("harbor");
   const [day, setDay] = useState(today);
+  const [password, setPassword] = useState("secret");
+  const [file, setFile] = useState<File | null>(null);
   return (
     <Section title="Field · Input">
       <Field label="Name">
@@ -168,6 +176,12 @@ function Inputs() {
       </Field>
       <Field label="Due">
         <Input type="date" value={day} onValue={setDay} />
+      </Field>
+      <Field label="Password">
+        <Input type="password" autocomplete="current-password" value={password} onValue={setPassword} />
+      </Field>
+      <Field label="Contract" optional>
+        <FileInput value={file} onValue={setFile} accept=".pdf" />
       </Field>
       <Input type="search" icon="search" aria-label="Search" value={search} onValue={setSearch} end={<Kbd keys="/" />} />
     </Section>
@@ -236,13 +250,15 @@ function Pickers() {
 }
 
 function Overlays() {
-  const [open, setOpen] = useState<"dialog" | "form" | null>(null);
+  const [open, setOpen] = useState<"dialog" | "form" | "order" | null>(null);
   const close = () => setOpen(null);
+  const [order, setOrder] = useState<Order>();
   return (
     <Section title="Dialog · confirm · Menu · toast">
       <Row>
         <Button onClick={() => setOpen("dialog")}>Dialog</Button>
         <Button onClick={() => setOpen("form")}>Form that fails</Button>
+        <Button onClick={() => setOpen("order")}>{order ? "Form, edit" : "Form"}</Button>
         <Button
           onClick={() => {
             void confirm({ title: "Delete Harbor Print Studio?", text: "This cannot be undone.", confirmLabel: "Delete customer", danger: true }).then((yes) =>
@@ -278,6 +294,18 @@ function Overlays() {
         </Dialog>
       )}
       {open === "form" && <FailingForm onClose={close} />}
+      {open === "order" && (
+        <OrderForm
+          order={order}
+          onClose={close}
+          save={async (edit) => {
+            await wait(300);
+            const saved = { ...edit, id: "1", customerName: order?.customerName ?? "a new customer" };
+            setOrder(saved);
+            return saved;
+          }}
+        />
+      )}
     </Section>
   );
 }

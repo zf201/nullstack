@@ -23,6 +23,9 @@ const Control = createContext<ControlProps>({});
 /** What a control takes from the Field around it, so that label, hint and error belong to it. */
 export const useField = (): ControlProps => useContext(Control);
 
+/** The ID of the label, for a control with a part that needs the same name. */
+export const labelIdOf = (id: string) => `${id}-label`;
+
 /**
  * A label with one control inside: Input, Textarea, Select or SearchPicker. Shows
  * the hint or the error below and connects all of them for screen readers.
@@ -43,7 +46,7 @@ export function Field({ label, hint, error, optional, class: className, children
   };
   return (
     <div class={cx("grid gap-1.5", className)}>
-      <label for={id} class="justify-self-start font-medium">
+      <label id={labelIdOf(id)} for={id} class="justify-self-start font-medium">
         {label} {optional && <span class="font-normal text-ink-2">{texts.optional}</span>}
       </label>
       <Control.Provider value={control}>{children}</Control.Provider>

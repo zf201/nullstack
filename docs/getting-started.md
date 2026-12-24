@@ -50,7 +50,7 @@ Start Docker, then:
 null dev
 ```
 
-The first time, this downloads the database and the Go packages. Then it prints an address. Open it, and add a customer.
+The first time, this downloads the database and the Go packages. Then it prints an address. Open it: the page there says what you can do next. Go to Customers, and add one.
 
 Now look at the terminal. The app has "sent" a mail about the new customer. In development, mail is only printed.
 
@@ -211,16 +211,11 @@ It prints the files that it wrote. In `web/src/api/types.gen.ts`, `Customer` now
 
 All changes of this step are in `web/src/features/customers/CustomerForm.tsx`.
 
-The form starts with empty values, or with those of the customer to change. Replace the line that starts with `const { name, email`:
+The form starts with empty values, or with those of the customer to change. Replace the two lines that start with `const blank` and `const editOf`:
 
 ```tsx
-  const { name, email, phone, status, notes } = customer ?? { name: "", email: "", phone: "", status: "lead", notes: "" };
-```
-
-And the line with `initial`:
-
-```tsx
-    initial: { name, email, phone, status, notes },
+const blank: CustomerEdit = { name: "", email: "", phone: "", status: "lead", notes: "", version: 0 };
+const editOf = ({ name, email, phone, status, notes, version }: Customer): CustomerEdit => ({ name, email, phone, status, notes, version });
 ```
 
 Below the `</Field>` of the email, add another field:
@@ -245,7 +240,7 @@ Look at the browser: add a customer with a phone number, and open it.
 
 ### 9. The tests of the web app
 
-The customers in the tests need a phone number too. In `web/src/features/customers/CustomerForm.test.tsx`, replace `notes: ""` everywhere, which is three times, with:
+The customers in the tests need a phone number too. In `web/src/features/customers/CustomerForm.test.tsx`, replace `notes: ""` everywhere, which is four times, with:
 
 ```tsx
 notes: "", phone: ""

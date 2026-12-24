@@ -18,7 +18,7 @@ export function CustomerList() {
   const status = statusOptions.find(({ value }) => value === filters.values.status)?.value;
   const list = useList(listCustomersInfiniteOptions({ query: { ...(search && { search }), ...(status && { status }) } }));
   const [form, setForm] = useState<{ customer?: Customer }>();
-  const deleteCustomer = useDeleteCustomer();
+  const { remove } = useDeleteCustomer();
 
   return (
     <>
@@ -47,7 +47,7 @@ export function CustomerList() {
           { label: "Open", icon: "eye", onSelect: () => route(`/customers/${customer.id}`) },
           { label: "Edit", icon: "pencil", onSelect: () => setForm({ customer }) },
           { separator: true },
-          { label: "Delete…", icon: "trash-2", danger: true, onSelect: () => void deleteCustomer(customer) },
+          { label: "Delete…", icon: "trash-2", danger: true, onSelect: () => remove(customer) },
         ]}
       />
       {form && <CustomerForm {...form} onClose={() => setForm(undefined)} />}

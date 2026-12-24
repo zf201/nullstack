@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
-import { useLayoutEffect, useRef } from "preact/hooks";
 import { cx } from "../lib/cx";
+import { useKeepFocus } from "../lib/focus";
 import { texts } from "../lib/texts";
 import { Button } from "./Button";
 import { Menu, type MenuItem } from "./Menu";
@@ -56,25 +56,12 @@ const placeholders = ["w-2/5", "w-1/4", "w-3/5", "w-1/3", "w-1/2", "w-1/4", "w-2
  * />
  */
 export function Table<Row extends { id: string }>({ label, rows, columns, secondary, rowHref, rowName, rowActions, busy, footer }: TableProps<Row>) {
-  const box = useRef<HTMLDivElement>(null);
-  const hasFocus = useRef(false);
-
-  // When the row with the focus is deleted, the focus stays in the table.
-  useLayoutEffect(() => {
-    if (hasFocus.current && document.activeElement === document.body) box.current?.focus({ preventScroll: true });
-  }, [rows]);
+  const focus = useKeepFocus<HTMLDivElement>();
 
   const cellClass = (column: Column<Row>) => cx(column.hideBelow && hidden[column.hideBelow], column.align && "text-end tabular-nums");
 
   return (
-    <div
-      ref={box}
-      tabIndex={-1}
-      aria-busy={busy || rows === undefined}
-      onFocusIn={() => (hasFocus.current = true)}
-      onFocusOut={(event) => (hasFocus.current = event.relatedTarget === null)}
-      class="overflow-hidden rounded-lg border border-line"
-    >
+    <div {...focus} aria-busy={busy || rows === undefined} class="overflow-hidden outline-none rounded-lg border border-line">
       <table aria-label={label} class="w-full table-fixed border-collapse">
         <colgroup>
           {columns.map((column) => (

@@ -1,6 +1,6 @@
 import { type ComponentChildren, Fragment } from "preact";
 import { useLocation } from "preact-iso";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useErrorBoundary, useRef, useState } from "preact/hooks";
 import { appName } from "../lib/app";
 import { cx } from "../lib/cx";
 import { useShortcut } from "../lib/shortcuts";
@@ -14,6 +14,7 @@ import type { IconName } from "../ui/icons";
 import { Kbd } from "../ui/Kbd";
 import { Menu } from "../ui/Menu";
 import { Modal } from "../ui/Modal";
+import { Notice } from "../ui/Notice";
 import { dismissErrors, Toaster } from "../ui/Toast";
 import { GoTo } from "./GoTo";
 
@@ -80,7 +81,7 @@ export function AppShell({ nav, user, children }: AppShellProps) {
             <AccountMenu user={user} look="avatar" side="bottom" />
           </header>
           <main ref={main} id="content" tabIndex={-1} class="mx-auto max-w-280 px-8 pt-6 pb-24 outline-none max-md:px-4 max-md:pt-4">
-            {children}
+            <Boundary path={path}>{children}</Boundary>
           </main>
         </div>
       </div>
@@ -97,6 +98,20 @@ export function AppShell({ nav, user, children }: AppShellProps) {
       <Toaster />
       <Confirmer />
     </>
+  );
+}
+
+/** Keeps the navigation when a page breaks, until the next page or another try. */
+function Boundary({ path, children }: { path: string; children: ComponentChildren }) {
+  const [error, reset] = useErrorBoundary((reason: unknown) => console.error(reason)) as [unknown, () => void];
+  const latest = useRef(reset);
+  latest.current = reset;
+  useEffect(() => latest.current(), [path]);
+  if (!error) return <>{children}</>;
+  return (
+    <Notice tone="danger" title={texts.pageBroke} action={{ label: texts.tryAgain, icon: "rotate-cw", onClick: reset }}>
+      {texts.problem.again}
+    </Notice>
   );
 }
 

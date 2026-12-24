@@ -72,7 +72,7 @@ test("shows the shape of the table and says that it loads, then the rows", async
 test("invites to add the first one, with nothing to search in", async () => {
   answer({ items: [] });
   open();
-  await screen.findByText("No people yet");
+  await screen.findByRole("heading", { name: "No people yet" });
   expect(screen.queryByRole("searchbox")).toBeNull();
   expect(screen.getAllByRole("button", { name: "New person" })).toHaveLength(1);
 });
@@ -80,7 +80,7 @@ test("invites to add the first one, with nothing to search in", async () => {
 test("says that nothing matches, and clears the search", async () => {
   answer({ items: [] });
   open("/people?search=a%26b");
-  await screen.findByText("No people match “a&b”");
+  await screen.findByRole("heading", { name: "No people match “a&b”" });
   expect(load.mock.calls[0]?.[0]).toBe("a&b");
   answer({ items: [ana] });
   await userEvent.click(screen.getByRole("button", { name: "Clear search" }));

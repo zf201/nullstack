@@ -50,6 +50,18 @@ export function useList<Row, Key extends QueryKey, After>(options: { queryKey: K
 }
 
 /**
+ * Puts a record that was just saved into every loaded list, so that the next edit
+ * starts from it, and loads the lists again.
+ */
+export function saveRow<Row extends { id: string }>(queryClient: QueryClient, queryKey: QueryKey, saved: Row) {
+  queryClient.setQueriesData<InfiniteData<Page<Row>>>(
+    { queryKey },
+    (data) => data && { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.map((row) => (row.id === saved.id ? saved : row)) })) },
+  );
+  void queryClient.invalidateQueries({ queryKey });
+}
+
+/**
  * Takes a row out of every loaded list at once, before the server has answered.
  * Returns what puts it back.
  */

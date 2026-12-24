@@ -18,6 +18,8 @@
   --color-raised: light-dark(#ffffff, #151b1e); /* dialog, menu, toast */
   --color-field: light-dark(#ffffff, #0f1416); /* inputs */
   --color-control: light-dark(#ffffff, #1b2327); /* secondary button */
+  --color-control-hover: color-mix(in oklab, var(--color-control), var(--color-ink) 6%);
+  --color-control-active: color-mix(in oklab, var(--color-control), var(--color-ink) 12%);
   --color-hover: light-dark(#eef1f3, #1b2327);
   --color-pressed: light-dark(#e3e8ea, #253036); /* current nav item, skeleton */
   /* lines */
@@ -31,9 +33,13 @@
   --color-accent: light-dark(#117474, #38f2f2);
   --color-on-accent: light-dark(#ffffff, #052a2a);
   --color-accent-soft: light-dark(#e2f4f4, #0e3236);
+  --color-accent-hover: color-mix(in oklab, var(--color-accent), var(--color-ink) 14%);
+  --color-accent-active: color-mix(in oklab, var(--color-accent), var(--color-ink) 26%);
   /* meaning */
   --color-danger: light-dark(#c4302b, #e5544d);
   --color-on-danger: light-dark(#ffffff, #190404);
+  --color-danger-hover: color-mix(in oklab, var(--color-danger), var(--color-ink) 14%);
+  --color-danger-active: color-mix(in oklab, var(--color-danger), var(--color-ink) 26%);
   --color-danger-ink: light-dark(#b3261e, #ff8b82);
   --color-danger-soft: light-dark(#fdeceb, #3a1513);
   --color-success-ink: light-dark(#17703a, #5dd596);
@@ -156,9 +162,11 @@
   [aria-disabled="true"] {
     cursor: not-allowed;
   }
+  html {
+    scrollbar-gutter: stable; /* so that nothing moves when a dialog hides the scrollbar */
+  }
   html:has(dialog[open]) {
     overflow: hidden;
-    scrollbar-gutter: stable;
     /* Shows only where the scrollbar was, which the shade of the dialog leaves out. */
     background: linear-gradient(var(--color-scrim), var(--color-scrim)) var(--color-page);
   }
@@ -285,6 +293,27 @@
     }
   }
 
+  /* The highlight of a list whose field has the focus. A bar, because the shade alone
+     is hard to see. */
+  .active-option {
+    box-shadow: inset 2px 0 var(--color-accent);
+  }
+
+  /* Only for what takes a while: a quick answer comes before it shows. */
+  .skeleton {
+    animation:
+      show 1ms 150ms backwards,
+      var(--animate-pulse) 150ms;
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  }
+  @keyframes show {
+    from {
+      visibility: hidden;
+    }
+  }
+
   .toast {
     transition:
       opacity var(--slow) var(--ease-out),
@@ -293,5 +322,16 @@
       opacity: 0;
       translate: 0 8px;
     }
+  }
+}
+
+/* High contrast, where the system takes away backgrounds and shadows. It is in no
+   layer, so that no class wins over it. */
+@media (forced-colors: active) {
+  .active-option,
+  [role^="menuitem"]:focus,
+  a[aria-current="page"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

@@ -2,7 +2,83 @@
 
 # What an interface is made of
 
-Look here before you write interface code. Everything is shown in every state at /dev/ui while the app runs with `null dev`. How it fits together, and how to make a page and a form: docs/frontend.md.
+Look here before you write interface code. Everything is shown in every state at /dev/ui while the app runs with `null dev`.
+
+## How to make a page
+
+1. A list: copy `src/features/customers/CustomerList.tsx`. `ListPage` shows it in every state; the operation answers `{ items, next }`.
+2. One record: copy `src/features/customers/CustomerDetails.tsx`, and `useDeleteCustomer.ts` for deleting.
+3. Return it from a page in `src/pages`, add the page to `src/App.tsx`, and to `src/nav.ts` if it belongs in the sidebar.
+
+## How to make a form
+
+This one adds and changes an order. In a feature, `save` is the `mutateAsync` of a mutation: `src/features/customers/CustomerForm.tsx` shows that, what to refresh, and `reload` for when two people change the same record.
+
+```tsx
+import { listCustomers } from "../../api";
+import { FormDialog } from "../../layouts/FormDialog";
+import { today } from "../../lib/dates";
+import { useForm } from "../../lib/form";
+import { Field } from "../../ui/Field";
+import { Input } from "../../ui/Input";
+import { SearchPicker } from "../../ui/SearchPicker";
+import { toast } from "../../ui/Toast";
+
+// In a feature, these two are types from src/api.
+export type Order = { id: string; customerId: string; customerName: string; dueOn: string; quantity: number };
+export type OrderEdit = Pick<Order, "customerId" | "dueOn" | "quantity">;
+
+/** What the controls hold. The names are those of the API, so that its errors find their fields. */
+type Values = { customerId: { id: string; name: string } | null; dueOn: string; quantity: string };
+
+const blank = (): Values => ({ customerId: null, dueOn: today(), quantity: "" });
+const editOf = ({ customerId, customerName, dueOn, quantity }: Order): Values => ({
+  customerId: { id: customerId, name: customerName },
+  dueOn,
+  quantity: String(quantity),
+});
+
+async function searchCustomers(search: string, signal: AbortSignal) {
+  const { data } = await listCustomers({ query: search ? { search } : {}, signal, throwOnError: true });
+  return data.items;
+}
+
+type OrderFormProps = { order?: Order | undefined; save: (order: OrderEdit) => Promise<Order>; onClose: () => void };
+
+/** Adds an order, or changes the given one. */
+export function OrderForm({ order, save, onClose }: OrderFormProps) {
+  const form = useForm({
+    initial: order ? editOf(order) : blank(),
+    // The form has refused an empty customer and an empty number by now.
+    save: ({ customerId, dueOn, quantity }) => save({ customerId: customerId?.id ?? "", dueOn, quantity: Number(quantity) }),
+    onSaved: (saved) => {
+      onClose();
+      toast(`The order of ${saved.customerName} was saved`);
+    },
+  });
+
+  return (
+    <FormDialog title={order ? "Edit order" : "New order"} submitLabel={order ? "Save changes" : "Add order"} form={form} onClose={onClose}>
+      <Field label="Customer" error={form.errors.customerId}>
+        <SearchPicker {...form.field("customerId")} search={searchCustomers} itemLabel={({ name }) => name} itemHint={({ email }) => email} />
+      </Field>
+      <Field label="Due" error={form.errors.dueOn}>
+        <Input {...form.field("dueOn")} type="date" />
+      </Field>
+      <Field label="Quantity" error={form.errors.quantity}>
+        <Input {...form.field("quantity")} type="number" min={1} step={1} />
+      </Field>
+    </FormDialog>
+  );
+}
+```
+
+- **Names:** each value has the name that the API gives it, and a `Field`. Then its errors appear there. Everything else appears at the top of the form.
+- **A record:** `SearchPicker`. The value is the record, or its ID and name; send the ID.
+- **A day:** `type="date"`. The value is text such as 2026-12-24, as in the API. If it is optional, send `dueOn || null`, or what the API wants for none.
+- **A number:** `type="number"`. The value is text, so that the field can be empty: send `Number(quantity)`, and for an optional one `quantity === "" ? null : Number(quantity)`. The form refuses half a date, what is no number, and an empty number or day that is not optional.
+- **A file:** `FileInput`. **A few fixed values:** `Select`. **Yes or no:** `Checkbox`.
+- **Addresses from data:** `Link`, never `<a href={…}>`: only http, https and mailto are safe.
 
 ## Pages and dialogs
 
@@ -61,12 +137,30 @@ return (
 );
 ```
 
+### LoadError
+
+`src/layouts/LoadError`: Takes the place of what could not be loaded. ListPage and DetailPage have it.
+
+```tsx
+if (query.isError) return <LoadError what="The report" error={query.error} isLoading={query.isFetching} onTryAgain={() => void query.refetch()} />;
+```
+
 ### PageHead
 
 `src/layouts/PageHead`: The title of a page, also in the browser tab, with its actions at the right. ListPage and DetailPage have one; use it for a page of another shape.
 
 ```tsx
 <PageHead title="Settings" actions={<Button variant="primary">Save</Button>} />
+```
+
+### useDelete
+
+`src/layouts/useDelete`: Deletes a record after a question. In a list, the row goes at once, and comes back if the server refuses. On the page of the record, pass where to go once it is deleted.
+
+```tsx
+const { remove } = useDelete({ noun: "order", mutation: deleteOrderMutation(), lists: listOrdersInfiniteQueryKey() });
+remove({ id: order.id, name: order.number });
+remove({ id: order.id, name: order.number }, () => route("/orders"));
 ```
 
 ## Components
@@ -134,6 +228,16 @@ return (
 </Field>
 ```
 
+### FileInput
+
+`src/ui/FileInput`: Chooses one file.
+
+```tsx
+<Field label="Contract" error={form.errors.contract}>
+  <FileInput {...form.field("contract")} accept=".pdf" />
+</Field>
+```
+
 ### Icon
 
 `src/ui/Icon`: A small picture from src/ui/icons.tsx, which says how to add one. Screen readers skip it, so the meaning has to be in a text next to it or in a label.
@@ -157,6 +261,15 @@ return (
 
 ```tsx
 <Kbd keys="mod+k" />
+```
+
+### Link
+
+`src/ui/Link`: A link to an address from data, such as the website of a customer, or to an email address. Without a safe address it is only text. For a page of the app use <a>.
+
+```tsx
+<Link href={customer.website} />
+<Link email={customer.email} />
 ```
 
 ### Menu
@@ -249,7 +362,7 @@ return (
 
 ### Time
 
-`src/ui/Time`: Shows when something happened, short and in the reader's time zone. The full time is its tooltip. A value without a time, such as a due date, is shown as that day.
+`src/ui/Time`: Shows when something happened, short and in the reader's time zone. The full time is its tooltip. A value without a time, such as a due date, is shown as that day, and no value as "–".
 
 ```tsx
 <Time value={customer.createdAt} />
@@ -285,7 +398,7 @@ const list = useList(listOrdersInfiniteOptions({ query: { search: filters.values
 
 ### useForm
 
-`src/lib/form`: Connects a form with the API: it holds the values, sends them once however often somebody clicks, puts the server's errors at their fields, moves the focus to the first of them, and warns before the page is left with unsaved text. Every value in initial needs a Field, or nobody sees its error.
+`src/lib/form`: Connects a form with the API: it holds the values, sends them once however often somebody clicks, puts the server's errors at their fields, moves the focus to the first of them, and warns before the page is left with unsaved text. With reload, it can take over what somebody else has changed meanwhile.
 
 ```tsx
 const form = useForm({
@@ -305,4 +418,4 @@ const list = useList(listCustomersInfiniteOptions({ query: { search } }));
 
 ## Icons
 
-arrow-left, blocks, calendar, check, chevron-down, chevrons-up-down, circle-check, copy, ellipsis, eye, file-text, folder, info, loader-circle, menu, monitor, moon, package, panel-left, pencil, plus, rotate-cw, search, settings, sun, users, x, circle-alert, trash-2, triangle-alert. To add one, see the comment in src/ui/icons.tsx.
+arrow-left, blocks, check, chevron-down, chevrons-up-down, circle-check, copy, ellipsis, eye, info, loader-circle, menu, monitor, moon, package, panel-left, pencil, plus, rotate-cw, search, settings, sun, users, x, circle-alert, trash-2, triangle-alert. To add one, see the comment in src/ui/icons.tsx.

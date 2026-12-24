@@ -1,9 +1,16 @@
 import { useMutation, useQueryClient } from "@tanstack/preact-query";
 import { useLocation } from "preact-iso";
-import type { Customer } from "../../api";
-import { createCustomerMutation, getCustomerQueryKey, listCustomersInfiniteQueryKey, updateCustomerMutation } from "../../api/@tanstack/preact-query.gen";
+import type { Customer, CustomerEdit } from "../../api";
+import {
+  createCustomerMutation,
+  getCustomerOptions,
+  getCustomerQueryKey,
+  listCustomersInfiniteQueryKey,
+  updateCustomerMutation,
+} from "../../api/@tanstack/preact-query.gen";
 import { FormDialog } from "../../layouts/FormDialog";
 import { useForm } from "../../lib/form";
+import { saveRow } from "../../lib/list";
 import { Field } from "../../ui/Field";
 import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
@@ -11,28 +18,25 @@ import { Textarea } from "../../ui/Textarea";
 import { toast } from "../../ui/Toast";
 import { statusOptions } from "./StatusBadge";
 
+const blank: CustomerEdit = { name: "", email: "", status: "lead", notes: "", version: 0 };
+const editOf = ({ name, email, status, notes, version }: Customer): CustomerEdit => ({ name, email, status, notes, version });
+
 /** Adds a customer, or changes the given one. */
 export function CustomerForm({ customer, onClose }: { customer?: Customer | undefined; onClose: () => void }) {
   const { route } = useLocation();
   const queryClient = useQueryClient();
   const create = useMutation(createCustomerMutation());
-  // Also after an error: if somebody else was faster, the form then opens with their change.
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: listCustomersInfiniteQueryKey() });
-    if (customer) void queryClient.invalidateQueries({ queryKey: getCustomerQueryKey({ path: { id: customer.id } }) });
-  };
-  const update = useMutation({ ...updateCustomerMutation(), onError: refresh });
+  const update = useMutation(updateCustomerMutation());
 
-  const { name, email, status, notes } = customer ?? { name: "", email: "", status: "lead", notes: "" };
   const form = useForm({
-    initial: { name, email, status, notes },
-    save: ({ status, ...values }) =>
-      customer
-        ? update.mutateAsync({ path: { id: customer.id }, body: { ...values, status, version: customer.version } })
-        : create.mutateAsync({ body: values }),
+    initial: customer ? editOf(customer) : blank,
+    save: ({ status, version, ...values }) =>
+      customer ? update.mutateAsync({ path: { id: customer.id }, body: { ...values, status, version } }) : create.mutateAsync({ body: values }),
+    reload: customer && (async () => editOf(await queryClient.fetchQuery(getCustomerOptions({ path: { id: customer.id } })))),
     onSaved: (saved) => {
       onClose();
-      refresh();
+      queryClient.setQueryData(getCustomerQueryKey({ path: { id: saved.id } }), saved);
+      saveRow(queryClient, listCustomersInfiniteQueryKey(), saved);
       if (customer) toast(`${saved.name} was saved`);
       else toast(`${saved.name} was added`, { action: { label: "Open", run: () => route(`/customers/${saved.id}`) } });
     },

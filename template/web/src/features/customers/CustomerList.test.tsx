@@ -66,3 +66,47 @@ test("puts a customer back that the server does not delete", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("Ana could not be deleted. Other data still belongs to this customer");
   await waitFor(() => expect(names()).toEqual(["Ana", "Eva"]));
 });
+
+test("deletes nothing after Cancel", async () => {
+  const requests = serve(() => json({ items: [ana] }));
+  open("/customers");
+  await userEvent.click(await screen.findByRole("button", { name: "Actions for Ana" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(names()).toEqual(["Ana"]);
+  expect(requests.map(({ method }) => method)).toEqual(["GET"]);
+});
+
+test("keeps the focus at the list when its last row is deleted", async () => {
+  let saved = [ana];
+  serve((request) => {
+    if (request.method === "GET") return json({ items: saved });
+    saved = [];
+    return new Response(null, { status: 204 });
+  });
+  open("/customers");
+  await deleteAna();
+  await screen.findByRole("heading", { name: "No customers yet" });
+  await waitFor(() => expect(document.activeElement?.contains(screen.getByRole("heading", { name: "No customers yet" }))).toBe(true));
+  expect(document.activeElement).not.toBe(document.body);
+});
+
+test("edits again from what was just saved, before the list is loaded again", async () => {
+  const versions: number[] = [];
+  let lists = 0;
+  serve(async (request) => {
+    if (request.method === "GET") return lists++ === 0 ? json({ items: [ana] }) : new Promise<Response>(() => {});
+    const body = (await request.json()) as Customer;
+    versions.push(body.version);
+    return json({ ...ana, ...body, version: body.version + 1 });
+  });
+  open("/customers");
+  for (const name of ["Ana", "Ana"]) {
+    await userEvent.click(await screen.findByRole("button", { name: `Actions for ${name}` }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  expect(versions).toEqual([1, 2]);
+});

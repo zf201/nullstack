@@ -35,9 +35,13 @@ export function Checkbox({ label, hint, error, value, onValue, name, disabled, c
             aria-invalid={error !== undefined || undefined}
             aria-describedby={error !== undefined || hint ? noteId : undefined}
             onChange={(event) => onValue(event.currentTarget.checked)}
-            class="peer size-4 appearance-none rounded-sm border border-line-strong bg-field transition-colors checked:border-accent checked:bg-accent disabled:opacity-50 aria-invalid:border-danger-ink"
+            class="peer size-4 appearance-none rounded-sm border border-line-strong bg-field transition-colors checked:border-accent checked:bg-accent disabled:opacity-50 forced-colors:appearance-auto aria-invalid:border-danger-ink"
           />
-          <svg viewBox="0 0 16 16" aria-hidden="true" class="pointer-events-none absolute hidden size-4 fill-none stroke-on-accent stroke-2 peer-checked:block">
+          <svg
+            viewBox="0 0 16 16"
+            aria-hidden="true"
+            class="pointer-events-none absolute hidden size-4 fill-none stroke-on-accent stroke-2 peer-checked:block forced-colors:hidden!"
+          >
             <path d="m4 8 3 3 5-6" />
           </svg>
         </span>

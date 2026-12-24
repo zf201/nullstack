@@ -25,6 +25,21 @@ export const texts = {
     confirm: "Discard",
     cancel: "Keep editing",
   },
+  delete: {
+    title: (name: string) => `Delete ${name}?`,
+    text: "This cannot be undone.",
+    confirm: (noun: string) => `Delete ${noun}`,
+    done: (name: string) => `${name} was deleted`,
+    failed: (name: string) => `${name} could not be deleted.`,
+  },
+  form: {
+    changedByOthers: (value: string) => `Somebody else changed this${value ? ` to “${value}”` : ""}. Saving replaces it.`,
+    incomplete: "is not complete",
+    isRequired: "is required",
+    noNumber: "must be a number",
+    reload: "Load the newer version",
+    reloaded: "This is the newer version, with what you typed.",
+  },
   goTo: {
     title: "Go to",
     button: "Go to…",
@@ -58,9 +73,14 @@ export const texts = {
     searching: "Searching…",
   },
   page: "This page",
+  pageBroke: "This page could not be shown",
   problem: {
+    again: "Try again, or open another page.",
+    invalid: "Validation failed",
     noConnection: "Could not reach the server. Check your connection and try again.",
     server: "Something went wrong on the server. Please try again later.",
+    signedOut: "You are not signed in.",
+    timeout: "The server did not answer in time. If you were saving, look whether it worked.",
     unexpected: "The server gave an unexpected answer. Please try again later.",
   },
   shell: {

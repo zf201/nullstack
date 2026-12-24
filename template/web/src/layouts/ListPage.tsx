@@ -1,15 +1,17 @@
 import type { ComponentChildren } from "preact";
+import { useRef } from "preact/hooks";
+import { cx } from "../lib/cx";
 import type { Filters } from "../lib/filters";
+import { useKeepFocus } from "../lib/focus";
 import type { List } from "../lib/list";
-import { messageFor } from "../lib/problem";
 import { texts } from "../lib/texts";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import type { IconName } from "../ui/icons";
-import { Notice } from "../ui/Notice";
 import { SearchInput } from "../ui/SearchInput";
 import { type Option, Select } from "../ui/Select";
 import { Table, type TableProps } from "../ui/Table";
+import { LoadError } from "./LoadError";
 import { PageHead } from "./PageHead";
 
 type ListPageProps<Row, Name extends string> = Omit<TableProps<Row>, "label" | "rows" | "busy" | "footer"> & {
@@ -47,11 +49,21 @@ export function ListPage<Row extends { id: string }, Name extends string = never
   const isUnused = isEmpty && !filters.isActive && !list.isOld && !list.hasError; // nothing to search in
   const isWaiting = list.isOld || (list.rows === undefined && !list.hasError);
 
-  const problem = list.hasError && (
-    <Notice tone="danger" title={texts.couldNotLoad(title)} action={{ label: texts.tryAgain, icon: "rotate-cw", busy: list.isLoading, onClick: list.tryAgain }}>
-      {messageFor(list.error)}
-    </Notice>
-  );
+  const focus = useKeepFocus<HTMLDivElement>();
+  const toolbar = useRef<HTMLDivElement>(null);
+  const clear = () => {
+    filters.clear();
+    toolbar.current?.querySelector("input")?.focus(); // the button is about to go
+  };
+
+  const noMatch = texts.list.noMatch(noun, search);
+  const status = () => {
+    if (isWaiting) return texts.loading;
+    if (isEmpty) return isUnused ? empty.title : noMatch;
+    return list.rows && texts.list.showing(list.rows.length);
+  };
+
+  const problem = list.hasError && <LoadError what={title} error={list.error} isLoading={list.isLoading} onTryAgain={list.tryAgain} />;
 
   const content = () => {
     if (list.rows === undefined && list.hasError) return problem;
@@ -61,9 +73,9 @@ export function ListPage<Row extends { id: string }, Name extends string = never
         problem || (
           <EmptyState
             icon="search"
-            title={texts.list.noMatch(noun, search)}
+            title={noMatch}
             text={texts.list.noMatchHint}
-            action={<Button onClick={filters.clear}>{choices.length > 0 ? texts.list.clearFilters : texts.list.clearSearch}</Button>}
+            action={<Button onClick={clear}>{choices.length > 0 ? texts.list.clearFilters : texts.list.clearSearch}</Button>}
           />
         )
       );
@@ -85,7 +97,7 @@ export function ListPage<Row extends { id: string }, Name extends string = never
     <>
       <PageHead title={title} actions={!isUnused && action} />
       {!isUnused && (
-        <div class="mt-4 mb-3 flex flex-wrap items-center gap-2">
+        <div ref={toolbar} class="mt-4 mb-3 flex flex-wrap items-center gap-2">
           <SearchInput
             value={search}
             onSearch={(text) => filters.set("search", text)}
@@ -107,9 +119,11 @@ export function ListPage<Row extends { id: string }, Name extends string = never
       )}
       {/* Always there, because screen readers announce only what changes in it. */}
       <p role="status" class="sr-only">
-        {isWaiting ? texts.loading : list.rows && !isEmpty && texts.list.showing(list.rows.length)}
+        {status()}
       </p>
-      <div class={isUnused ? "mt-4" : undefined}>{content()}</div>
+      <div {...focus} class={cx("outline-none", isUnused && "mt-4")}>
+        {content()}
+      </div>
     </>
   );
 }

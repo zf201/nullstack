@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useId, useRef, useState } from "preact/hooks";
 import { cx } from "../lib/cx";
+import { anchor } from "./anchor";
 import { Icon } from "./Icon";
 import type { IconName } from "./icons";
 import { Kbd } from "./Kbd";
@@ -94,7 +95,7 @@ export function Menu({ label, items, side = "bottom", align = "end", children }:
         select?.();
       },
       class: cx(
-        "flex min-h-(--control-h) w-full items-center gap-2 rounded-sm px-2 text-left focus:outline-none aria-disabled:opacity-50",
+        "flex min-h-(--control-h) w-full items-center gap-2 rounded-sm px-2 text-left focus-visible:-outline-offset-2 aria-disabled:opacity-50",
         danger ? "text-danger-ink hover:bg-danger-soft focus:bg-danger-soft" : "hover:bg-hover focus:bg-hover",
       ),
     } as const;
@@ -142,7 +143,10 @@ export function Menu({ label, items, side = "bottom", align = "end", children }:
         data-align={align}
         onKeyDown={onKeyDown}
         onBeforeToggle={(event) => {
-          if (event.newState === "open") setWasOpen(true);
+          if (event.newState !== "open") return;
+          const button = document.querySelector<HTMLElement>(`[popovertarget="${id}"]`);
+          if (button) anchor(event.currentTarget, button);
+          setWasOpen(true);
         }}
         onToggle={(event) => {
           const isOpenNow = event.newState === "open";

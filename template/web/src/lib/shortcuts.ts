@@ -23,6 +23,12 @@ export function ariaKeys(shortcut: string): string {
 }
 
 /**
+ * Reports whether the key belongs to an input method, such as one for Japanese:
+ * its Enter and Escape are for its own list of words.
+ */
+export const isComposing = (event: KeyboardEvent): boolean => event.isComposing || event.keyCode === 229; // 229 is for Safari
+
+/**
  * Runs something on a key while the component is on the page: "n", "/" or "mod+k",
  * where mod is ⌘ on a Mac and Ctrl elsewhere. Single keys do nothing while somebody
  * types, and no shortcut works behind an open dialog.
@@ -51,6 +57,7 @@ export function useShortcut(keys: string | undefined, run: () => void, label = "
 function matches(keys: string, event: KeyboardEvent): boolean {
   const [key, needsMod] = keys.startsWith("mod+") ? [keys.slice(4), true] : [keys, false];
   if (event.key.toLowerCase() !== key || event.altKey) return false;
+  if (needsMod && event.shiftKey) return false; // ⌘⇧B and ⌘⇧K belong to the browser
   if (needsMod) return isMac ? event.metaKey : event.ctrlKey;
   const isTyping = event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]") !== null;
   return !isTyping && !event.metaKey && !event.ctrlKey;

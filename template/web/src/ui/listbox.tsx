@@ -52,7 +52,7 @@ export function Option({ id, isActive, isChosen = false, onPoint, onChoose, chil
       aria-selected={isChosen}
       onPointerMove={onPoint}
       onClick={onChoose}
-      class={cx("flex min-h-(--control-h) items-center gap-2 rounded-sm px-2", isActive && "bg-hover")}
+      class={cx("flex min-h-(--control-h) items-center gap-2 rounded-sm px-2", isActive && "active-option bg-hover")}
     >
       {children}
     </div>

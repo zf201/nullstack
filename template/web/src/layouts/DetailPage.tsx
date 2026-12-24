@@ -1,10 +1,10 @@
 import type { ComponentChildren } from "preact";
-import { isProblem, messageFor } from "../lib/problem";
+import { isProblem } from "../lib/problem";
 import { texts } from "../lib/texts";
 import { EmptyState } from "../ui/EmptyState";
 import { Icon } from "../ui/Icon";
-import { Notice } from "../ui/Notice";
 import { Skeleton } from "../ui/Skeleton";
+import { LoadError } from "./LoadError";
 import { PageHead } from "./PageHead";
 
 type DetailPageProps<Item> = {
@@ -34,35 +34,32 @@ type DetailPageProps<Item> = {
 export function DetailPage<Item>({ back, query, title, note, actions, children }: DetailPageProps<Item>) {
   const { data, error } = query;
   const isMissing = isProblem(error) && error.status === 404;
+  const isLoading = !isMissing && data === undefined && !query.isError;
+
+  const content = () => {
+    if (isMissing) return <EmptyState icon="search" title={texts.notFound.text} />;
+    if (data !== undefined) return children(data);
+    if (query.isError) return <LoadError what={texts.page} error={error} isLoading={query.isFetching} onTryAgain={() => void query.refetch()} />;
+    return (
+      <div aria-busy="true" class="grid gap-6">
+        <Skeleton class="w-2/3" />
+        <Skeleton class="w-1/2" />
+      </div>
+    );
+  };
+
   return (
-    <>
+    <div class="max-w-180">
       <a href={back.href} class="mb-2 inline-flex items-center gap-1.5 rounded-sm text-ink-2 hover:text-ink touch:min-h-11">
         <Icon name="arrow-left" />
         {back.label}
       </a>
-      {isMissing ? (
-        <EmptyState icon="search" title={error.title} text={texts.notFound.text} />
-      ) : data !== undefined ? (
-        <>
-          <PageHead title={title(data)} note={note?.(data)} actions={actions?.(data)} />
-          <div class="mt-4 grid gap-6">{children(data)}</div>
-        </>
-      ) : query.isError ? (
-        <Notice
-          tone="danger"
-          title={texts.couldNotLoad(texts.page)}
-          action={{ label: texts.tryAgain, icon: "rotate-cw", busy: query.isFetching, onClick: () => void query.refetch() }}
-        >
-          {messageFor(error)}
-        </Notice>
+      {isMissing || data === undefined ? (
+        <PageHead title={isMissing ? error.title : isLoading ? texts.loading : back.label} />
       ) : (
-        <div aria-busy="true" role="status" class="grid gap-6">
-          <span class="sr-only">{texts.loading}</span>
-          <Skeleton class="mt-2 h-5 w-56" />
-          <Skeleton class="w-2/3" />
-          <Skeleton class="w-1/2" />
-        </div>
+        <PageHead title={title(data)} note={note?.(data)} actions={actions?.(data)} />
       )}
-    </>
+      <div class="mt-4 grid gap-6">{content()}</div>
+    </div>
   );
 }

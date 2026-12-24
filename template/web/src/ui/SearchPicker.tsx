@@ -1,19 +1,23 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { cx } from "../lib/cx";
+import { isComposing } from "../lib/shortcuts";
 import { texts } from "../lib/texts";
+import { anchor } from "./anchor";
 import { Button } from "./Button";
+import { labelIdOf, useField } from "./Field";
 import { Icon } from "./Icon";
 import { Input } from "./Input";
 import { Option, useListbox } from "./listbox";
 
 const pickerDelay = 200; // milliseconds without typing
 
-type SearchPickerProps<Item> = {
-  value: Item | null;
+type SearchPickerProps<Item extends Value, Value> = {
+  /** May have less than what search finds: the ID and the name are enough. */
+  value: Value | null;
   onValue: (value: Item | null) => void;
   /** Asks the API. An empty text gives the first ones. */
   search: (text: string, signal: AbortSignal) => Promise<Item[]>;
-  itemLabel: (item: Item) => string;
+  itemLabel: (item: Value) => string;
   /** Tells two items with the same label apart, such as an email address. */
   itemHint?: (item: Item) => string;
   placeholder?: string;
@@ -35,9 +39,10 @@ type Answer<Item> = { items: Item[]; state: "searching" | "done" | "failed" };
  *   <SearchPicker {...form.field("customer")} search={searchCustomers} itemLabel={(c) => c.name} itemHint={(c) => c.email} />
  * </Field>
  */
-export function SearchPicker<Item extends { id: string }>(props: SearchPickerProps<Item>) {
+export function SearchPicker<Item extends Value, Value extends { id: string }>(props: SearchPickerProps<Item, Value>) {
   const { value, onValue, search, itemLabel, itemHint, placeholder, name, disabled, class: className } = props;
   const listId = useId();
+  const fieldId = useField().id;
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [typed, setTyped] = useState<string | null>(null); // null shows the value
@@ -72,10 +77,12 @@ export function SearchPicker<Item extends { id: string }>(props: SearchPickerPro
   useEffect(() => {
     if (!isOpen) return;
     const popup = list.current;
-    popup?.showPopover({ source: field.current ?? undefined });
+    if (!popup || !field.current) return;
+    anchor(popup, field.current);
+    popup.showPopover({ source: field.current });
     // The keyboard of a phone covers the lower half of the screen.
-    if (matchMedia("(pointer: coarse)").matches) popup?.parentElement?.scrollIntoView({ block: "start", behavior: "smooth" });
-    return () => popup?.hidePopover();
+    if (matchMedia("(pointer: coarse)").matches) popup.parentElement?.scrollIntoView({ block: "start", behavior: "smooth" });
+    return () => popup.hidePopover();
   }, [isOpen]);
 
   const open = () => !disabled && setIsOpen(true);
@@ -86,6 +93,7 @@ export function SearchPicker<Item extends { id: string }>(props: SearchPickerPro
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (isComposing(event)) return;
     if (listbox.move(event)) return open();
     if (event.key === "Enter" && isOpen) {
       event.preventDefault(); // does not send the form
@@ -115,6 +123,7 @@ export function SearchPicker<Item extends { id: string }>(props: SearchPickerPro
         value={typed ?? (value ? itemLabel(value) : "")}
         onValue={(next) => {
           setTyped(next);
+          if (next === "" && value) onValue(null);
           open();
         }}
         onKeyDown={onKeyDown}
@@ -148,6 +157,7 @@ export function SearchPicker<Item extends { id: string }>(props: SearchPickerPro
       {/* eslint-disable-next-line jsx-a11y-x/no-static-element-interactions */}
       <div
         ref={list}
+        id={`${listId}-popup`}
         popover="manual"
         data-align="fill"
         onMouseDown={(event) => event.preventDefault()}
@@ -161,16 +171,19 @@ export function SearchPicker<Item extends { id: string }>(props: SearchPickerPro
         <div
           id={listId}
           role="listbox"
-          aria-label={props["aria-label"] ?? texts.picker.results(items.length)}
+          aria-label={props["aria-label"]}
+          aria-labelledby={props["aria-label"] === undefined && fieldId ? labelIdOf(fieldId) : undefined}
           class={cx(state === "searching" && "opacity-55")}
         >
           {items.map((item, i) => (
             <Option key={item.id} {...listbox.option(i)} isChosen={item.id === value?.id} onChoose={() => choose(item)}>
               <Icon name="check" class={cx(item.id !== value?.id && "invisible")} />
-              <span class="truncate">
-                <Match text={itemLabel(item)} part={text} />
+              <span class="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 py-0.5">
+                <span class="max-w-full truncate">
+                  <Match text={itemLabel(item)} part={text} />
+                </span>
+                {itemHint && <span class="max-w-full truncate text-xs text-ink-2">{itemHint(item)}</span>}
               </span>
-              {itemHint && <span class="ml-auto min-w-0 shrink-20 truncate pl-3 text-xs text-ink-2">{itemHint(item)}</span>}
             </Option>
           ))}
         </div>

@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
+import { useBack } from "../lib/back";
 import type { FormState } from "../lib/form";
 import { texts } from "../lib/texts";
 import { Button } from "../ui/Button";
@@ -34,8 +35,10 @@ type FormDialogProps = {
 export function FormDialog({ title, description, submitLabel, form, onClose, size, children }: FormDialogProps) {
   const latest = useRef(form);
   latest.current = form;
-  const problem = useRef<HTMLDivElement>(null);
-  useEffect(() => problem.current?.scrollIntoView({ block: "nearest" }), [form.message]);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => notice.current?.scrollIntoView({ block: "nearest" }), [form.notice?.text]);
+  useBack(() => void dialog.current?.dispatchEvent(new Event("cancel"))); // the same as Escape
 
   const canClose = () => {
     if (latest.current.isBusy) return false;
@@ -50,6 +53,7 @@ export function FormDialog({ title, description, submitLabel, form, onClose, siz
       description={description}
       size={size}
       onClose={onClose}
+      modalRef={dialog}
       canClose={canClose}
       closeOnOutside={false}
       form={form.props}
@@ -62,9 +66,11 @@ export function FormDialog({ title, description, submitLabel, form, onClose, siz
         </>
       )}
     >
-      {form.message && (
-        <div ref={problem}>
-          <Notice tone="danger">{form.message}</Notice>
+      {form.notice && (
+        <div ref={notice}>
+          <Notice tone={form.notice.tone} action={form.notice.action}>
+            {form.notice.text}
+          </Notice>
         </div>
       )}
       {children}

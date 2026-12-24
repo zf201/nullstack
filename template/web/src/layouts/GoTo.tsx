@@ -1,6 +1,6 @@
 import { useLocation } from "preact-iso";
 import { useId, useMemo, useState } from "preact/hooks";
-import { activeShortcuts } from "../lib/shortcuts";
+import { activeShortcuts, isComposing } from "../lib/shortcuts";
 import { texts } from "../lib/texts";
 import { isDark, setTheme } from "../lib/theme";
 import { Icon } from "../ui/Icon";
@@ -56,7 +56,7 @@ export function GoTo({ nav, onClose }: { nav: readonly NavItem[]; onClose: () =>
               value={text}
               onValue={setText}
               onKeyDown={(event) => {
-                if (listbox.move(event)) return;
+                if (isComposing(event) || listbox.move(event)) return;
                 if (event.key !== "Enter") return;
                 event.preventDefault(); // or the same key would send the form that opens
                 choose(found[listbox.active]);

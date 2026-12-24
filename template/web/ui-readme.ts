@@ -13,7 +13,29 @@ const head = `<!-- Generated from the comments in the code by ui-readme.ts. DO N
 
 # What an interface is made of
 
-Look here before you write interface code. Everything is shown in every state at /dev/ui while the app runs with \`null dev\`. How it fits together, and how to make a page and a form: docs/frontend.md.
+Look here before you write interface code. Everything is shown in every state at /dev/ui while the app runs with \`null dev\`.
+`;
+
+const recipes = (form: string) => `## How to make a page
+
+1. A list: copy \`src/features/customers/CustomerList.tsx\`. \`ListPage\` shows it in every state; the operation answers \`{ items, next }\`.
+2. One record: copy \`src/features/customers/CustomerDetails.tsx\`, and \`useDeleteCustomer.ts\` for deleting.
+3. Return it from a page in \`src/pages\`, add the page to \`src/App.tsx\`, and to \`src/nav.ts\` if it belongs in the sidebar.
+
+## How to make a form
+
+This one adds and changes an order. In a feature, \`save\` is the \`mutateAsync\` of a mutation: \`src/features/customers/CustomerForm.tsx\` shows that, what to refresh, and \`reload\` for when two people change the same record.
+
+\`\`\`tsx
+${form.trimEnd()}
+\`\`\`
+
+- **Names:** each value has the name that the API gives it, and a \`Field\`. Then its errors appear there. Everything else appears at the top of the form.
+- **A record:** \`SearchPicker\`. The value is the record, or its ID and name; send the ID.
+- **A day:** \`type="date"\`. The value is text such as 2026-12-24, as in the API. If it is optional, send \`dueOn || null\`, or what the API wants for none.
+- **A number:** \`type="number"\`. The value is text, so that the field can be empty: send \`Number(quantity)\`, and for an optional one \`quantity === "" ? null : Number(quantity)\`. The form refuses half a date, what is no number, and an empty number or day that is not optional.
+- **A file:** \`FileInput\`. **A few fixed values:** \`Select\`. **Yes or no:** \`Checkbox\`.
+- **Addresses from data:** \`Link\`, never \`<a href={…}>\`: only http, https and mailto are safe.
 `;
 
 const documented = /^\/\*\*\n((?: \*.*\n)+?) \*\/\nexport (?:async )?(?:function|const) (\w+)/gm;
@@ -35,7 +57,8 @@ export function readme(): string {
     return `## ${title}\n\n${entries.map(({ entry }) => entry).join("\n")}`;
   });
   const icons = [...readFileSync(`${src}/ui/icons.tsx`, "utf8").matchAll(/^ {2}"?([a-z][\w-]*)"?: /gm)].map(([, icon]) => icon);
-  return [head, ...parts, `## Icons\n\n${icons.join(", ")}. To add one, see the comment in src/ui/icons.tsx.\n`].join("\n");
+  const form = readFileSync(`${src}/pages/dev/OrderForm.tsx`, "utf8");
+  return [head, recipes(form), ...parts, `## Icons\n\n${icons.join(", ")}. To add one, see the comment in src/ui/icons.tsx.\n`].join("\n");
 }
 
 if (import.meta.main) writeFileSync(process.argv[2] ?? `${import.meta.dirname}/src/ui/README.md`, readme());

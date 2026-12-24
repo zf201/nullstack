@@ -29,10 +29,10 @@ type ButtonProps = AriaAttributes &
   };
 
 const variants = {
-  primary: "bg-accent text-on-accent hover:bg-[color-mix(in_oklab,var(--color-accent),var(--color-ink)_14%)]",
-  secondary: "border border-line bg-control shadow-xs hover:bg-hover",
-  ghost: "text-ink-2 hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-expanded:text-ink",
-  danger: "bg-danger text-on-danger hover:bg-[color-mix(in_oklab,var(--color-danger),var(--color-ink)_14%)]",
+  primary: "bg-accent text-on-accent hover:bg-accent-hover active:bg-accent-active",
+  secondary: "border border-line bg-control shadow-xs hover:bg-control-hover active:bg-control-active",
+  ghost: "text-ink-2 hover:bg-hover hover:text-ink active:bg-pressed aria-expanded:bg-hover aria-expanded:text-ink",
+  danger: "bg-danger text-on-danger hover:bg-danger-hover active:bg-danger-active",
 };
 
 /**
@@ -75,7 +75,7 @@ export function Button({
     class: cx(
       "rounded-md transition-colors",
       !isPlain &&
-        "inline-flex items-center justify-center gap-1.5 font-medium whitespace-nowrap select-none active:translate-y-[0.5px] aria-disabled:opacity-50",
+        "inline-flex items-center justify-center gap-1.5 font-medium whitespace-nowrap select-none active:translate-y-[0.5px] aria-disabled:opacity-50 forced-colors:border",
       !isPlain && (size === "md" ? "h-(--control-h)" : "h-(--control-h-sm)"),
       !isPlain && (isIconOnly ? (size === "md" ? "w-(--control-h)" : "w-(--control-h-sm)") : size === "md" ? "px-3" : "px-2.5"),
       !isPlain && variants[variant],
@@ -91,7 +91,7 @@ export function Button({
 
   if (href !== undefined) {
     return (
-      <a {...common} ref={(a) => void (element.current = a)} href={isOff ? undefined : href} onClick={onClick}>
+      <a {...common} ref={(a) => void (element.current = a)} href={isOff ? undefined : href} onClick={isOff ? undefined : onClick}>
         {content}
       </a>
     );

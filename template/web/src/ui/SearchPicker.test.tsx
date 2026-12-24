@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/preact";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 import { useState } from "preact/hooks";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -106,4 +106,20 @@ test("says that nothing matches, and that the search failed, and tries again on 
   await waitFor(() => expect(announced()).toContain("Press Enter to try again"));
   await userEvent.keyboard("{Enter}");
   await waitFor(() => expect(options()).toHaveLength(3));
+});
+
+test("has no value once its text is gone, and its list has the name of the field", async () => {
+  render(<Example initial={ana} />);
+  await userEvent.clear(field());
+  expect(value()).toBe("nobody");
+  expect(screen.getByRole("listbox", { name: "Customer" })).toBeTruthy();
+});
+
+test("leaves Enter to an input method", async () => {
+  render(<Example />);
+  field().focus();
+  await userEvent.keyboard("{ArrowDown}");
+  await waitFor(() => expect(options()).toHaveLength(3));
+  fireEvent.keyDown(field(), { key: "Enter", isComposing: true });
+  expect([value(), isOpen()]).toEqual(["nobody", true]);
 });

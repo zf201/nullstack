@@ -1,6 +1,8 @@
 import type { ComponentChildren, RefObject } from "preact";
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useId, useLayoutEffect, useRef } from "preact/hooks";
 import { cx } from "../lib/cx";
+import { isComposing } from "../lib/shortcuts";
+import { openModals, Toaster } from "./Toast";
 
 type ModalProps = {
   label?: string;
@@ -28,24 +30,30 @@ type ModalProps = {
 export function Modal({ label, labelledBy, role, onClose, canClose, closeOnOutside = true, modalRef, class: className, children }: ModalProps) {
   const own = useRef<HTMLDialogElement>(null);
   const element = modalRef ?? own;
+  const id = useId();
+  const isAllowed = useRef(false);
   const isGone = useRef(false);
   const pressedOutside = useRef(false);
 
   useLayoutEffect(() => {
     const dialog = element.current;
     if (!dialog) return;
+    openModals.set([...openModals.get(), id]);
     dialog.showModal();
     // The browser would take the first button, which closes the dialog.
     const first = dialog.querySelector<HTMLElement>("[autofocus], [aria-current=page]") ?? dialog.querySelector<HTMLElement>("input, select, textarea");
     first?.focus();
     return () => {
       isGone.current = true;
+      openModals.set(openModals.get().filter((other) => other !== id));
       dialog.close(); // gives the focus back
     };
-  }, [element]);
+  }, [element, id]);
 
   const close = async () => {
-    if (!canClose || (await canClose())) element.current?.close();
+    if (canClose && !(await canClose())) return;
+    isAllowed.current = true;
+    element.current?.close();
   };
 
   return (
@@ -58,7 +66,7 @@ export function Modal({ label, labelledBy, role, onClose, canClose, closeOnOutsi
       aria-labelledby={labelledBy}
       class={cx("modal bg-raised text-ink shadow-dialog", className)}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
+        if (event.key !== "Escape" || event.defaultPrevented || isComposing(event)) return;
         event.preventDefault();
         void close();
       }}
@@ -75,6 +83,11 @@ export function Modal({ label, labelledBy, role, onClose, canClose, closeOnOutsi
       }}
       onClose={(event) => {
         if (event.target !== event.currentTarget) return;
+        if (canClose && !isAllowed.current && !isGone.current) {
+          // Some browsers let a page refuse Back only once. It opens again, and asks.
+          event.currentTarget.showModal();
+          return void close();
+        }
         const fading = event.currentTarget.getAnimations().map((animation) => animation.finished);
         void Promise.allSettled(fading).then(() => {
           if (!isGone.current) onClose();
@@ -82,6 +95,7 @@ export function Modal({ label, labelledBy, role, onClose, canClose, closeOnOutsi
       }}
     >
       {children(() => void close())}
+      <Toaster modal={id} />
     </dialog>
   );
 }

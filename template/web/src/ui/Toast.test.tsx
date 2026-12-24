@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/preact";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Modal } from "./Modal";
 import { dismissErrors, toast, Toaster } from "./Toast";
 
 beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
@@ -35,4 +36,25 @@ test("keeps an error until it is dismissed or the next page opens", async () => 
   expect(screen.getByRole("alert").textContent).toContain("Ana could not be deleted");
   await act(() => dismissErrors());
   expect(texts()).toEqual([]);
+});
+
+test("shows in the dialog on top, because the page behind is out of reach", async () => {
+  const page = (isOpen: boolean) => (
+    <>
+      <Toaster />
+      {isOpen && (
+        <Modal label="Order" onClose={() => {}}>
+          {() => null}
+        </Modal>
+      )}
+    </>
+  );
+  const { rerender } = render(page(true));
+  await act(() => toast("Not deleted", { tone: "error" }));
+  const isInDialog = () => screen.getByRole("alert").closest("dialog") !== null;
+  expect(isInDialog()).toBe(true);
+  rerender(page(false));
+  await act(() => {});
+  expect(isInDialog()).toBe(false);
+  await act(() => dismissErrors());
 });

@@ -8,10 +8,5 @@ import { cx } from "../lib/cx";
  * <Skeleton class="w-40" />
  */
 export function Skeleton({ class: className = "w-full" }: { class?: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      class={cx("block max-w-full animate-pulse rounded-sm bg-pressed motion-reduce:animate-none", !className.includes("h-") && "h-3", className)}
-    />
-  );
+  return <span aria-hidden="true" class={cx("skeleton block max-w-full rounded-sm bg-pressed", !className.includes("h-") && "h-3", className)} />;
 }

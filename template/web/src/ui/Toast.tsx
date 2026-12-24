@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { createStore } from "../lib/store";
 import { texts } from "../lib/texts";
 import { Button } from "./Button";
@@ -8,6 +8,10 @@ type Options = { tone?: "done" | "error"; action?: { label: string; run: () => v
 type Message = Options & { id: number; text: string };
 
 const messages = createStore<Message[]>([]);
+
+/** The IDs of the open dialogs, the topmost last. Modal adds itself. */
+export const openModals = createStore<string[]>([]);
+
 let lastId = 0;
 
 /**
@@ -29,15 +33,27 @@ const dismiss = (id: number) => messages.set(messages.get().filter((message) => 
 /** Takes the errors away, because the next page has nothing to do with them. */
 export const dismissErrors = () => messages.set(messages.get().filter((message) => message.tone !== "error"));
 
-/** Shows the messages of toast. AppShell has it already. */
-export function Toaster() {
+/**
+ * Shows the messages of toast. AppShell has it already, and so has each Modal, because
+ * nothing outside of an open dialog can be reached or is read out.
+ */
+export function Toaster({ modal }: { modal?: string }) {
+  const element = useRef<HTMLDivElement>(null);
+  const isOnTop = openModals.use().at(-1) === modal;
+  const current = messages.use();
+  useEffect(() => {
+    if (modal) element.current?.showPopover(); // out of the dialog, which would cut it off
+  }, [modal]);
+
   // Always there, because screen readers announce only what changes in it.
   return (
     <div
+      ref={element}
       role="status"
-      class="pointer-events-none fixed inset-x-0 bottom-6 z-40 grid justify-items-center gap-2 px-4 max-md:bottom-[calc(16px+env(safe-area-inset-bottom))]"
+      popover={modal ? "manual" : undefined}
+      class="pointer-events-none fixed inset-x-0 top-auto bottom-6 z-40 m-0 grid w-full max-w-none justify-items-center gap-2 overflow-visible border-0 bg-transparent px-4 py-0 text-ink max-md:bottom-[calc(16px+env(safe-area-inset-bottom))]"
     >
-      {messages.use().map((message) => (
+      {(isOnTop ? current : []).map((message) => (
         <ToastMessage key={message.id} {...message} />
       ))}
     </div>
@@ -61,7 +77,7 @@ function ToastMessage({ id, text, tone = "done", action }: Message) {
       onPointerLeave={() => setIsRead(false)}
       onFocusIn={() => setIsRead(true)}
       onFocusOut={() => setIsRead(false)}
-      class="toast pointer-events-auto flex w-[min(380px,100%)] items-center gap-2.5 rounded-lg border border-line bg-raised py-1.5 pr-1.5 pl-3 shadow-dialog"
+      class="toast pointer-events-auto flex w-fit max-w-[min(480px,100%)] min-w-[min(280px,100%)] items-center gap-2.5 rounded-lg border border-line bg-raised py-1.5 pr-1.5 pl-3 shadow-dialog"
     >
       <Icon name={isError ? "circle-alert" : "circle-check"} class={isError ? "text-danger-ink" : "text-success-ink"} />
       <span class="min-w-0 flex-1 py-1 wrap-anywhere">{text}</span>

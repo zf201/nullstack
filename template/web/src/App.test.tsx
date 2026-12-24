@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { App } from "./App";
 import { appName } from "./lib/app";
 import { renderWithQueries } from "./test/render";
@@ -39,7 +39,7 @@ test("shows a customer that was just added, and opens it", async () => {
     return json(ana, 201);
   });
   open("/customers");
-  await screen.findByText("No customers yet");
+  await screen.findByRole("heading", { name: "No customers yet" });
   await userEvent.keyboard("n");
   await userEvent.type(await screen.findByLabelText("Name"), "Ana");
   await userEvent.type(screen.getByLabelText("Email"), "ana@example.com");
@@ -64,4 +64,47 @@ test("finds pages and actions with ⌘K or Ctrl+K", async () => {
   ).toEqual([expect.stringContaining("New customer")]);
   await userEvent.keyboard("{Enter}");
   await screen.findByRole("dialog", { name: "New customer" });
+});
+
+test("says that a customer does not exist, in the title, too", async () => {
+  serve(() => problem(404, "not_found", "This customer does not exist"));
+  open("/customers/9");
+  await screen.findByRole("heading", { level: 1, name: "This customer does not exist" });
+  await waitFor(() => expect(document.title).toBe(`This customer does not exist · ${appName}`));
+});
+
+test("deletes a customer on its page, and leaves the page once that worked", async () => {
+  let finish = () => {};
+  const isDone = new Promise<void>((resolve) => (finish = resolve));
+  serve(async (request) => {
+    if (request.method === "GET") return json(request.url.endsWith("/1") ? ana : { items: [] });
+    await isDone;
+    return new Response(null, { status: 204 });
+  });
+  open("/customers/1");
+  await userEvent.click(await screen.findByRole("button", { name: "Delete…" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Delete customer" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Delete…" }).getAttribute("aria-busy")).toBe("true"));
+  expect(location.pathname).toBe("/customers/1");
+  finish();
+  await waitFor(() => expect(location.pathname).toBe("/customers"));
+  await screen.findByText("Ana was deleted");
+});
+
+test("says that nobody is signed in, without another try", async () => {
+  serve(() => problem(401, "unauthenticated", "Sign in first"));
+  open("/customers");
+  await screen.findByRole("heading", { name: "You are not signed in." });
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("keeps the navigation when a page breaks", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  serve(() => json({ items: [{ ...ana, status: null, name: { not: "text" } }, null] }));
+  open("/customers");
+  await screen.findByText("This page could not be shown");
+  serve(() => json({ items: [ana] }));
+  await userEvent.click(screen.getByRole("link", { name: "Components" }));
+  await screen.findByRole("heading", { name: "Components" });
+  log.mockRestore();
 });

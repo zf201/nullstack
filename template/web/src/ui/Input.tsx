@@ -1,6 +1,7 @@
 import type { AriaAttributes, ComponentChildren, InputHTMLAttributes, RefObject } from "preact";
 import { useRef } from "preact/hooks";
 import { cx } from "../lib/cx";
+import { isComposing } from "../lib/shortcuts";
 import { texts } from "../lib/texts";
 import { Button } from "./Button";
 import { useField } from "./Field";
@@ -26,7 +27,7 @@ type Native =
 
 type InputProps = AriaAttributes &
   Pick<InputHTMLAttributes<HTMLInputElement>, Native> & {
-    type?: "text" | "date" | "datetime-local" | "email" | "number" | "search" | "tel" | "time" | "url";
+    type?: "text" | "date" | "datetime-local" | "email" | "number" | "password" | "search" | "tel" | "time" | "url";
     role?: "combobox";
     value: string;
     onValue: (value: string) => void;
@@ -72,7 +73,7 @@ export function Input({ icon, busy, end, onValue, inputRef, class: className, ..
         onInput={(event) => onValue(event.currentTarget.value)}
         onKeyDown={(event) => {
           input.onKeyDown?.(event);
-          if (event.key !== "Escape" || !isFilledSearch || event.defaultPrevented) return;
+          if (event.key !== "Escape" || !isFilledSearch || event.defaultPrevented || isComposing(event)) return;
           event.preventDefault(); // the dialog around it stays open
           clear();
         }}

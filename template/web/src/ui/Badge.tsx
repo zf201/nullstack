@@ -3,7 +3,7 @@ import { cx } from "../lib/cx";
 export type Tone = "neutral" | "accent" | "success" | "warning" | "danger";
 
 const tones: Record<Tone, string> = {
-  neutral: "bg-hover text-ink-2",
+  neutral: "bg-pressed text-ink-2",
   accent: "bg-accent-soft text-accent",
   success: "bg-success-soft text-success-ink",
   warning: "bg-warning-soft text-warning-ink",
