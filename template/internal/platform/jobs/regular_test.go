@@ -105,8 +105,13 @@ func TestRegularJobsAreNotRepeatedByAStart(t *testing.T) {
 func TestDailyPlansEachDayOnceWhenItsTimeChanges(t *testing.T) {
 	t.Parallel()
 	pool := testkit.Database(t)
-	startAgain(t, pool, func(c *jobs.Client) { jobs.Daily(c, "00:00", worker(nothing)) })
-	startAgain(t, pool, func(c *jobs.Client) { jobs.Daily(c, "00:01", worker(nothing)) })
+	// Both on the same side of now, or they are planned for different days.
+	before, after := "00:00", "00:01"
+	if day.Of(time.Now().Add(-2*time.Minute)) != day.Today() { // just after midnight
+		before, after = "23:58", "23:59"
+	}
+	startAgain(t, pool, func(c *jobs.Client) { jobs.Daily(c, before, worker(nothing)) })
+	startAgain(t, pool, func(c *jobs.Client) { jobs.Daily(c, after, worker(nothing)) })
 	if n := ticks(t, pool); n != 1 {
 		t.Errorf("%d jobs, want 1", n)
 	}
