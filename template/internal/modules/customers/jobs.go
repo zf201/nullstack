@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
 	"example.com/app/internal/platform/apperr"
@@ -21,21 +20,10 @@ type createdJob struct {
 
 func (createdJob) Kind() string { return "customers.created" }
 
-type jobNotifier struct{ jobs *jobs.Client }
-
-// NewNotifier returns a Notifier that saves a job for each new customer.
-func NewNotifier(c *jobs.Client) Notifier {
-	return jobNotifier{c}
-}
-
-func (n jobNotifier) CustomerCreated(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
-	return n.jobs.InsertTx(ctx, tx, createdJob{CustomerID: id})
-}
-
 // RegisterJobs adds the module's workers. News of customers is sent to the
 // address to.
-func RegisterJobs(r *jobs.Registry, s *Service, sender mail.Sender, to string) {
-	jobs.Add(r, &createdWorker{service: s, sender: sender, to: to})
+func RegisterJobs(j *jobs.Client, s *Service, sender mail.Sender, to string) {
+	jobs.Add(j, &createdWorker{service: s, sender: sender, to: to})
 }
 
 type createdWorker struct {

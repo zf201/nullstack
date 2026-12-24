@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -22,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/platform/config"
+	"example.com/app/internal/platform/httpx"
 	"example.com/app/internal/platform/mail"
 	"example.com/app/internal/platform/testkit"
 	"example.com/app/internal/settings"
@@ -135,7 +137,7 @@ func TestHandlerServesCustomers(t *testing.T) {
 }
 
 func TestRunRejectsUnknownCommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run"}, {"job", "run", "a", "extra"}} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), args, &bytes.Buffer{}, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "serve") {
@@ -282,6 +284,35 @@ func TestRunServeWithoutJobs(t *testing.T) {
 	app = startServe(t)
 	waitFor(t, "the mail", func() bool { return strings.Contains(app.stdout.String(), subject) })
 	app.stop()
+}
+
+func TestRunJob(t *testing.T) {
+	pool := testkit.Database(t)
+	h := newTestApp(t, "development", pool)
+	testkit.Client(t, h).Post("http://localhost/api/customers", map[string]string{"name": "Ana", "email": "ana@example.com"}).Want(http.StatusCreated)
+	setEnv(t, "DATABASE_URL", pool.Config().ConnString())
+	const kind = "customers.created"
+
+	var stdout, stderr testkit.Buffer
+	if code := run(t.Context(), []string{"job", "run", kind}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "ENV=development") {
+		t.Errorf("outside development: run = %d, %q; want 1 and the reason", code, stderr.String())
+	}
+	t.Setenv("ENV", "development")
+	if code := run(t.Context(), []string{"job", "run", "nope"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), kind) {
+		t.Errorf("unknown job: run = %d, %q; want 1 and the jobs there are", code, stderr.String())
+	}
+	if stdout.String() != "" {
+		t.Errorf("output = %q, want none yet", stdout.String())
+	}
+	if code := run(t.Context(), []string{"job", "run", kind}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Subject: New customer: Ana\n") {
+		t.Errorf("run = %d, %q, %q; want 0 and the mail", code, stdout.String(), stderr.String())
+	}
+	wantUntouchedJob(t, pool.Config().ConnString())
+
+	t.Setenv("DATABASE_URL", "postgres://app:app@db.example.com:5432/app")
+	if code := run(t.Context(), []string{"job", "run", kind}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "db.example.com") {
+		t.Errorf("another computer's database: run = %d, %q; want 1 and the reason", code, stderr.String())
+	}
 }
 
 func TestRunServeLogsToTheFile(t *testing.T) {
@@ -564,6 +595,53 @@ func TestRunOpenAPI(t *testing.T) {
 	}
 	if _, err := os.Stat(logFile); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("openapi touched the log file: %v", err)
+	}
+}
+
+// Everyone on the internet may call these. An operation belongs here only if that is
+// what it is for, such as signing in.
+var publicOperations = []string{}
+
+func TestOnlyTheseOperationsArePublic(t *testing.T) {
+	var public []string
+	for _, o := range describedAPI().Operations() {
+		if o.Access == httpx.Public() {
+			public = append(public, o.ID)
+		}
+	}
+	slices.Sort(public)
+	if want := slices.Sorted(slices.Values(publicOperations)); !slices.Equal(public, want) {
+		t.Errorf("public operations = %q, want %q: use httpx.SignedIn(), or add it to publicOperations if everyone may call it", public, want)
+	}
+}
+
+// The web app would have to check for null each time.
+func TestListsInAnswersAreNeverNull(t *testing.T) {
+	document, err := describedAPI().OpenAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded any
+	if err := json.Unmarshal(document, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	lists := 0
+	var check func(place string, value any)
+	check = func(place string, value any) {
+		schema, _ := value.(map[string]any)
+		if types, ok := schema["type"].([]any); ok && slices.Contains(types, "array") {
+			t.Errorf(`%s can be null: add nullable:"false" to its tag in Go, and return an empty list`, place)
+		}
+		if schema["type"] == "array" {
+			lists++
+		}
+		for name, inside := range schema {
+			check(place+"."+name, inside)
+		}
+	}
+	check("the API", decoded)
+	if lists == 0 {
+		t.Error("found no list, so nothing was checked")
 	}
 }
 

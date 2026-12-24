@@ -9,9 +9,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"example.com/app/internal/platform/apperr"
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/testkit"
+	"example.com/app/internal/settings"
 )
 
 func TestIsDuplicate(t *testing.T) {
@@ -60,34 +63,85 @@ func TestEscapeLike(t *testing.T) {
 	}
 }
 
-func TestCursor(t *testing.T) {
-	want := db.Cursor{Time: time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.UTC), ID: uuid.New()}
-	got, err := db.ParseCursor(want.String())
-	if err != nil || !got.Time.Equal(want.Time) || got.ID != want.ID {
-		t.Errorf("ParseCursor = %+v, %v; want %+v", got, err, want)
+type row struct {
+	at time.Time
+	id uuid.UUID
+}
+
+func (r row) position() (time.Time, uuid.UUID) { return r.at, r.id }
+
+func TestPage(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.FixedZone("", 3600))
+	rows := make([]row, settings.PageSize+1)
+	for i := range rows {
+		rows[i] = row{at, uuid.New()}
 	}
-	if s := want.String(); url.QueryEscape(s) != s {
-		t.Errorf("String = %q, want one that needs no escaping in an address", s)
+	for _, n := range []int{0, settings.PageSize} {
+		if page, next := db.Page(rows[:n], row.position); len(page) != n || next != "" {
+			t.Errorf("%d rows give a page of %d and next %q, want all and none", n, len(page), next)
+		}
 	}
-	local := db.Cursor{Time: want.Time.In(time.FixedZone("", 3600)), ID: want.ID}
-	if local.String() != want.String() {
-		t.Error("the same moment in another time zone gives another cursor")
+
+	page, next := db.Page(rows, row.position)
+	if len(page) != settings.PageSize || url.QueryEscape(next) != next {
+		t.Fatalf("page of %d with next %q, want a full one, and a next that needs no escaping in an address", len(page), next)
+	}
+	last := page[len(page)-1]
+	if after, id, err := db.After(next); err != nil || !after.Equal(last.at) || *id != last.id {
+		t.Errorf("After = %v, %v, %v; want the last row of the page, %+v", after, id, err, last)
+	}
+	if after, id, err := db.After(""); after != nil || id != nil || err != nil {
+		t.Errorf("After of nothing = %v, %v, %v; want nothing", after, id, err)
 	}
 }
 
-func TestParseCursorRefuses(t *testing.T) {
+func TestAfterRefuses(t *testing.T) {
 	id := uuid.NewString()
 	encode := base64.RawURLEncoding.EncodeToString
 	for _, s := range []string{
-		"", "nope", "%%%", " ",
+		"nope", "%%%", " ",
 		encode([]byte("2026-01-02T03:04:05Z")),
 		encode([]byte("yesterday " + id)),
 		encode([]byte("2026-01-02T03:04:05Z not-a-uuid")),
 		encode([]byte("294277-01-01T00:00:00Z " + id)), // later than Postgres can hold
 		encode([]byte("2026-01-02T03:04:05Z " + id + "\x00")),
 	} {
-		if got, err := db.ParseCursor(s); err == nil {
-			t.Errorf("ParseCursor(%q) = %+v, want an error", s, got)
+		_, _, err := db.After(s)
+		testkit.WantError(t, err, apperr.KindInvalid, "invalid", "after")
+	}
+}
+
+func TestForeignKeys(t *testing.T) {
+	pool := testkit.Database(t)
+	testkit.Exec(t, pool, `CREATE TABLE parents (id int PRIMARY KEY);
+		CREATE TABLE children (parent int CONSTRAINT child_parent REFERENCES parents);
+		CREATE TABLE strict_children (parent int REFERENCES parents ON DELETE RESTRICT);
+		INSERT INTO parents VALUES (1), (2), (3);
+		INSERT INTO children VALUES (1);
+		INSERT INTO strict_children VALUES (2)`)
+	run := func(sql string) error {
+		_, err := pool.Exec(t.Context(), sql)
+		return err
+	}
+	if err := run("INSERT INTO children VALUES (4)"); !db.IsMissing(err, "child_parent") || db.IsMissing(err, "other") {
+		t.Errorf("a child without its parent: %v, want it missing through child_parent only", err)
+	}
+	for sql, want := range map[string]bool{
+		"DELETE FROM parents WHERE id = 1":  true,
+		"DELETE FROM parents WHERE id = 2":  true,
+		"DELETE FROM parents WHERE id = 3":  false,
+		"INSERT INTO parents VALUES (NULL)": false,
+	} {
+		if err := run(sql); db.IsInUse(err) != want {
+			t.Errorf("%s: %v, want IsInUse = %t", sql, err, want)
 		}
+	}
+}
+
+func TestOrNotFound(t *testing.T) {
+	testkit.WantError(t, db.OrNotFound(fmt.Errorf("get: %w", pgx.ErrNoRows), "note"), apperr.KindNotFound, "not_found", "")
+	other := errors.New("other")
+	if db.OrNotFound(nil, "note") != nil || !errors.Is(db.OrNotFound(other, "note"), other) {
+		t.Error("OrNotFound changes what is no missing row")
 	}
 }

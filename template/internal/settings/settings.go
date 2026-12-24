@@ -10,6 +10,13 @@ import "time"
 // 17 seconds in all. What starts the app must wait longer than that before it
 // kills it.
 
+// Time
+const (
+	// TimeZone is where the people who use the app live. It decides which day it is,
+	// and when daily jobs run. Times are shown in the zone of each reader.
+	TimeZone = "Europe/Ljubljana"
+)
+
 // Web server
 const (
 	// MaxBodyBytes limits a request body, unless the operation sets its own limit.
@@ -54,6 +61,9 @@ const (
 	// seconds and needs up to 7 more to start one again. So after a crash a job
 	// waits at most about 130 seconds, or longer if it had failed before.
 	JobRescueAfter = JobTimeout + 30*time.Second
+	// JobRetention is how long finished jobs are kept. By them the app knows which
+	// regular jobs it has run, so it has to be longer than the time between two runs.
+	JobRetention = 8 * 24 * time.Hour
 	// JobShutdownTimeout is how long running jobs may take to finish when the app
 	// stops. After it they are interrupted, to run again later.
 	JobShutdownTimeout = 5 * time.Second

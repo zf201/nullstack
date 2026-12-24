@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,13 +31,11 @@ func newClient(t *testing.T, work func(context.Context) error) (*jobs.Client, *p
 	t.Helper()
 	pool := testkit.Database(t)
 	var logged testkit.Buffer
-	registry := jobs.NewRegistry()
-	client, err := jobs.New(pool, registry, log.New(&logged))
+	client, err := jobs.New(pool, log.New(&logged))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Added after New, as the app does.
-	jobs.Add(registry, river.WorkFunc(func(ctx context.Context, _ *river.Job[testArgs]) error { return work(ctx) }))
+	jobs.Add(client, river.WorkFunc(func(ctx context.Context, _ *river.Job[testArgs]) error { return work(ctx) }))
 	return client, pool, &logged
 }
 
@@ -96,6 +95,7 @@ func TestJobRunsQuietly(t *testing.T) {
 }
 
 func TestJobsWaitForStart(t *testing.T) {
+	t.Parallel()
 	ran := make(chan bool, 1)
 	client, pool, _ := newClient(t, func(context.Context) error { ran <- true; return nil })
 	insert(t, client, pool)
@@ -107,14 +107,11 @@ func TestJobsWaitForStart(t *testing.T) {
 
 // A project may have no jobs at all.
 func TestStartWithoutWorkers(t *testing.T) {
-	client, err := jobs.New(testkit.Database(t), jobs.NewRegistry(), log.New(&testkit.Buffer{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	start(t, client)
+	start(t, testkit.Jobs(t, testkit.Database(t)))
 }
 
 func TestJobOfACrashedAppRunsAgain(t *testing.T) {
+	t.Parallel()
 	client, pool, _ := newClient(t, func(context.Context) error { return nil })
 	insert(t, client, pool)
 	insert(t, client, pool)
@@ -137,11 +134,8 @@ func TestJobOfACrashedAppRunsAgain(t *testing.T) {
 
 func TestInsertNeedsAWorker(t *testing.T) {
 	pool := testkit.Database(t)
-	client, err := jobs.New(pool, jobs.NewRegistry(), log.New(&testkit.Buffer{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = db.InTx(t.Context(), pool, func(tx pgx.Tx) error { return client.InsertTx(t.Context(), tx, testArgs{}) })
+	client := testkit.Jobs(t, pool)
+	err := db.InTx(t.Context(), pool, func(tx pgx.Tx) error { return client.InsertTx(t.Context(), tx, testArgs{}) })
 	if err == nil || !strings.Contains(err.Error(), "test.job") {
 		t.Errorf("InsertTx = %v, want an error that names the kind", err)
 	}
@@ -271,65 +265,23 @@ func TestStopDoesNotWaitForever(t *testing.T) {
 	}
 }
 
-type tickArgs struct{}
-
-func (tickArgs) Kind() string { return "test.tick" }
-
-func TestPeriodicJobRunsAtStartAndAtEachInterval(t *testing.T) {
+func TestRun(t *testing.T) {
 	pool := testkit.Database(t)
-	var logged testkit.Buffer
-	registry := jobs.NewRegistry()
-	client, err := jobs.New(pool, registry, log.New(&logged))
-	if err != nil {
-		t.Fatal(err)
+	client := testkit.Jobs(t, pool)
+	var secrets []string
+	jobs.Add(client, river.WorkFunc(func(_ context.Context, job *river.Job[testArgs]) error {
+		secrets = append(secrets, job.Args.Secret)
+		return errors.New("no luck")
+	}))
+	if err := client.Run(t.Context(), "test.job"); err == nil || len(secrets) > 0 {
+		t.Errorf("Run = %v with %q, want an error, because no job was saved", err, secrets)
 	}
-	ran := make(chan bool, 100)
-	// Added after New, as the app does, and the only worker: Start must not skip it.
-	jobs.Every(registry, 2*time.Second, river.WorkFunc(func(context.Context, *river.Job[tickArgs]) error { ran <- true; return nil }))
-
-	var saved int
-	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM river_job").Scan(&saved); err != nil || saved != 0 {
-		t.Fatalf("%d jobs before Start, %v; want none", saved, err)
+	testkit.Exec(t, pool, `INSERT INTO river_job (kind, args, max_attempts, state) VALUES
+		('test.job', '{"secret": "old"}', 1, 'available'), ('test.job', '{"secret": "new"}', 1, 'available')`)
+	if err := client.Run(t.Context(), "test.job"); err == nil || err.Error() != "no luck" || !slices.Equal(secrets, []string{"new"}) {
+		t.Errorf("Run = %v with %q, want the error of the newest job", err, secrets)
 	}
-	start(t, client)
-	begun := time.Now()
-	receive(t, ran)
-	receive(t, ran)
-	if took := time.Since(begun); took < time.Second {
-		t.Errorf("two runs within %v, want one per interval", took)
-	}
-	stop(t, client)
-	if logged.String() != "" {
-		t.Errorf("periodic jobs that went well logged %s", &logged)
-	}
-}
-
-// The next run does the work, so a failed one is not tried again.
-func TestPeriodicJobIsNotRetried(t *testing.T) {
-	pool := testkit.Database(t)
-	registry := jobs.NewRegistry()
-	client, err := jobs.New(pool, registry, log.New(&testkit.Buffer{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	jobs.Every(registry, time.Hour, river.WorkFunc(func(context.Context, *river.Job[tickArgs]) error { return errors.New("no luck") }))
-	start(t, client)
-	waitForFirstJob(t, pool)
-	testkit.WaitForJob(t, pool, 1, "discarded")
-}
-
-func waitForFirstJob(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var n int
-		if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM river_job").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n > 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no job was saved")
-		}
+	if err := client.Run(t.Context(), "test.other"); err == nil || !strings.Contains(err.Error(), "test.job") {
+		t.Errorf("Run of an unknown kind = %v, want an error that names those there are", err)
 	}
 }
