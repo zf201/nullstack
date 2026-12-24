@@ -111,11 +111,15 @@ func TestNewWithoutPackages(t *testing.T) {
 		args   []string
 		want   string
 	}{
-		"no network":   {"echo 'npm error network ENOTFOUND' >&2; echo 'npm error     at emit (x.js)' >&2; exit 1", nil, "✗ Web packages     not installed, npm says:\n                   npm error network ENOTFOUND\n"},
-		"nothing done": {"echo 'would add 336 packages'", nil, "✗ Web packages     not installed, npm says:\n                   would add 336 packages\n"},
-		"on request":   {"echo called; exit 1", []string{"--no-install"}, "– Web packages     not installed\n"},
+		"no network":    {"echo 'npm error network ENOTFOUND' >&2; echo 'npm error     at emit (x.js)' >&2; exit 1", nil, "✗ Web packages     not installed, npm says:\n                   npm error network ENOTFOUND\n"},
+		"nothing done":  {"echo 'would add 336 packages'", nil, "✗ Web packages     not installed, npm says:\n                   would add 336 packages\n"},
+		"silent server": {"exec /bin/sleep 30", nil, "✗ Web packages     not installed, gave up after 1s\n"},
+		"on request":    {"echo called; exit 1", []string{"--no-install"}, "– Web packages     not installed\n"},
 	} {
 		tools(t, map[string]string{"npm": c.script})
+		if name == "silent server" {
+			t.Setenv("NPM_LIMIT", "1s")
+		}
 		parent := t.TempDir()
 		code, stdout, stderr := finish(t, null(t, parent, append([]string{"new", "shop", "--from", templateFolder(t)}, c.args...)...))
 		if code != 0 || !strings.Contains(stdout, c.want) || !strings.Contains(stdout, "\n  npm ci --prefix web\n") || strings.Contains(stdout, "called") || strings.Contains(stdout, "emit") || stderr != "" {

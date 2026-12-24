@@ -194,7 +194,9 @@ func (e logEntry) write(w io.Writer) string {
 	isStatus := func(v logValue) bool { return v.name == "status" && httpStatus.MatchString(v.text) }
 	switch {
 	case e.message == "request" && slices.ContainsFunc(e.values, isStatus):
-		status := e.take("status")
+		i := slices.IndexFunc(e.values, isStatus) // which may not be the first of that name
+		status := e.values[i].text
+		e.values = slices.Delete(e.values, i, i+1)
 		failed := status[0] == '5'
 		if failed {
 			status = paint(w, red, status)

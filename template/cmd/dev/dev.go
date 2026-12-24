@@ -81,7 +81,7 @@ func dev(ctx context.Context, t *tool, args []string) error {
 	}
 	defer func() {
 		if api.samples && isFile(seedFile) {
-			finding{warn, "Sample data", "not added, because null dev stopped before", "null db seed, unless the next null dev adds it"}.write(out)
+			finding{warn, "Sample data", "not added, because null dev stopped before", "null db seed"}.write(out)
 		}
 	}()
 	built := scan(".")

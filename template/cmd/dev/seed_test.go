@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/testkit"
 )
 
@@ -81,10 +83,11 @@ func TestNewDatabaseGetsSamplesOnce(t *testing.T) {
 	}
 	write(t, root, "cmd/app/main.go", fakeApp)
 	api.rebuild(t.Context(), nil)
+	testkit.Exec(t, pool, "DELETE FROM customers WHERE name = 'Ana'")
 	write(t, root, "cmd/app/main.go", strings.Replace(fakeApp, "VERSION", "two", 1))
 	api.rebuild(t.Context(), nil)
-	if n := number(t, pool, count); n != 2 || strings.Count(out.String(), "1 row added to ") != 1 {
-		t.Errorf("%d customers, want the sample once: %s", n, out.String())
+	if n := number(t, pool, count); n != 1 || strings.Count(out.String(), "1 row added to ") != 1 {
+		t.Errorf("%d customers, want the sample once, and not again after it was deleted: %s", n, out.String())
 	}
 
 	write(t, root, seedFile, "SELECT nothing;")
@@ -93,6 +96,46 @@ func TestNewDatabaseGetsSamplesOnce(t *testing.T) {
 	api.rebuild(t.Context(), nil)
 	if !strings.Contains(out.String(), "! Sample data") || !strings.Contains(out.String(), "null db seed") || api.process == nil {
 		t.Errorf("broken samples = %q, want a warning, and the app", out.String())
+	}
+}
+
+func TestOnlyDevelopmentAddsSamples(t *testing.T) {
+	setEnv(t, "DATABASE_URL", "")
+	for name, c := range map[string]struct {
+		env, before string
+		want        int
+	}{
+		"development":         {"development", "", 1},
+		"not a new database":  {"development", "; CREATE TABLE goose_db_version ()", 0},
+		"another environment": {"test", "", 0},
+	} {
+		url := testkit.EmptyDatabase(t)
+		pool, err := db.Open(t.Context(), url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testkit.Exec(t, pool, "CREATE TABLE a (n int)"+c.before)
+		t.Setenv("ENV", c.env)
+		t.Setenv("DATABASE_URL", url)
+		t.Setenv("PORT", freePort(t))
+		t.Setenv("WEB_PORT", freePort(t))
+		root := t.TempDir()
+		write(t, root, "go.mod", "module x\n\ngo 1.27\n")
+		write(t, root, "cmd/app/main.go", fakeApp)
+		write(t, root, seedFile, "INSERT INTO a VALUES (1);")
+		program(t, filepath.Join(root, "web/node_modules/.bin"), "vite", "sleep 60")
+		t.Chdir(root)
+		ctx, stop := context.WithCancel(t.Context())
+		var out testkit.Buffer
+		ended := make(chan int)
+		go func() { ended <- run(ctx, []string{"dev"}, nil, &out, &out) }()
+		eventually(t, "the app", func() bool { return strings.Contains(out.String(), "serving") })
+		stop()
+		<-ended
+		if n := number(t, pool, "SELECT count(*) FROM a"); n != c.want {
+			t.Errorf("%s: %d samples, want %d: %s", name, n, c.want, out.String())
+		}
+		pool.Close()
 	}
 }
 

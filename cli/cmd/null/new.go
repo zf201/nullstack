@@ -86,6 +86,10 @@ func makeProject(args []string, stdout, stderr io.Writer) int {
 
 var addedPackages = regexp.MustCompile(`added (\d+) packages`)
 
+// npmLimit is for a server that says nothing, for which npm waits much longer. A
+// test shortens it.
+var npmLimit = 5 * time.Minute
+
 // installPackages reports whether it did. The project is complete without, so
 // what went wrong only has to be said.
 func installPackages(ctx context.Context, w io.Writer, dir string) bool {
@@ -98,9 +102,11 @@ func installPackages(ctx context.Context, w io.Writer, dir string) bool {
 	begin := time.Now()
 	done := during(w, "installing the web packages")
 	// Its audit is about packages for development, and alarms without a reason. They
-	// are needed with NODE_ENV=production too. A silent server must not hold this up.
-	cmd := exec.CommandContext(ctx, "npm", "ci", "--no-audit", "--no-fund", "--include=dev",
-		"--fetch-timeout=30000", "--fetch-retries=1", "--fetch-retry-mintimeout=1000", "--fetch-retry-maxtimeout=5000")
+	// are needed with NODE_ENV=production too.
+	limited, stop := context.WithTimeout(ctx, npmLimit)
+	defer stop()
+	cmd := exec.CommandContext(limited, "npm", "ci", "--no-audit", "--no-fund", "--include=dev", "--fetch-retries=1",
+		"--fetch-retry-mintimeout=1000", "--fetch-retry-maxtimeout=5000")
 	cmd.Dir = dir
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -114,6 +120,8 @@ func installPackages(ctx context.Context, w io.Writer, dir string) bool {
 	switch {
 	case ctx.Err() != nil:
 		f.text = "not installed, because you stopped it"
+	case err != nil && limited.Err() != nil:
+		f.mark, f.text = problem, fmt.Sprintf("not installed, gave up after %s", npmLimit)
 	case err != nil:
 		said, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\nnpm error     at ") // where npm itself failed
 		lines := strings.Split(said, "\n")

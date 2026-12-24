@@ -111,6 +111,14 @@ func TestLogForPeople(t *testing.T) {
 			entry(`"level":"INFO","msg":"request","method":"GET","route":"/","status":200,"durationMs":2,"user":"ana","status":"odd"`),
 			head + "GET    /                                      200     2 ms  user=ana status=odd\n",
 		},
+		"a status twice": {
+			entry(`"level":"INFO","msg":"request","status":"","status":200,"method":"GET","route":"/","durationMs":2`),
+			head + "GET    /                                      200     2 ms  status=\"\"\n",
+		},
+		"another status twice": {
+			entry(`"level":"INFO","msg":"request","status":"abc","status":200,"method":"GET","route":"/","durationMs":2`),
+			head + "GET    /                                      200     2 ms  status=abc\n",
+		},
 		"equal names and null": {entry(`"level":"INFO","msg":"hi","a":1,"a":2,"msg":"mine","b":null`), head + "hi a=1 a=2 msg=mine b=null\n"},
 		"a detail":             {entry(`"level":"DEBUG","msg":"cache"`), head + "debug cache\n"},
 		"a warning":            {entry(`"level":"WARN","msg":"slow"`), head + "! slow\n"},
@@ -182,6 +190,26 @@ func TestEveryFailureIsShown(t *testing.T) {
 			t.Errorf("lacks %q: %s", want, out.String())
 		}
 	}
+}
+
+// Whatever a line has, it must not end null dev.
+func FuzzLog(f *testing.F) {
+	const head = `{"time":"2026-12-24T19:47:31Z","level":"INFO","msg":"request"`
+	for _, line := range []string{
+		"", "{", "{}", "null", "--- mail ---", "\xff\n\n", head + "}", head + `,"status":null}`, head + `,"status":[200],"status":{}}`,
+		head + `,"status":"","status":200}`, head + `,"":"","status":"99","time":""}`, head + `,"a":"\n","b":"\ud800"}`, head + `,"status":200}{}`,
+	} {
+		f.Add(line)
+	}
+	f.Fuzz(func(t *testing.T, line string) {
+		for _, name := range []string{"api", "web"} {
+			l := (&console{w: io.Discard, person: true, color: true}).labelled(name, true)
+			if _, err := io.WriteString(l, line+"\n"); err != nil {
+				t.Error(err)
+			}
+			l.flush()
+		}
+	})
 }
 
 // What users write reaches the log, and must not steer the terminal.

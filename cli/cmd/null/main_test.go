@@ -31,6 +31,9 @@ func TestMain(m *testing.M) {
 // stage makes something happen between the build and the command taking over, or
 // after an update.
 func stage() {
+	if limit, err := time.ParseDuration(os.Getenv("NPM_LIMIT")); err == nil {
+		npmLimit = limit
+	}
 	switch {
 	case os.Getenv("SIGNAL_AFTER_UPDATE") != "":
 		afterUpdate = func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }

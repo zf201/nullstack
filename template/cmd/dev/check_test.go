@@ -84,6 +84,18 @@ func TestChecksOfWhatDidNotChangeAreSkipped(t *testing.T) {
 	}
 }
 
+func TestOnlyGoChecksNeedTheBuild(t *testing.T) {
+	var needy []string
+	for _, s := range checkSteps(nil) {
+		if s.NeedsBuild {
+			needy = append(needy, s.Name)
+		}
+	}
+	if want := []string{"go vet", "generated files", "go test", "go lint"}; !slices.Equal(needy, want) {
+		t.Errorf("a broken build leaves out %q, want %q", needy, want)
+	}
+}
+
 // The build that goes live is not touched, because it may be in use.
 func TestWebBuildGoesToATemporaryFolder(t *testing.T) {
 	root, tmp := t.TempDir(), t.TempDir()
