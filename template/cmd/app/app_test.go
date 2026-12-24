@@ -474,7 +474,7 @@ func TestClosePoolDoesNotWaitForever(t *testing.T) {
 	defer conn.Release()
 	var logged testkit.Buffer
 	start := time.Now()
-	closePool(pool, slog.New(slog.NewTextHandler(&logged, nil)))
+	closePool(pool, slog.New(slog.NewTextHandler(&logged, nil)), 50*time.Millisecond)
 	if took := time.Since(start); took > 4*time.Second || !strings.Contains(logged.String(), "level=WARN") {
 		t.Errorf("closePool took %v and logged %q, want a warning soon", took, logged.String())
 	}

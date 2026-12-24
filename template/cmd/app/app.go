@@ -171,12 +171,12 @@ func open(ctx context.Context, cfg config.Config, stdout io.Writer, l *slog.Logg
 	}
 	store, closeStore, err := cache.New(cfg.CacheURL, pool)
 	if err != nil {
-		closePool(pool, l)
+		closePool(pool, l, settings.DatabaseCloseTimeout)
 		return nil, fmt.Errorf("CACHE_URL %w", err)
 	}
 	closeAll := func() {
 		closeStore.Close()
-		closePool(pool, l)
+		closePool(pool, l, settings.DatabaseCloseTimeout)
 	}
 	appCache := cache.NewCache(store, cachePrefix(cfg.BaseURL, pool), l)
 	handler, jobClient, err := newApp(cfg, pool, sender, appCache, web.Files(), l)
@@ -227,7 +227,7 @@ func newSender(cfg config.Config, stdout io.Writer) (mail.Sender, error) {
 
 // closePool waits only a moment for connections in use: a request or job that was
 // cut off may never give its connection back.
-func closePool(pool *pgxpool.Pool, l *slog.Logger) {
+func closePool(pool *pgxpool.Pool, l *slog.Logger, limit time.Duration) {
 	closed := make(chan struct{})
 	go func() {
 		pool.Close()
@@ -235,7 +235,7 @@ func closePool(pool *pgxpool.Pool, l *slog.Logger) {
 	}()
 	select {
 	case <-closed:
-	case <-time.After(settings.DatabaseCloseTimeout):
+	case <-time.After(limit):
 		l.Warn("database connections cut off at shutdown")
 	}
 }

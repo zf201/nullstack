@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -64,7 +65,11 @@ func TestDropOldTemplatesTouchesOnlyUnusedTemplates(t *testing.T) {
 	defer user.Close(ctx)
 
 	// Keeps the real template, so the other test processes need not rebuild it.
+	begin := time.Now()
 	dropOldTemplates(t, conn, current, templateName(t))
+	if took := time.Since(begin); took > 4*time.Second {
+		t.Errorf("it took %v, want no waiting for the one in use", took)
+	}
 
 	for name, want := range map[string]bool{current: true, unused: false, used: true, foreign: true} {
 		if got := exists(t, conn, name); got != want {

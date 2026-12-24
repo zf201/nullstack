@@ -76,6 +76,7 @@ func receive[T any](t *testing.T, c <-chan T) T {
 }
 
 func TestJobRunsQuietly(t *testing.T) {
+	t.Parallel()
 	deadlines := make(chan time.Time, 1)
 	client, pool, logged := newClient(t, func(ctx context.Context) error {
 		deadline, _ := ctx.Deadline()
@@ -107,6 +108,7 @@ func TestJobsWaitForStart(t *testing.T) {
 
 // A project may have no jobs at all.
 func TestStartWithoutWorkers(t *testing.T) {
+	t.Parallel()
 	start(t, testkit.Jobs(t, testkit.Database(t)))
 }
 
@@ -133,6 +135,7 @@ func TestJobOfACrashedAppRunsAgain(t *testing.T) {
 }
 
 func TestInsertNeedsAWorker(t *testing.T) {
+	t.Parallel()
 	pool := testkit.Database(t)
 	client := testkit.Jobs(t, pool)
 	err := db.InTx(t.Context(), pool, func(tx pgx.Tx) error { return client.InsertTx(t.Context(), tx, testArgs{}) })
@@ -142,11 +145,13 @@ func TestInsertNeedsAWorker(t *testing.T) {
 }
 
 func TestFailingJobIsLogged(t *testing.T) {
+	t.Parallel()
 	for name, work := range map[string]func(context.Context) error{
 		"error": func(context.Context) error { return errors.New("no luck for ana@example.com") },
 		"panic": func(context.Context) error { panic("no luck for ana@example.com") },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			client, pool, logged := newClient(t, work)
 			insert(t, client, pool)
 			// So that there is one attempt and not a second one soon after.
@@ -193,6 +198,7 @@ func TestFailingJobIsLogged(t *testing.T) {
 }
 
 func TestStopLetsJobsFinish(t *testing.T) {
+	t.Parallel()
 	started := make(chan bool, 1)
 	client, pool, logged := newClient(t, func(ctx context.Context) error {
 		started <- true
@@ -219,6 +225,7 @@ func TestStopLetsJobsFinish(t *testing.T) {
 }
 
 func TestStopInterruptsSlowJobs(t *testing.T) {
+	t.Parallel()
 	started := make(chan bool, 1)
 	client, pool, logged := newClient(t, func(ctx context.Context) error {
 		started <- true
@@ -243,6 +250,7 @@ func TestStopInterruptsSlowJobs(t *testing.T) {
 }
 
 func TestStopDoesNotWaitForever(t *testing.T) {
+	t.Parallel()
 	started, release := make(chan bool, 1), make(chan bool)
 	client, pool, _ := newClient(t, func(context.Context) error {
 		started <- true
@@ -266,6 +274,7 @@ func TestStopDoesNotWaitForever(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
+	t.Parallel()
 	pool := testkit.Database(t)
 	client := testkit.Jobs(t, pool)
 	var secrets []string

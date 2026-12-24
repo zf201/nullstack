@@ -136,6 +136,9 @@ func main() {
 	os.Exit(run(ctx, os.Args[1:], os.Stdin, stdout, stderr))
 }
 
+// lookForParent is how often. A test shortens it.
+var lookForParent = time.Second
+
 // untilStopped returns a context that ends when the command has to stop: at a
 // signal, or when the program that started it is gone. "go run" passes no signal
 // on when it is killed. Under nohup, which ignores SIGHUP, the command goes on
@@ -155,7 +158,7 @@ func untilStopped() (context.Context, context.CancelFunc) {
 		parent := os.Getppid()
 		go func() {
 			for os.Getppid() == parent {
-				time.Sleep(time.Second)
+				time.Sleep(lookForParent)
 			}
 			stop()
 		}()
