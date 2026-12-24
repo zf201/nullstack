@@ -288,8 +288,8 @@ func TestDatabaseCodeErrorsNameTheRealFile(t *testing.T) {
 			write(t, sqlProject(t), c.file, c.content)
 			fresh := t.TempDir()
 			err := makeDatabaseCode(t.Context(), fresh)
-			if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), fresh) {
-				t.Errorf("error = %v, want %q, and no temporary folder", err, c.want)
+			if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), fresh) || strings.Contains(err.Error(), "-f sqlc.yaml") {
+				t.Errorf("error = %v, want %q, and no temporary folder or command", err, c.want)
 			}
 		})
 	}

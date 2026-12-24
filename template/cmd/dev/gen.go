@@ -240,7 +240,9 @@ func makeDatabaseCode(ctx context.Context, fresh string) error {
 			return err
 		}
 		if _, err := output(ctx, "", "go", "tool", "-modfile=tools/go.mod", "sqlc", "generate", "-f", own); err != nil {
-			return errors.New(strings.ReplaceAll(err.Error(), fresh+string(filepath.Separator), ""))
+			// Without the command, which nobody can repeat with the real files.
+			said, _, _ := strings.Cut(err.Error(), "\ngo tool ")
+			return errors.New(strings.ReplaceAll(said, fresh+string(filepath.Separator), ""))
 		}
 		if made, err := databaseCode(filepath.Join(fresh, module)); err != nil || len(made) == 0 {
 			return errors.Join(err, fmt.Errorf("sqlc wrote no code for %s; sqlc.yaml must say internal/modules/MODULE", module))
