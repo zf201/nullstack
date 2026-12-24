@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -64,11 +65,28 @@ func registerHTTP(api *httpx.API, s services) {
 	customers.RegisterHTTP(api, s.customers)
 }
 
-// serve writes the log to stdout, and also mail if there is no mail server.
-func serve(ctx context.Context, stdout io.Writer, withJobs bool) error {
+// serve writes the log to LOG_FILE, or to stdout without it, and mail to stdout
+// if there is no mail server.
+func serve(ctx context.Context, stdout io.Writer, withJobs bool) (err error) {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
+	}
+	logs := stdout
+	if cfg.LogFile != "" {
+		var file io.WriteCloser
+		if file, err = openLogFile(cfg.LogFile); err != nil {
+			return err
+		}
+		defer file.Close() // last, after what logs while the app stops
+		logs = file
+		// Why the app ended belongs in the log too: standard error, where main
+		// prints it, may not be kept.
+		defer func() {
+			if err != nil {
+				log.New(file).Error("app stopped", "error", err)
+			}
+		}()
 	}
 	sender, err := newSender(cfg, stdout)
 	if err != nil {
@@ -78,7 +96,7 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) error {
 	if err != nil {
 		return err
 	}
-	l := log.New(stdout)
+	l := log.New(logs)
 	defer closePool(pool, l)
 	store, closeStore, err := cache.New(cfg.CacheURL, pool)
 	if err != nil {
@@ -112,6 +130,19 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) error {
 		l.Warn("jobs cut off at shutdown", "error", err) // not a failure, as in httpx.Serve
 	}
 	return err
+}
+
+// openLogFile reports a failure as a problem with the setting, without its value.
+func openLogFile(path string) (io.WriteCloser, error) {
+	file, err := log.OpenFile(path, settings.LogFileSize, settings.LogFiles)
+	var failed *fs.PathError
+	if errors.As(err, &failed) {
+		err = failed.Err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("LOG_FILE cannot be opened: %w", err)
+	}
+	return file, nil
 }
 
 // newSender prints mail when there is no mail server, which production requires.

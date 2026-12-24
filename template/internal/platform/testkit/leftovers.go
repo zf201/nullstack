@@ -15,7 +15,7 @@ import (
 // url, and returns their names. Those of tests that still run stay, and so does
 // the finished template, which the next run copies.
 func DropLeftovers(ctx context.Context, url string) (dropped []string, err error) {
-	conn, err := pgx.Connect(ctx, url)
+	conn, err := connect(ctx, url)
 	if err != nil {
 		return nil, err
 	}

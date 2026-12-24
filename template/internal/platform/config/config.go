@@ -24,6 +24,8 @@ type Config struct {
 	// AllowedOrigins are the other sites that may call the API from a browser, in
 	// the form in which browsers send them.
 	AllowedOrigins []string
+	// LogFile is where serve writes the log. Empty: standard output.
+	LogFile string
 
 	CacheURL string // memory, postgres, or a redis:// or rediss:// address
 }
@@ -90,6 +92,7 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 
+	c.LogFile = strings.TrimSpace(getenv("LOG_FILE"))
 	c.CacheURL = cmp.Or(getenv("CACHE_URL"), "postgres")
 	if err := cache.CheckURL(c.CacheURL); err != nil {
 		problem("CACHE_URL " + err.Error())

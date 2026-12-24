@@ -41,6 +41,25 @@ func TestParseLocalRefusesOtherHosts(t *testing.T) {
 	}
 }
 
+// Such an address is split in the wrong place, so what would be named as the
+// host or the database is a part of the password.
+func TestParseLocalRefusesAMissplitAddress(t *testing.T) {
+	for _, url := range []string{
+		"postgres://app:12/s3cret@127.0.0.1:1/app",
+		"postgres://app:s3@cret@127.0.0.1:1/app",
+		"postgres://app:x@localhost,s3cret@127.0.0.1:1/app",
+		"postgres://127.0.0.1:1/app?password=s3cret",
+	} {
+		_, err := db.ParseLocal(url)
+		if err == nil || !strings.Contains(err.Error(), "percent-encoded") || strings.Contains(err.Error(), "s3") {
+			t.Errorf("ParseLocal(%s) = %v, want a refusal without the password", url, err)
+		}
+		if err := db.Recreate(t.Context(), url); err == nil || strings.Contains(err.Error(), "s3") {
+			t.Errorf("Recreate(%s) = %v, want a refusal without the password", url, err)
+		}
+	}
+}
+
 // pgx fills what an address leaves out from the environment and service files.
 // Every address here leads to port 1, where nothing listens: if the refusal were
 // missing, no database could be harmed.
