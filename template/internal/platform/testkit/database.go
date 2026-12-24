@@ -163,11 +163,19 @@ func execute(t testing.TB, conn *pgx.Conn, sql string, args ...any) {
 // dial connects to the database from which the others are created and dropped.
 func dial(t testing.TB) *pgx.Conn {
 	t.Helper()
-	conn, err := pgx.Connect(context.Background(), ServerURL())
+	conn, err := connect(context.Background(), ServerURL())
 	if err != nil {
 		t.Fatalf("cannot reach the test database, run: null db up (%v)", err)
 	}
 	return conn
+}
+
+// connect is pgx.Connect for an address whose errors cannot show the password.
+func connect(ctx context.Context, url string) (*pgx.Conn, error) {
+	if err := db.CheckAddress(url); err != nil {
+		return nil, err
+	}
+	return pgx.Connect(ctx, url)
 }
 
 // ServerURL is where the test databases are made: TEST_DATABASE_URL, or the database

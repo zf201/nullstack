@@ -1,2 +1,7 @@
 .env
 /app
+
+# Log files of LOG_FILE and their lock
+*.log
+*.log.[0-9]
+*.log.lock

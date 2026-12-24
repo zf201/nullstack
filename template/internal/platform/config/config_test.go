@@ -140,6 +140,13 @@ func TestLoadNeverPrintsValues(t *testing.T) {
 	}
 }
 
+func TestLoadLogFile(t *testing.T) {
+	c, err := Load(valid(map[string]string{"LOG_FILE": " /var/log/app.log "}))
+	if err != nil || c.LogFile != "/var/log/app.log" {
+		t.Errorf("LogFile = %q, %v; want the path", c.LogFile, err)
+	}
+}
+
 func TestLoadCacheURL(t *testing.T) {
 	for value, want := range map[string]string{"": "postgres", "postgres": "postgres", "memory": "memory", "redis://:s3cret@127.0.0.1:6379/1": "redis://:s3cret@127.0.0.1:6379/1"} {
 		c, err := Load(valid(map[string]string{"CACHE_URL": value}))

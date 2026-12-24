@@ -33,3 +33,11 @@ func TestDropLeftoversKeepsDatabasesInUse(t *testing.T) {
 		}
 	}
 }
+
+// The error goes to the terminal of "null db up".
+func TestDropLeftoversNeverShowsThePassword(t *testing.T) {
+	_, err := DropLeftovers(t.Context(), "postgres://app:12/s3cret@127.0.0.1:1/app")
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("error = %v, want one without the password", err)
+	}
+}

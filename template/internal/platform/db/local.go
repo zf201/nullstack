@@ -40,6 +40,9 @@ func ParseLocal(address string) (Local, error) {
 	if u.Scheme != "postgres" && u.Scheme != "postgresql" || host == "" || name == "" {
 		return Local{}, errIncomplete
 	}
+	if err := CheckAddress(address); err != nil {
+		return Local{}, err
+	}
 	config, err := pgconn.ParseConfig(address)
 	if err != nil {
 		return Local{}, errors.New("the database address is not valid, or a PG variable in the environment is not, such as PGSERVICE")
