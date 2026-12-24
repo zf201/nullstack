@@ -24,6 +24,7 @@ import (
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/mail"
 	"example.com/app/internal/platform/testkit"
+	"example.com/app/internal/settings"
 )
 
 // builtWeb stands in for the web app, which need not be built for these tests.
@@ -143,6 +144,9 @@ func TestRunRejectsUnknownCommand(t *testing.T) {
 	}
 }
 
+// stopTimeout is the longest that the app may take to stop.
+const stopTimeout = settings.ShutdownTimeout + settings.JobShutdownTimeout + settings.JobInterruptTimeout + settings.DatabaseCloseTimeout
+
 // serving is a running "app serve".
 type serving struct {
 	addr   string
@@ -176,7 +180,7 @@ func startServe(t *testing.T, args ...string) serving {
 			if code != 0 || stderr.String() != "" {
 				t.Errorf("run = %d, %q; want 0", code, stderr.String())
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(stopTimeout + 5*time.Second):
 			t.Fatal("serve did not stop")
 		}
 	}}
@@ -228,6 +232,33 @@ func TestRunServeStopsCleanly(t *testing.T) {
 	}
 	// Postgres notices a closed connection a moment later.
 	waitFor(t, "the database connections to close", func() bool { return connections(t, url) == 0 })
+}
+
+func TestRunServeWarnsOnceAboutPendingMigrations(t *testing.T) {
+	url := migratedDatabase(t)
+	conn, err := pgx.Connect(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	// As if a new version of the app brought this one.
+	if _, err := conn.Exec(t.Context(), "DELETE FROM goose_db_version WHERE version_id = 2"); err != nil {
+		t.Fatal(err)
+	}
+	setEnv(t, "DATABASE_URL", url)
+	t.Setenv("CACHE_URL", "memory")
+
+	app := startServe(t)
+	res, err := http.Get("http://" + app.addr + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	app.stop()
+	log := app.stdout.String()
+	if res.StatusCode != http.StatusOK || strings.Count(log, `"level":"WARN"`) != 1 || !strings.Contains(log, `"00002_customers.sql"`) {
+		t.Errorf("health = %d, log = %s; want 200 and one warning that names the migration", res.StatusCode, log)
+	}
 }
 
 func TestRunServeWithoutJobs(t *testing.T) {

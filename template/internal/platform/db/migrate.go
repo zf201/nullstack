@@ -77,6 +77,16 @@ func Pending(ctx context.Context, url string) ([]string, error) {
 	}
 	defer pool.Close()
 
+	pending, err := PendingApp(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	river, err := migrateRiver(ctx, pool, slog.New(slog.DiscardHandler), &rivermigrate.MigrateOpts{DryRun: true})
+	return append(pending, river...), err
+}
+
+// PendingApp is Pending without River's migrations, for a pool that is open.
+func PendingApp(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	provider, err := newProvider(sqlDB, appdb.Migrations, slog.New(slog.DiscardHandler))
@@ -93,8 +103,7 @@ func Pending(ctx context.Context, url string) ([]string, error) {
 			pending = append(pending, path.Base(s.Source.Path))
 		}
 	}
-	river, err := migrateRiver(ctx, pool, slog.New(slog.DiscardHandler), &rivermigrate.MigrateOpts{DryRun: true})
-	return append(pending, river...), err
+	return pending, nil
 }
 
 // refuseNoTransaction keeps every migration all-or-nothing: goose runs a file

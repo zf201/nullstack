@@ -116,6 +116,7 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) (err error) {
 		return err
 	}
 	appCache.Check(ctx)
+	warnPending(ctx, pool, l)
 	if withJobs {
 		if err := jobClient.Start(ctx); err != nil {
 			listener.Close()
@@ -130,6 +131,19 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) (err error) {
 		l.Warn("jobs cut off at shutdown", "error", err) // not a failure, as in httpx.Serve
 	}
 	return err
+}
+
+// warnPending only warns, so that an old version can still be started after a new
+// one, and the other way round: most of the app may work.
+func warnPending(ctx context.Context, pool *pgxpool.Pool, l *slog.Logger) {
+	pending, err := db.PendingApp(ctx, pool)
+	switch {
+	case ctx.Err() != nil: // the app is told to stop while it still starts
+	case err != nil:
+		l.Warn("cannot tell whether migrations are pending", "error", err)
+	case len(pending) > 0:
+		l.Warn("migrations are pending, run: app migrate", "migrations", pending)
+	}
 }
 
 // openLogFile reports a failure as a problem with the setting, without its value.
