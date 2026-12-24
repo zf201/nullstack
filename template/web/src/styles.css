@@ -243,17 +243,12 @@
     }
   }
 
-  /* A popover next to the control that opened it: the browser flips it at the
-     edges of the screen. */
+  /* A popover next to the control that opened it. ui/place.ts says where. */
   .popup {
     position: fixed;
-    inset: auto;
-    margin: 4px 0;
-    position-area: bottom span-left;
-    position-try-fallbacks:
-      flip-block,
-      flip-inline,
-      flip-block flip-inline;
+    inset: 0 auto auto 0;
+    margin: 0;
+    overflow-y: auto;
     opacity: 0;
     scale: 0.98;
     transition:
@@ -261,20 +256,6 @@
       scale var(--fast),
       overlay var(--fast) allow-discrete,
       display var(--fast) allow-discrete;
-  }
-  .popup[data-align="start"] {
-    position-area: bottom span-right;
-  }
-  .popup[data-side="top"] {
-    position-area: top span-left;
-  }
-  .popup[data-side="top"][data-align="start"] {
-    position-area: top span-right;
-  }
-  .popup[data-align="fill"] {
-    position-area: bottom center;
-    position-try-fallbacks: flip-block;
-    width: anchor-size(width);
   }
   .popup:popover-open {
     opacity: 1;
@@ -285,14 +266,6 @@
       scale: 0.98;
     }
   }
-  /* Browsers that cannot do this show it at the bottom of the screen. */
-  @supports not (position-area: bottom) {
-    .popup {
-      inset: auto 8px 8px;
-      max-width: none;
-    }
-  }
-
   /* The highlight of a list whose field has the focus. A bar, because the shade alone
      is hard to see. */
   .active-option {
