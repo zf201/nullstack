@@ -67,6 +67,8 @@ Compares the generated files with their sources, then runs the linters and all t
 changes since 3f2a1b4, the last commit shared with origin/main
 ```
 
+If a check fails, you see the first failures with their file and line, at most about 60 lines, and a command that repairs them if there is one. The last line of a shortened output names a temporary file with all of it.
+
 If `web/package-lock.json` is not the one of the main branch, it also checks [the age of the packages](security.md#packages).
 
 ### `null gen`

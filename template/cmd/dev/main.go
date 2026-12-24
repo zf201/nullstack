@@ -205,7 +205,7 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 	case ctx.Err() != nil:
 		return 130 // as a shell reports Ctrl+C
 	case !errors.Is(err, errReported):
-		fmt.Fprintln(stderr, paint(stderr, red, err.Error()))
+		fmt.Fprintln(stderr, paint(stderr, red, strings.TrimSuffix(brief(c.name, err.Error()), "\n")))
 	}
 	return 1
 }

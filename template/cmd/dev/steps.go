@@ -59,8 +59,8 @@ func recovered(f func() error) (err error) {
 }
 
 // RunSteps runs the steps, several at a time, and returns how many failed. It
-// writes one line for each step that passes. For the others it ends with their
-// full output and the command that repairs them.
+// writes one line for each step that passes. For the others it ends with the useful
+// part of their output and the command that repairs them.
 func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed int) {
 	width := len("generated files") // the same for every call of check
 	for _, s := range steps {
@@ -132,7 +132,7 @@ func (s Step) explain(w io.Writer, out string, err error) string {
 		}
 		text += paint(w, faint, "$ "+line) + "\n"
 	}
-	text += endLine(out) + endLine(err.Error())
+	text += brief(s.Name, out) + brief(s.Name, err.Error())
 	fix := s.Fix
 	if own, ok := errors.AsType[fixable](err); ok {
 		fix = own.fix
