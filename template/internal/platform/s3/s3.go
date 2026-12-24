@@ -98,6 +98,11 @@ func (e *Error) Error() string {
 	return text
 }
 
+// mayPass tells whether the same request may work a moment later.
+func (e *Error) mayPass() bool {
+	return e.Status >= 500 && e.Status != http.StatusNotImplemented || e.Status == http.StatusTooManyRequests
+}
+
 // Put saves all of r under key, and returns its size. It holds one part at a time in
 // memory. The file appears complete or not at all: if r fails, so does Put, with the
 // error of r, and nothing is saved.
@@ -125,12 +130,13 @@ func (c *Client) Put(ctx context.Context, key string, r io.Reader) (size int64, 
 	id := url.Values{"uploadId": {upload.ID}}
 	defer func() {
 		if err != nil { // also when ctx has ended
-			limit := settings.StorageAbortTimeout
-			if errors.Is(ctx.Err(), context.Canceled) {
-				limit = settings.StorageStopTimeout
-			}
-			end, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+			end, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.StorageAbortTimeout)
 			defer cancel()
+			defer context.AfterFunc(ctx, func() { // the app stops, maybe already
+				if errors.Is(ctx.Err(), context.Canceled) {
+					time.AfterFunc(settings.StorageStopTimeout, cancel)
+				}
+			})()
 			_, _, _ = c.call(end, "DELETE", key, id, nil) // or else the rules of the bucket remove the parts
 		}
 	}()
@@ -282,7 +288,7 @@ func (c *Client) call(ctx context.Context, method, key string, query url.Values,
 	for attempt := 0; ; attempt++ {
 		answer, header, err = c.callOnce(ctx, method, key, query, content)
 		refused, answered := errors.AsType[*Error](err)
-		if err == nil || answered && refused.Status < 500 && refused.Status != http.StatusTooManyRequests || attempt == len(c.pauses) {
+		if err == nil || answered && !refused.mayPass() || attempt == len(c.pauses) {
 			return answer, header, err
 		}
 		select {

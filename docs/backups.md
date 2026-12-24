@@ -22,7 +22,7 @@ A name says which app, the host of its [`BASE_URL`](settings.md#base_url), when 
 
 ## Set it up
 
-You need a bucket of its own for each app, and for each server of it, such as production and a test server. Any provider with an S3-compatible API will do. An app counts only the backups with its own name and host, so another one in the same bucket does not hide that its own are missing. When you change `BASE_URL`, run `app backup` afterwards, because older backups have the old host in their names.
+You need a bucket of its own for each app, and for each server of it, such as production and a test server. Any provider with an S3-compatible API will do. An app counts only the backups with its own name and host, so another one in the same bucket does not hide that its own are missing. When you change `BASE_URL`, run `app backup` afterwards, because older backups have the old host in their names. Until the next backup, a mail or `app backup --status` may say that there is none at the new address, and name the newest of the old one.
 
 Choose another provider or at least another place than the server's, so that one accident cannot take both.
 
@@ -48,9 +48,9 @@ Choose another provider or at least another place than the server's, so that one
    }
    ```
 
-   Some providers only offer "read and write", which includes deleting. Then versioning matters more. Check that the key is limited to this one bucket.
+   Some providers only offer "read and write", which includes deleting. Then versioning matters more. If the provider has no versioning either, look for a lock that keeps files from being changed or deleted, and set it to at most 7 days, or the rules cannot delete the daily backups in time. Check that the key is limited to this one bucket.
 
-3. **Make a key for yourself**, for your computer. It needs `s3:GetObject` in the first statement. For step 6 it also needs `s3:GetLifecycleConfiguration`, `s3:PutLifecycleConfiguration` and `s3:GetBucketVersioning` in the second. Never put this key on the server.
+3. **Make a key for yourself**, for your computer. It needs `s3:GetObject` in the first statement. For step 6 it also needs `s3:GetLifecycleConfiguration`, `s3:PutLifecycleConfiguration` and `s3:GetBucketVersioning` in the second. Where there are no policies, take the kind of key that may change the settings of buckets. Never put this key on the server.
 
 4. **Make the key pair for the encryption**, in the folder of the project:
 
@@ -68,7 +68,7 @@ Choose another provider or at least another place than the server's, so that one
    null backup rules --set
    ```
 
-   It refuses if the bucket has other rules, because it would replace them. `null backup rules` shows them, and fails if something is missing. If you turn on versioning later, run `--set` again, or the bucket keeps every replaced backup for good. If the provider does not know such rules in its API, set them in its web pages: delete `daily/` after 7 days, `weekly/` and `other/` after 70 days, and unfinished uploads after 2 days.
+   It refuses if the bucket has other rules, because it would replace them. Only a rule for unfinished uploads, which some providers give each new bucket, is replaced without a question: the new rules do the same after 2 days. `null backup rules` shows them, and fails if something is missing. If you turn on versioning later, run `--set` again, or the bucket keeps every replaced backup for good. If the provider does not know such rules in its API, set them in its web pages: delete `daily/` after 7 days, `weekly/` and `other/` after 70 days, and unfinished uploads after 2 days.
 
 7. **Set up the server.** It needs `pg_dump`. Take the version of the database server, and the same Postgres in `compose.yaml`: an older one refuses to work, and what a newer one writes may need a newer Postgres to restore. If the server has several, put the path of the right one into [`BACKUP_PG_DUMP`](settings.md#backup_pg_dump). Then set the endpoint, the region, the bucket, the key of the app, the public key and [`ALERT_EMAIL`](settings.md#alert_email). [Settings](settings.md#backups) explains each.
 
@@ -123,11 +123,19 @@ null backup list
 null backup restore daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age
 ```
 
-It never touches the database that you work with. It prints the name of the new one and its user. To run the app on it, change both in `DATABASE_URL` in `.env`; the password stays. Then `null dev` and `null db shell` use it. Change `.env` back afterwards, and delete the new database with the command that was printed: it holds the data of real people, so do not keep it longer than you need.
+It never touches the database that you work with. It prints the name of the new one and its user. To run the app on it, change both in `DATABASE_URL` in `.env`; the password stays. Then `null dev` and `null db shell` use it. `null db reset` and `null backup` refuse until you change `.env` back, because that user may not create databases. Change `.env` back afterwards, and delete the new database with the command that was printed: it holds the data of real people, so do not keep it longer than you need.
 
 The jobs that were waiting on the server are deleted from the new database. With `--keep-jobs` they stay, and then an app that uses it does them. **Do not set `SMTP_URL` then**, or it sends mails to real people. Without it, `null dev` only prints them.
 
 **Restoring runs SQL that is in the backup.** Whoever breaks into the server can make a backup too, with SQL of their own in it. So `null` restores as a database user that is no superuser: it cannot run programs or read files of the database server. After a break-in, restore only backups from before it.
+
+**If an extension stops the restore** with `permission denied to create extension`, only a superuser may create it, such as `pg_stat_statements`. Create it once in `template1`, from which Postgres copies each new database, with the user of `compose.yaml`:
+
+```sh
+docker compose exec postgres psql --username shop --dbname template1 --command 'CREATE EXTENSION pg_stat_statements'
+```
+
+Do this only for extensions that your app really uses, not for any that a backup asks for.
 
 The Postgres on your computer must be able to read the backup. If it cannot, `null` says so: set the version of the server, or of its `pg_dump` if that is newer, for the image in `compose.yaml`. That needs a new local database: the files of one Postgres do not open in another.
 
@@ -149,6 +157,8 @@ The database is gone, or its data is wrong.
    ```
 
    Delete `key.txt` afterwards.
+
+   If it fails with `permission denied to create extension`, have an administrator of the database create that extension in the new database, and run it again with `--no-comments` after `--no-privileges`.
 5. **Point `DATABASE_URL` to the new database**, run `app migrate`, and start the app. Keep the old database until you are sure.
 6. **Think of what came after the backup.** Data from after it is lost. Jobs that were waiting then run again, such as mails. If they must not, run `TRUNCATE river_job` in the new database before you start the app.
 7. Run `app backup`.

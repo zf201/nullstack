@@ -83,12 +83,11 @@ type checkWorker struct {
 }
 
 func (w *checkWorker) Work(ctx context.Context, job *river.Job[checkJob]) error {
-	newest, err := w.maker.Newest(ctx)
+	_, problem, err := w.maker.Check(ctx)
 	if err != nil {
 		return w.alarm.ifLast(ctx, job.JobRow, "the backups cannot be checked", err)
 	}
-	tooOld := CheckAge(newest, w.maker.now())
-	if tooOld == nil {
+	if problem == nil {
 		return nil
 	}
 	// At the first start of the app, or after it was off for days, the backup that
@@ -96,7 +95,7 @@ func (w *checkWorker) Work(ctx context.Context, job *river.Job[checkJob]) error 
 	if job.ID != 0 && time.Since(job.CreatedAt) < settings.BackupTimeout {
 		return river.JobSnooze(10 * time.Minute)
 	}
-	return w.alarm.raise(ctx, "there is no recent backup", tooOld)
+	return w.alarm.raise(ctx, "there is no recent backup", problem)
 }
 
 // alarm tells a person.

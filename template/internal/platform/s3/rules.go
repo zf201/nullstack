@@ -19,7 +19,10 @@ type Rule struct {
 	// Replaced is after how many days it removes what was replaced or deleted, in a
 	// bucket that keeps versions. 0 is never.
 	Replaced int
-	Off      bool
+	// OnlyUploads is a rule for nothing but uploads that were never finished. Some
+	// providers give each new bucket one.
+	OnlyUploads bool
+	Off         bool
 }
 
 type lifecycle struct {
@@ -39,6 +42,7 @@ type lifecycleRule struct {
 	Abort *struct {
 		Days int `xml:"DaysAfterInitiation"`
 	} `xml:"AbortIncompleteMultipartUpload"`
+	Others []struct{ XMLName xml.Name } `xml:",any"`
 }
 
 // Rules returns the rules of the bucket.
@@ -56,6 +60,7 @@ func (c *Client) Rules(ctx context.Context) (rules []Rule, err error) {
 	}
 	for _, r := range found.Rules {
 		rule := Rule{ID: r.ID, Prefix: r.Prefix + r.Filter.Prefix, Off: r.Status != "Enabled"}
+		rule.OnlyUploads = r.Abort != nil && r.Expiration == nil && r.Noncurrent == nil && len(r.Others) == 0
 		if r.Expiration != nil {
 			rule.Days = r.Expiration.Days
 		}
@@ -68,9 +73,12 @@ func (c *Client) Rules(ctx context.Context) (rules []Rule, err error) {
 }
 
 // KeepsVersions tells whether the bucket keeps files that were replaced or deleted, or
-// once did.
+// once did. A storage that does not know the question keeps none.
 func (c *Client) KeepsVersions(ctx context.Context) (bool, error) {
 	content, _, err := c.call(ctx, "GET", "", url.Values{"versioning": {""}}, nil)
+	if e, ok := errors.AsType[*Error](err); ok && e.Status == http.StatusNotImplemented {
+		return false, nil
+	}
 	return strings.Contains(string(content), "<Status>"), err
 }
 

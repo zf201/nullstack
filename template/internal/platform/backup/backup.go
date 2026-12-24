@@ -119,19 +119,24 @@ func (m *Maker) Make(ctx context.Context, folder string) (Backup, error) {
 	return b, nil
 }
 
-// Newest returns the last good backup of any folder. If there is none, it has no name.
-// Those of the app at another address do not count: they say nothing about this one.
-func (m *Maker) Newest(ctx context.Context) (Backup, error) {
+// Check returns the last good backup of any folder, and what is wrong if it is missing
+// or too old. Those of the app at another address do not count: they may be of a test
+// server, and say nothing about this one.
+func (m *Maker) Check(ctx context.Context) (newest Backup, problem, err error) {
 	all, err := List(ctx, m.storage)
 	if err != nil {
-		return Backup{}, err
+		return Backup{}, nil, err
 	}
 	for _, b := range all {
 		if b.Host == m.config.Host {
-			return b, nil
+			return b, CheckAge(b, m.now()), nil
 		}
 	}
-	return Backup{}, nil
+	if len(all) == 0 {
+		return Backup{}, CheckAge(Backup{}, m.now()), nil
+	}
+	return Backup{}, fmt.Errorf("there is no backup of this app at %s yet. The newest one is of %s: %s. "+
+		"If BASE_URL was changed, all is well after the next backup; app backup makes one now", m.config.Host, all[0].Host, all[0].Name), nil
 }
 
 // CheckAge says what is wrong if b, the newest backup, is missing or too old.

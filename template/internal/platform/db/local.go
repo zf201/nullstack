@@ -107,6 +107,9 @@ func Recreate(ctx context.Context, address string) error {
 		return err
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
+	if err := mayCreate(ctx, conn); err != nil {
+		return err
+	}
 	name := pgx.Identifier{local.Name}.Sanitize()
 	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
 		return err
@@ -136,36 +139,75 @@ func CreateLimited(ctx context.Context, address, name string) (limited string, e
 	if err != nil {
 		return "", err
 	}
-	defer conn.Close(context.WithoutCancel(ctx))
-	isSuperuser := func(user string) (is bool, err error) {
-		err = conn.QueryRow(ctx, "SELECT rolsuper FROM pg_roles WHERE rolname = $1", user).Scan(&is)
-		return is, err
-	}
-
-	user := local.User
-	is, err := isSuperuser(user)
-	if err != nil {
+	defer conn.Close(context.WithoutCancel(ctx)) // releases the lock
+	if err := mayCreate(ctx, conn); err != nil {
 		return "", err
 	}
-	if is {
-		user = user[:min(len(user), 40)] + "_restored"
-		var create string // the server puts the values into quotes, which this statement cannot have as parameters
-		if err := conn.QueryRow(ctx, "SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', $1::text, $2::text)", user, local.Password).Scan(&create); err != nil {
+	var superuser bool
+	if err := conn.QueryRow(ctx, "SELECT rolsuper FROM pg_roles WHERE rolname = current_user").Scan(&superuser); err != nil {
+		return "", err
+	}
+	user := local.User
+	if superuser {
+		user = user[:min(len(user), 54)] + "_restored" // Postgres takes 63 characters
+		if err := limitedUser(ctx, conn, user, local.Password); err != nil {
 			return "", err
-		}
-		if _, err := conn.Exec(ctx, create); err != nil {
-			// It is there from the last time, or somebody else makes it right now.
-			if is, lookErr := isSuperuser(user); lookErr != nil {
-				return "", err
-			} else if is {
-				return "", fmt.Errorf("the database user %s is a superuser, but it is for content that is not to be trusted", user)
-			}
 		}
 	}
 	if _, err := conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER "+pgx.Identifier{user}.Sanitize()); err != nil {
 		return "", err
 	}
 	return replaceNames(address, user, local.Password, name)
+}
+
+// limitedUser makes the user, or makes it as new: what was restored before could change
+// its password and its settings, which hold for all databases.
+func limitedUser(ctx context.Context, conn *pgx.Conn, user, password string) error {
+	// Another restore may do the same right now.
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtext($1))", user); err != nil {
+		return err
+	}
+	var superuser bool
+	err := conn.QueryRow(ctx, "SELECT rolsuper FROM pg_roles WHERE rolname = $1", user).Scan(&superuser)
+	verb := "ALTER"
+	switch {
+	case errors.Is(err, pgx.ErrNoRows): // asked first, because Postgres logs a CREATE that fails, with the password
+		verb = "CREATE"
+	case err != nil:
+		return err
+	case superuser:
+		return fmt.Errorf("the database user %s is a superuser, but it is for content that is not to be trusted: drop or rename it", user)
+	}
+	// These statements take no parameters, so the server puts the values into quotes.
+	rows, _ := conn.Query(ctx, `SELECT format('%s ROLE %I LOGIN PASSWORD %L', $1::text, $2::text, $3::text)
+		UNION ALL SELECT format('ALTER ROLE %I RESET ALL', $2)
+		UNION ALL SELECT format('ALTER ROLE %I IN DATABASE %I RESET ALL', $2, datname)
+			FROM pg_db_role_setting JOIN pg_database ON pg_database.oid = setdatabase JOIN pg_roles ON pg_roles.oid = setrole WHERE rolname = $2`,
+		verb, user, password)
+	statements, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, sql := range statements {
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// mayCreate tells before anything is dropped whether it could be made again.
+func mayCreate(ctx context.Context, conn *pgx.Conn) error {
+	var user string
+	var may bool
+	if err := conn.QueryRow(ctx, "SELECT current_user, rolsuper OR rolcreatedb FROM pg_roles WHERE rolname = current_user").Scan(&user, &may); err != nil {
+		return err
+	}
+	if !may {
+		return fmt.Errorf("the database user %s may not create databases, so nothing was changed. "+
+			"If DATABASE_URL in .env leads to a restored backup, change it back to the project's own database", user)
+	}
+	return nil
 }
 
 // replaceNames returns the address with another user and database.

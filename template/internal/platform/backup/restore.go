@@ -93,7 +93,7 @@ func RestoreCommand(ctx context.Context, url string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"--single-transaction", "--no-owner", "--no-privileges", "--dbname=" + local.Name}
+	args := []string{"--single-transaction", "--no-owner", "--no-privileges", "--no-comments", "--dbname=" + local.Name}
 	id, notFound := local.Container(ctx)
 	if notFound == nil {
 		args = append([]string{"exec", "--interactive", id, "pg_restore", "--username=" + local.User}, args...)

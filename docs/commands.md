@@ -250,7 +250,7 @@ A migration runs only once. If you edit one that your local database already has
 
 Deletes the database, creates it again, applies all migrations and adds the [sample data](#null-db-seed). **All local data is lost.** It works only on a database on your computer, and says which one it deleted.
 
-Stop `null dev` first. While it runs in the same project, `null db reset` refuses.
+Stop `null dev` first. While it runs in the same project, `null db reset` refuses. It also refuses if `.env` leads to a [restored backup](#null-backup-restore), whose user could not create the database again.
 
 | Flag | Meaning |
 |---|---|

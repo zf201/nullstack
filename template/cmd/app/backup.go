@@ -35,14 +35,14 @@ func backupStatus(ctx context.Context, stdout io.Writer) error {
 		return err
 	}
 	maker := backup.New(*cfg.Backup, cfg.DatabaseURL, version)
-	b, err := maker.Newest(ctx)
+	b, problem, err := maker.Check(ctx)
 	if err != nil {
 		return err
 	}
 	if b.Name != "" {
 		fmt.Fprintf(stdout, "last good backup: %s, %s old, %d bytes\n", b.Name, backup.Age(time.Since(b.Made)), b.Size)
 	}
-	return backup.CheckAge(b, time.Now())
+	return problem
 }
 
 // backupTestAlarm sends a mail to whoever hears of failures. Whether it arrives only a

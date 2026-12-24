@@ -21,13 +21,15 @@ func DropLeftovers(ctx context.Context, url string) (dropped []string, err error
 	}
 	defer conn.Close(context.WithoutCancel(ctx)) // releases the locks
 	rows, _ := conn.Query(ctx, `SELECT datname FROM pg_database WHERE starts_with(datname, $1)
-		OR starts_with(datname, $2) AND right(datname, length($3)) = $3`, testPrefix, templatePrefix, unfinishedSuffix)
+		OR starts_with(datname, $2) AND right(datname, length($3)) = $3
+		ORDER BY datname DESC`, // those of a restored user before the one with its name
+		testPrefix, templatePrefix, unfinishedSuffix)
 	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return nil, err
 	}
 	for _, name := range names {
-		key := useLock(name)
+		key := useLock(testOf(name))
 		if strings.HasPrefix(name, templatePrefix) {
 			key = templateLock
 		}
@@ -47,6 +49,9 @@ func DropLeftovers(ctx context.Context, url string) (dropped []string, err error
 			return dropped, fmt.Errorf("drop %s: %w", name, err)
 		}
 		dropped = append(dropped, name)
+		if _, err := conn.Exec(ctx, dropUsers(name)); err != nil {
+			return dropped, fmt.Errorf("drop the users of %s: %w", name, err)
+		}
 	}
 	return dropped, nil
 }

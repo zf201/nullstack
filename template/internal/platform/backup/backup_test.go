@@ -261,11 +261,12 @@ func TestWhatPGDumpIsTold(t *testing.T) {
 	}
 }
 
-func TestListAndNewest(t *testing.T) {
+func TestListAndCheck(t *testing.T) {
 	t.Parallel()
 	maker, storage, _ := newMaker(t, "", "")
-	if b, err := maker.Newest(t.Context()); err != nil || b.Name != "" {
-		t.Errorf("Newest = %+v, %v; want none", b, err)
+	maker.SetClock(time.Date(2027, 1, 31, 9, 0, 0, 0, time.UTC))
+	if b, problem, err := maker.Check(t.Context()); err != nil || problem == nil || b.Name != "" {
+		t.Errorf("Check = %+v, %v, %v; want none", b, problem, err)
 	}
 	const app = settings.BackupName + "-app.example.com-"
 	for _, name := range []string{
@@ -299,8 +300,20 @@ func TestListAndNewest(t *testing.T) {
 		t.Errorf("List = %q, want also the one of the test server", got)
 	}
 	newest := backup.Backup{Name: want[0], Host: "app.example.com", Made: time.Date(2027, 1, 31, 3, 0, 0, 0, time.UTC), Version: "v1.4.0-2-gab12", Size: 7}
-	if got, err := maker.Newest(t.Context()); err != nil || got != newest {
-		t.Errorf("Newest = %+v, %v; want %+v", got, err, newest)
+	if got, problem, err := maker.Check(t.Context()); err != nil || problem != nil || got != newest {
+		t.Errorf("Check = %+v, %v, %v; want %+v", got, problem, err, newest)
+	}
+	maker.SetClock(newest.Made.Add(50 * time.Hour))
+	if _, problem, err := maker.Check(t.Context()); err != nil || problem == nil || !strings.Contains(problem.Error(), "is 2 days old: "+newest.Name) {
+		t.Errorf("Check = %v, %v; want that it is old", problem, err)
+	}
+
+	// After BASE_URL was changed there are only those of the old address.
+	maker, storage, _ = newMaker(t, "", "")
+	storage.Save(staging, []byte("content"))
+	_, problem, err := maker.Check(t.Context())
+	if err != nil || problem == nil || !strings.Contains(problem.Error(), "of staging.example.com: "+staging) || !strings.Contains(problem.Error(), "app backup") {
+		t.Errorf("Check = %v, %v; want the newest of the other address, and what to do", problem, err)
 	}
 }
 

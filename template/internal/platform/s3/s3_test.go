@@ -260,6 +260,41 @@ func TestKeepsVersions(t *testing.T) {
 	}
 }
 
+func TestStorageWithoutVersions(t *testing.T) {
+	storage := testkit.NewStorage(t)
+	asked := 0
+	storage.Before = func(w http.ResponseWriter, _ *http.Request) bool {
+		asked++
+		testkit.StorageError(w, http.StatusNotImplemented, "NotImplemented")
+		return true
+	}
+	if keeps, err := newClient(storage.Config).KeepsVersions(t.Context()); err != nil || keeps || asked != 1 {
+		t.Errorf("KeepsVersions = %t, %v after %d requests; want no after one", keeps, err, asked)
+	}
+}
+
+// The app may stop while an upload that failed is cleaned up.
+func TestStopDuringTheAbortOfAnUpload(t *testing.T) {
+	t.Parallel()
+	storage := testkit.NewStorage(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	storage.Before = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == "DELETE" {
+			cancel()
+			<-r.Context().Done()
+			return true
+		}
+		return refuse("PUT", "partNumber=2")(w, r)
+	}
+	client := s3.New(storage.Config)
+	s3.Hurry(client, partSize, time.Minute)
+	start := time.Now()
+	_, err := client.Put(ctx, "file", bytes.NewReader(content(3*partSize)))
+	if took := time.Since(start); err == nil || took > 5*time.Second {
+		t.Errorf("Put = %v after %v, want an error soon", err, took)
+	}
+}
+
 func TestFileWithTooManyParts(t *testing.T) {
 	storage := testkit.NewStorage(t)
 	client := newClient(storage.Config)

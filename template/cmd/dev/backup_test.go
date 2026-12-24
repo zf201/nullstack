@@ -32,7 +32,7 @@ type backupRig struct {
 
 func newBackupRig(t *testing.T) backupRig {
 	t.Helper()
-	r := backupRig{storage: testkit.NewStorage(t), database: testkit.EmptyDatabase(t)}
+	r := backupRig{storage: testkit.NewStorage(t), database: testkit.DatabaseOfOwnUser(t)}
 	setEnv(t, "DATABASE_URL", r.database)
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
@@ -90,7 +90,7 @@ func databases(t *testing.T, url string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, _ := pool.Query(t.Context(), "SELECT datname FROM pg_database WHERE starts_with(datname, $1) AND datname <> $1", local.Name[:min(len(local.Name), 40)])
+	rows, _ := pool.Query(t.Context(), "SELECT datname FROM pg_database WHERE starts_with(datname, $1) AND datname <> $1", local.Name)
 	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		t.Fatal(err)
@@ -336,5 +336,25 @@ func TestBackupRules(t *testing.T) {
 	}
 	if code, _, stderr := runIn(t, t.TempDir(), "backup", "rules"); code != 1 || !strings.Contains(stderr, "theirs removes daily/ too soon") {
 		t.Errorf("rules that remove too much = %d, %q", code, stderr)
+	}
+}
+
+// Some providers keep no versions, do not know the question, and give each new bucket a
+// rule against unfinished uploads.
+func TestBackupRulesWithoutVersions(t *testing.T) {
+	r := newBackupRig(t)
+	r.storage.SetSetting("lifecycle", `<LifecycleConfiguration><Rule><ID>Default</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status>
+		<AbortIncompleteMultipartUpload><DaysAfterInitiation>7</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>`)
+	r.storage.Before = func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Query().Has("versioning") {
+			testkit.StorageError(w, http.StatusNotImplemented, "NotImplemented")
+		}
+		return req.URL.Query().Has("versioning")
+	}
+	if code, stdout, stderr := runIn(t, t.TempDir(), "backup", "rules"); code != 1 || !strings.Contains(stdout, "all files   only unfinished uploads are removed") || !strings.Contains(stderr, "null backup rules --set") {
+		t.Errorf("rules of a new bucket = %d, %q, %q", code, stdout, stderr)
+	}
+	if code, stdout, stderr := runIn(t, t.TempDir(), "backup", "rules", "--set"); code != 0 || strings.Contains(stdout, "replaced") || strings.Count(stdout, "\n") != 3 {
+		t.Errorf("rules --set = %d, %q, %q; want three rules", code, stdout, stderr)
 	}
 }

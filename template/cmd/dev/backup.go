@@ -310,7 +310,7 @@ func restoreNew(ctx context.Context, out io.Writer, storage *s3.Client, keys []a
 		return r, err
 	}
 	// No project has "__" in the name of its database.
-	newName := local.Name[:min(len(local.Name), 40)] + "__restored_" + strings.ToLower(rand.Text()[:8])
+	newName := local.Name[:min(len(local.Name), 44)] + "__restored_" + strings.ToLower(rand.Text()[:8])
 	if r.address, err = db.CreateLimited(ctx, address, newName); err != nil {
 		return r, err
 	}
@@ -356,7 +356,9 @@ func backupRestore(ctx context.Context, t *tool, args []string) error {
 
   %s
   To use it, change DATABASE_URL in .env: the user to %s, and the
-  database at its end to %s. The password stays.
+  database at its end to %s. The password stays. The user matters too:
+  this one is no superuser, so SQL that somebody hid in the backup cannot run
+  programs on this computer.
 
   It holds the data of real people. To delete it, change .env back, and run:
   echo 'DROP DATABASE %s' | null db shell
@@ -398,7 +400,7 @@ func backupRules(ctx context.Context, t *tool, args []string) error {
 	}
 	if slices.Contains(args, "--set") {
 		for _, r := range rules {
-			if !strings.HasPrefix(r.ID, ruleID) {
+			if !strings.HasPrefix(r.ID, ruleID) && !r.OnlyUploads { // ours do that too
 				return fmt.Errorf("the bucket has a rule %q that is not from here, and setting others would remove it: "+
 					"use a bucket for the backups alone, or remove the rule first", r.ID)
 			}
@@ -413,7 +415,10 @@ func backupRules(ctx context.Context, t *tool, args []string) error {
 	table := tabwriter.NewWriter(t.out, 0, 0, 3, ' ', 0)
 	for _, r := range rules {
 		does := fmt.Sprintf("removed after %s", count(r.Days, "day"))
-		if r.Days == 0 {
+		switch {
+		case r.OnlyUploads:
+			does = "only unfinished uploads are removed"
+		case r.Days == 0:
 			does = "not removed by age"
 		}
 		if r.Replaced > 0 {
