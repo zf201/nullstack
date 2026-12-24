@@ -12,20 +12,21 @@ import (
 	"example.com/app/internal/modules/customers/internal/db"
 	"example.com/app/internal/platform/apperr"
 	platformdb "example.com/app/internal/platform/db"
+	"example.com/app/internal/platform/jobs"
 	"example.com/app/internal/platform/text"
 	"example.com/app/internal/settings"
 )
 
 // Service holds the use cases of customers.
 type Service struct {
-	pool     *pgxpool.Pool
-	notifier Notifier
+	pool *pgxpool.Pool
+	jobs *jobs.Client
 }
 
-// NewService returns a service that stores customers in pool and tells n about
-// new ones.
-func NewService(pool *pgxpool.Pool, n Notifier) *Service {
-	return &Service{pool: pool, notifier: n}
+// NewService returns a service that stores customers in pool, and saves its jobs
+// with j.
+func NewService(pool *pgxpool.Pool, j *jobs.Client) *Service {
+	return &Service{pool: pool, jobs: j}
 }
 
 // Create saves a new customer. No two customers have the same email address, in
@@ -45,7 +46,7 @@ func (s *Service) Create(ctx context.Context, in NewCustomer) (Customer, error) 
 		if err != nil {
 			return err
 		}
-		return s.notifier.CustomerCreated(ctx, tx, row.ID)
+		return s.jobs.InsertTx(ctx, tx, createdJob{CustomerID: row.ID})
 	})
 	if err != nil {
 		return Customer{}, err

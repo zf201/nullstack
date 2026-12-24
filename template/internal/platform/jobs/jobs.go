@@ -37,15 +37,12 @@ type Client struct {
 }
 
 // New returns a client that keeps its jobs in p. Workers are added to it until
-// Start is called. Without a database, p being nil, that is all it can do.
+// Start is called.
 func New(p *pgxpool.Pool, l *slog.Logger) (*Client, error) {
 	c := &Client{
 		pool: p, log: l, workers: river.NewWorkers(),
 		run:     map[string]func(context.Context, []byte) error{},
 		regular: map[string]*river.PeriodicJob{},
-	}
-	if p == nil {
-		return c, nil
 	}
 	client, err := river.NewClient(riverpgxv5.New(p), &river.Config{
 		CompletedJobRetentionPeriod: settings.JobRetention,
@@ -65,8 +62,12 @@ func New(p *pgxpool.Pool, l *slog.Logger) (*Client, error) {
 }
 
 // Add registers the worker for one kind of job. It panics if the kind already
-// has one, which stops the app from starting.
+// has one, which stops the app from starting. With a nil client it does nothing, as
+// for the OpenAPI document, which needs no jobs.
 func Add[A river.JobArgs](c *Client, w river.Worker[A]) {
+	if c == nil {
+		return
+	}
 	river.AddWorker(c.workers, w)
 	var kind A
 	c.run[kind.Kind()] = func(ctx context.Context, encoded []byte) error {

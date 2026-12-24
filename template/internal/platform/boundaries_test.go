@@ -1,14 +1,17 @@
-// The one layer rule that .golangci.yml cannot express: the others are there.
-// This test reads the files itself and imports none of them, so null check --fast
-// runs it after every change of Go code.
+// The rules about modules that .golangci.yml cannot express: the others are there.
+// These tests read the files themselves and import none of them, so null check
+// --fast runs them after every change of Go code.
 package platform_test
 
 import (
+	"errors"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -32,7 +35,7 @@ func TestModulesUseOnlyEachOthersRootPackage(t *testing.T) {
 
 func TestReachingIntoAnotherModuleIsReported(t *testing.T) {
 	root := t.TempDir()
-	for name, content := range map[string]string{
+	writeProject(t, root, map[string]string{
 		"go.mod":                              "module example.com/shop\n",
 		"internal/modules/billing/billing.go": "package billing\n",
 		"internal/modules/orders/orders.go": `package orders
@@ -50,15 +53,7 @@ import _ "example.com/shop/internal/modules/billing/rates"
 
 import _ "example.com/shop/internal/modules/billing/billingtest"
 `,
-	} {
-		path := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	})
 	_, problems, err := moduleImports(root)
 	if err != nil {
 		t.Fatal(err)
@@ -73,18 +68,173 @@ import _ "example.com/shop/internal/modules/billing/billingtest"
 	}
 }
 
+func TestEveryModuleIsConnected(t *testing.T) {
+	problems, err := unconnected("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+}
+
+func TestForgottenModuleIsReported(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"go.mod": "module example.com/shop\n",
+		"internal/modules/billing/http.go": `package billing
+
+func RegisterHTTP() {}
+`,
+		"internal/modules/orders/orders.go": `package orders
+
+func RegisterHTTP() {}
+func RegisterJobs() {}
+func Registered() {}
+
+type Registry struct{}
+
+func (Registry) RegisterMore() {}
+`,
+		"cmd/app/app.go": `package main
+
+import orderbook "example.com/shop/internal/modules/orders"
+
+func main() {
+	billing.RegisterHTTP() // of another package, as billing is not imported
+	orderbook.RegisterHTTP()
+}
+`,
+		"cmd/app/app_test.go": `package main
+
+import "example.com/shop/internal/modules/orders"
+
+func init() { orders.RegisterJobs() }
+`,
+	})
+	problems, err := unconnected(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"internal/modules/billing has RegisterHTTP, but the app never calls it: add billing.RegisterHTTP to addModules in cmd/app/app.go",
+		"internal/modules/orders has RegisterJobs, but the app never calls it: add orders.RegisterJobs to addModules in cmd/app/app.go",
+	}
+	if !slices.Equal(problems, want) {
+		t.Errorf("problems = %q, want %q", problems, want)
+	}
+}
+
+func writeProject(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// unconnected returns the RegisterHTTP and RegisterJobs of modules below root that
+// cmd/app does not call.
+func unconnected(root string) (problems []string, err error) {
+	module, err := modulePath(root)
+	if err != nil {
+		return nil, err
+	}
+	called := map[string]bool{} // such as example.com/app/internal/modules/customers.RegisterHTTP
+	err = parseGo(filepath.Join(root, "cmd", "app"), func(file *ast.File) {
+		imports := map[string]string{}
+		for _, spec := range file.Imports {
+			imported, _ := strconv.Unquote(spec.Path.Value) // the parser has accepted it
+			name := path.Base(imported)
+			if spec.Name != nil {
+				name = spec.Name.Name
+			}
+			imports[name] = imported
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			if used, ok := n.(*ast.SelectorExpr); ok {
+				if of, ok := used.X.(*ast.Ident); ok {
+					called[imports[of.Name]+"."+used.Sel.Name] = true
+				}
+			}
+			return true
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	modules, err := os.ReadDir(filepath.Join(root, "internal", "modules"))
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range modules {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		err := parseGo(filepath.Join(root, "internal", "modules", name), func(file *ast.File) {
+			for _, declaration := range file.Decls {
+				f, ok := declaration.(*ast.FuncDecl)
+				if !ok || f.Recv != nil || f.Name.Name != "RegisterHTTP" && f.Name.Name != "RegisterJobs" {
+					continue
+				}
+				if !called[module+"/internal/modules/"+name+"."+f.Name.Name] {
+					problems = append(problems, fmt.Sprintf("internal/modules/%s has %s, but the app never calls it: add %s.%[2]s to addModules in cmd/app/app.go",
+						name, f.Name.Name, file.Name.Name))
+				}
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return problems, nil
+}
+
+// parseGo reads the Go files of one folder, without its tests.
+func parseGo(dir string, use func(*ast.File)) error {
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return err
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			return err
+		}
+		use(file)
+	}
+	return nil
+}
+
+func modulePath(root string) (string, error) {
+	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(string(gomod)) {
+		if name, ok := strings.CutPrefix(line, "module "); ok {
+			return strings.TrimSpace(name), nil
+		}
+	}
+	return "", errors.New("go.mod names no module")
+}
+
 // moduleImports reads every Go file of the modules below root, and returns how
 // many there are and which of their imports reach into another module.
 func moduleImports(root string) (files int, problems []string, err error) {
-	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	module, err := modulePath(root)
 	if err != nil {
 		return 0, nil, err
-	}
-	module := ""
-	for line := range strings.Lines(string(gomod)) {
-		if name, ok := strings.CutPrefix(line, "module "); ok {
-			module = strings.TrimSpace(name)
-		}
 	}
 	modules := module + "/internal/modules/"
 

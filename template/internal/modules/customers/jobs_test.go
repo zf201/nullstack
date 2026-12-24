@@ -1,111 +1,49 @@
 package customers_test
 
 import (
-	"context"
 	"errors"
+	"slices"
 	"testing"
-	"time"
-
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/modules/customers"
-	"example.com/app/internal/platform/jobs"
 	"example.com/app/internal/platform/mail"
 	"example.com/app/internal/platform/testkit"
 )
 
-// send is a mail.Sender made of a function.
-type send func(m mail.Message) error
-
-func (f send) Send(_ context.Context, m mail.Message) error { return f(m) }
-
-// newJobs returns a service whose jobs send mail with f once the client starts.
-func newJobs(t *testing.T, f send) (*customers.Service, *jobs.Client, *pgxpool.Pool) {
-	t.Helper()
-	pool := testkit.Database(t)
-	client := testkit.Jobs(t, pool)
-	s := customers.NewService(pool, customers.NewNotifier(client))
-	customers.RegisterJobs(client, s, f, "app@example.com")
-	return s, client, pool
-}
-
-// work starts the client and waits until the only job is in the state.
-func work(t *testing.T, client *jobs.Client, pool *pgxpool.Pool, want string) {
-	t.Helper()
-	if err := client.Start(t.Context()); err != nil {
-		t.Fatal(err)
+func TestNewCustomerIsAnnounced(t *testing.T) {
+	r := newRig(t)
+	r.create(t, "ana")
+	testkit.RunJob(t, r.jobs, "customers.created")
+	want := mail.Message{To: "app@example.com", Subject: "New customer: ana", Text: "Name: ana\nEmail: ana@example.com\n"}
+	if got := r.mail.Sent(); !slices.Equal(got, []mail.Message{want}) {
+		t.Errorf("sent %+v, want %+v", got, want)
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := client.Stop(ctx); err != nil {
-			t.Errorf("Stop = %v", err)
-		}
-	})
-	testkit.WaitForJob(t, pool, 1, want)
-}
 
-func TestCustomerCreatedSendsMail(t *testing.T) {
-	sent := make(chan mail.Message, 10)
-	s, client, pool := newJobs(t, func(m mail.Message) error { sent <- m; return nil })
-	create(t, s, "Ana", "ana@example.com")
-	work(t, client, pool, "completed")
-	if len(sent) != 1 {
-		t.Fatalf("%d messages, want 1", len(sent))
-	}
-	want := mail.Message{To: "app@example.com", Subject: "New customer: Ana", Text: "Name: Ana\nEmail: ana@example.com\n"}
-	if got := <-sent; got != want {
-		t.Errorf("message = %+v, want %+v", got, want)
+	// The error makes the job run again later.
+	r.mail.Err = errors.New("no server")
+	if err := r.jobs.Run(t.Context(), "customers.created"); !errors.Is(err, r.mail.Err) {
+		t.Errorf("without a mail server the job ends with %v, want %v", err, r.mail.Err)
 	}
 }
 
-func TestRolledBackCreateSendsNothing(t *testing.T) {
-	_, client, pool := newJobs(t, nil)
-	failed := errors.New("no")
-	s := customers.NewService(pool, notify(func(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
-		if err := customers.NewNotifier(client).CustomerCreated(ctx, tx, id); err != nil {
-			t.Error(err)
-		}
-		var n int
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM river_job").Scan(&n); err != nil || n != 1 {
-			t.Errorf("%d jobs in the transaction, %v; want 1", n, err)
-		}
-		return failed
-	}))
-	if _, err := s.Create(t.Context(), customers.NewCustomer{Name: "Ana", Email: "ana@example.com"}); !errors.Is(err, failed) {
-		t.Errorf("Create = %v, want %v", err, failed)
-	}
-	var n int
-	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM river_job").Scan(&n); err != nil || n != 0 {
-		t.Errorf("%d jobs, %v; want none", n, err)
+func TestDeletedCustomerIsNotAnnounced(t *testing.T) {
+	r := newRig(t)
+	r.create(t, "ana")
+	testkit.Exec(t, r.pool, "DELETE FROM customers")
+	testkit.RunJob(t, r.jobs, "customers.created")
+	if sent := r.mail.Sent(); len(sent) > 0 {
+		t.Errorf("sent %+v, want nothing", sent)
 	}
 }
 
-func TestJobHoldsIDsOnly(t *testing.T) {
-	s, _, pool := newJobs(t, nil)
-	c := create(t, s, "Ana", "ana@example.com")
-	var kind, args string
-	if err := pool.QueryRow(t.Context(), "SELECT kind, args::text FROM river_job").Scan(&kind, &args); err != nil {
-		t.Fatal(err)
+func TestCustomerIsSavedOnlyWithItsJob(t *testing.T) {
+	r := newRig(t)
+	// Without its worker, the job cannot be saved.
+	s := customers.NewService(r.pool, testkit.Jobs(t, r.pool))
+	if _, err := s.Create(t.Context(), customers.NewCustomer{Name: "Ana", Email: "ana@example.com"}); err == nil {
+		t.Error("the job was saved without a worker")
 	}
-	if want := `{"customerId": "` + c.ID.String() + `"}`; kind != "customers.created" || args != want {
-		t.Errorf("job = %s %s, want customers.created %s", kind, args, want)
+	if page, err := r.List(t.Context(), "", ""); err != nil || len(page.Items) > 0 {
+		t.Errorf("customers = %+v, %v; want none", page.Items, err)
 	}
-}
-
-func TestMissingCustomerIsSkipped(t *testing.T) {
-	s, client, pool := newJobs(t, func(m mail.Message) error { t.Errorf("sent %+v", m); return nil })
-	create(t, s, "Ana", "ana@example.com")
-	testkit.Exec(t, pool, "DELETE FROM customers")
-	work(t, client, pool, "completed")
-}
-
-func TestUnsentMailIsRetried(t *testing.T) {
-	s, client, pool := newJobs(t, func(mail.Message) error { return errors.New("no server") })
-	create(t, s, "Ana", "ana@example.com")
-	// Later attempts wait long enough for the state to be seen.
-	testkit.Exec(t, pool, "UPDATE river_job SET attempt = 5")
-	work(t, client, pool, "retryable")
 }

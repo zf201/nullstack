@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -593,6 +594,36 @@ func TestRunOpenAPI(t *testing.T) {
 	}
 	if _, err := os.Stat(logFile); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("openapi touched the log file: %v", err)
+	}
+}
+
+// The web app would have to check for null each time.
+func TestListsInAnswersAreNeverNull(t *testing.T) {
+	document, err := describedAPI().OpenAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded any
+	if err := json.Unmarshal(document, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	lists := 0
+	var check func(place string, value any)
+	check = func(place string, value any) {
+		schema, _ := value.(map[string]any)
+		if types, ok := schema["type"].([]any); ok && slices.Contains(types, "array") {
+			t.Errorf(`%s can be null: add nullable:"false" to its tag in Go, and return an empty list`, place)
+		}
+		if schema["type"] == "array" {
+			lists++
+		}
+		for name, inside := range schema {
+			check(place+"."+name, inside)
+		}
+	}
+	check("the API", decoded)
+	if lists == 0 {
+		t.Error("found no list, so nothing was checked")
 	}
 }
 

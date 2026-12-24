@@ -2,11 +2,9 @@
 package customers
 
 import (
-	"context"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // Customer is a saved customer.
@@ -29,10 +27,4 @@ type NewCustomer struct {
 type CustomerPage struct {
 	Items []Customer `json:"items" nullable:"false"`
 	Next  string     `json:"next,omitempty"`
-}
-
-// Notifier learns about new customers. It works in the transaction that creates
-// the customer, so an error undoes the creation.
-type Notifier interface {
-	CustomerCreated(ctx context.Context, tx pgx.Tx, id uuid.UUID) error
 }

@@ -29,38 +29,42 @@ import (
 	"example.com/app/web"
 )
 
+// parts are what the modules are made of.
+type parts struct {
+	cfg    config.Config
+	pool   *pgxpool.Pool
+	jobs   *jobs.Client
+	sender mail.Sender
+	cache  *cache.Cache
+	log    *slog.Logger
+}
+
+// addModules is the one place that knows every module. It makes a module's service,
+// which may also need the service of another module, and adds its jobs and its
+// operations. For the OpenAPI document all parts are empty: pass them on, but do not
+// use them here.
+func addModules(api *httpx.API, p parts) {
+	customerService := customers.NewService(p.pool, p.jobs)
+	customers.RegisterJobs(p.jobs, customerService, p.sender, p.cfg.MailFrom)
+	customers.RegisterHTTP(api, customerService)
+}
+
 // newApp connects the modules, and serves files as the web app. It returns every
 // route, so tests can call the app without a port, and the jobs, which the caller
 // may start.
 func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache *cache.Cache, files fs.FS, l *slog.Logger) (http.Handler, *jobs.Client, error) {
-	// Services save jobs, and jobs call services. So the client is made first, then
-	// the services, and last the workers.
 	jobClient, err := jobs.New(pool, l)
 	if err != nil {
 		return nil, nil, err
 	}
-	customerService := customers.NewService(pool, customers.NewNotifier(jobClient))
-	customers.RegisterJobs(jobClient, customerService, sender, cfg.MailFrom)
-	// A module that caches gets appCache in its NewService.
 	cache.RegisterJobs(jobClient, appCache)
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
 	api := httpx.NewAPI(mux, version, cfg.AllowedOrigins, authenticator(cfg.Env, l), l)
-	registerHTTP(api, services{customers: customerService})
+	addModules(api, parts{cfg, pool, jobClient, sender, appCache, l})
 	mux.Handle("/", httpx.Web(files))
 	return httpx.SecurityHeaders(cfg.Env == "production", mux), jobClient, nil
-}
-
-// services are what the operations of the modules call.
-type services struct {
-	customers *customers.Service
-}
-
-// registerHTTP adds the operations of every module. It must not call the
-// services: for the OpenAPI document there are none.
-func registerHTTP(api *httpx.API, s services) {
-	customers.RegisterHTTP(api, s.customers)
 }
 
 // serve writes the log to LOG_FILE, or to stdout without it, and mail to stdout
@@ -280,11 +284,11 @@ func routes(stdout io.Writer) error {
 	return table.Flush()
 }
 
-// describedAPI has every operation but no services behind them, so it needs no
-// settings and no database.
+// describedAPI has every operation but nothing behind them, so it needs no settings
+// and no database.
 func describedAPI() *httpx.API {
 	api := httpx.NewAPI(http.NewServeMux(), openAPIVersion, nil, signedOut{}, slog.New(slog.DiscardHandler))
-	registerHTTP(api, services{})
+	addModules(api, parts{})
 	return api
 }
 

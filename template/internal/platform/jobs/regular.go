@@ -69,6 +69,9 @@ func (s schedule) Next(t time.Time) time.Time {
 }
 
 func add[A river.JobArgs](c *Client, w river.Worker[A], attempts int, s schedule) {
+	if c == nil {
+		return
+	}
 	Add(c, w)
 	var args A
 	c.regular[args.Kind()] = river.NewPeriodicJob(s, func() (river.JobArgs, *river.InsertOpts) {

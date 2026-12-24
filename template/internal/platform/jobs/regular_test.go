@@ -142,11 +142,7 @@ func TestTimesThatCannotBe(t *testing.T) {
 					t.Errorf("%s was accepted", name)
 				}
 			}()
-			client, err := jobs.New(nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			register(client)
+			register(nil)
 		}()
 	}
 }
