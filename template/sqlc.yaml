@@ -12,6 +12,7 @@ sql:
         out: internal/modules/MODULE/internal/db
         sql_package: pgx/v5
         omit_unused_structs: true # otherwise every module gets every table
+        emit_pointers_for_null_types: true # nil for NULL, also for the types below
 
 overrides:
   go:
@@ -31,6 +32,3 @@ overrides:
       - db_type: date
         nullable: true
         go_type: { import: time, type: Time, pointer: true }
-      - db_type: text
-        nullable: true
-        go_type: { type: string, pointer: true }

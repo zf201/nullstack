@@ -33,14 +33,14 @@ func NewService(pool *pgxpool.Pool, j *jobs.Client) *Service {
 // Create saves a new customer. No two customers have the same email address, in
 // any letter case.
 func (s *Service) Create(ctx context.Context, in NewCustomer) (Customer, error) {
-	in, err := clean(in)
+	values, err := clean(in)
 	if err != nil {
 		return Customer{}, err
 	}
 	var row db.Customer
 	err = platformdb.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		row, err = db.New(tx).CreateCustomer(ctx, db.CreateCustomerParams{Name: in.Name, Email: in.Email, Notes: in.Notes})
+		row, err = db.New(tx).CreateCustomer(ctx, values)
 		if err != nil {
 			return refused(err)
 		}
@@ -87,16 +87,16 @@ func (s *Service) List(ctx context.Context, filter CustomerFilter, after string)
 // Update saves an edit, unless the customer has changed since the user saw it:
 // it would undo what somebody else has done.
 func (s *Service) Update(ctx context.Context, id uuid.UUID, edit CustomerEdit) (Customer, error) {
-	in, err := clean(NewCustomer{Name: edit.Name, Email: edit.Email, Notes: edit.Notes})
+	values, err := clean(NewCustomer{Name: edit.Name, Email: edit.Email, Notes: edit.Notes})
 	if err != nil {
 		return Customer{}, err
 	}
 	row, err := db.New(s.pool).UpdateCustomer(ctx, db.UpdateCustomerParams{
 		ID:      id,
 		Version: edit.Version,
-		Name:    in.Name,
-		Email:   in.Email,
-		Notes:   in.Notes,
+		Name:    values.Name,
+		Email:   values.Email,
+		Notes:   values.Notes,
 		Status:  string(edit.Status),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -128,11 +128,11 @@ func refused(err error) error {
 
 // clean returns the input as it is stored, or says what is wrong with it. The
 // lengths are those of NewCustomer and of the table.
-func clean(in NewCustomer) (NewCustomer, error) {
+func clean(in NewCustomer) (db.CreateCustomerParams, error) {
 	name, nameErr := text.Line("name", in.Name, 1, 200)
 	email, emailErr := text.Email("email", in.Email)
 	notes, notesErr := text.Lines("notes", in.Notes, 0, 2000)
-	return NewCustomer{Name: name, Email: email, Notes: notes}, cmp.Or(nameErr, emailErr, notesErr)
+	return db.CreateCustomerParams{Name: name, Email: email, Notes: notes}, cmp.Or(nameErr, emailErr, notesErr)
 }
 
 func fromRow(row db.Customer) Customer {

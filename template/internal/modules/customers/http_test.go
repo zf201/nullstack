@@ -2,9 +2,7 @@ package customers_test
 
 import (
 	"fmt"
-	"maps"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -27,7 +25,7 @@ func TestHTTP(t *testing.T) {
 	api.Post("/api/customers", body{"name": "Ana", "email": "ana@example.com"}).Want(201).JSON(&created)
 	// All fields, so that nobody publishes one without noticing.
 	want := body{"id": created["id"], "name": "Ana", "email": "ana@example.com", "status": "lead", "notes": "", "version": 1.0, "createdAt": created["createdAt"]}
-	if !maps.Equal(created, want) {
+	if !reflect.DeepEqual(created, map[string]any(want)) {
 		t.Errorf("created = %v, want %v", created, want)
 	}
 	path := fmt.Sprint("/api/customers/", created["id"])
@@ -37,7 +35,7 @@ func TestHTTP(t *testing.T) {
 	api.Get(path).Want(200).JSON(&got)
 	var page customers.CustomerPage
 	api.Get("/api/customers?search=eva&status=active").Want(200).JSON(&page)
-	if got.Name != "Eva" || !slices.Equal(page.Items, []customers.Customer{got}) {
+	if got.Name != "Eva" || !reflect.DeepEqual(page.Items, []customers.Customer{got}) {
 		t.Errorf("get = %+v, list = %+v; want Eva in both", got, page.Items)
 	}
 
@@ -48,9 +46,11 @@ func TestHTTP(t *testing.T) {
 func TestHTTPRefusals(t *testing.T) {
 	api := newRig(t).api(t)
 	api.Get("/api/customers?after=nope").WantInvalid("after")
-	api.Post("/api/customers", body{"name": "", "email": "ana@example.com"}).WantInvalid("name")
-	api.Post("/api/customers", body{"name": "Ana", "email": "ana"}).WantInvalid("email")
-	api.Put("/api/customers/"+uuid.NewString(), body{"name": "Ana", "email": "ana@example.com", "status": "friend", "notes": "", "version": 1}).WantInvalid("status")
+	for field, value := range (body{"name": "", "email": "ana", "status": "friend"}) {
+		edit := body{"name": "Ana", "email": "ana@example.com", "status": "lead", "notes": "", "version": 1}
+		edit[field] = value
+		api.Put("/api/customers/"+uuid.NewString(), edit).WantInvalid(field)
+	}
 	// Every field is required, or an old browser tab, which does not know a new one,
 	// would erase it.
 	fields := reflect.TypeFor[customers.CustomerEdit]().NumField()

@@ -21,6 +21,24 @@ func Parse(field, s string) (time.Time, error) {
 	return d, nil
 }
 
+// ParseOptional is Parse for a day that may be missing, which is null in the API and
+// in the table.
+func ParseOptional(field string, s *string) (*time.Time, error) {
+	if s == nil {
+		return nil, nil
+	}
+	d, err := Parse(field, *s)
+	return &d, err
+}
+
+// FormatOptional prints a day that may be missing for the API.
+func FormatOptional(d *time.Time) *string {
+	if d == nil {
+		return nil
+	}
+	return new(d.Format(time.DateOnly))
+}
+
 // Today returns the day it is now in settings.TimeZone. The server may be in
 // another zone, where it is still yesterday.
 func Today() time.Time {

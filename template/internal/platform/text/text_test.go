@@ -64,4 +64,8 @@ func TestEmail(t *testing.T) {
 	refuses(t, email, "", " ", "ana", domain, "Ana <ana@example.com>", "<ana@example.com>",
 		"ana@example.com, boris@example.com", "ana@example.com\r\nBcc: boris@example.com", "a\xffb@example.com",
 		strings.Repeat("a", 243)+domain)
+
+	optional := func(s string) (string, error) { return text.OptionalEmail("field", s) }
+	accepts(t, optional, map[string]string{" ": "", "Ana@example.com": "ana@example.com"})
+	refuses(t, optional, "ana")
 }

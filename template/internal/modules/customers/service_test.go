@@ -1,6 +1,7 @@
 package customers_test
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -18,13 +19,13 @@ func TestCreate(t *testing.T) {
 	r := newRig(t)
 	created, err := r.Create(t.Context(), customers.NewCustomer{Name: " Ana ", Email: " Ana@Example.com ", Notes: "Likes\nblue. "})
 	want := customers.Customer{ID: created.ID, Name: "Ana", Email: "ana@example.com", Status: customers.StatusLead, Notes: "Likes\nblue.", Version: 1, CreatedAt: created.CreatedAt}
-	if err != nil || created != want {
+	if err != nil || !reflect.DeepEqual(created, want) {
 		t.Errorf("Create = %+v, %v; want %+v", created, err, want)
 	}
 	if created.CreatedAt.Location() != time.UTC {
 		t.Errorf("CreatedAt = %v, want it in UTC", created.CreatedAt)
 	}
-	if got, err := r.Get(t.Context(), created.ID); err != nil || got != created {
+	if got, err := r.Get(t.Context(), created.ID); err != nil || !reflect.DeepEqual(got, created) {
 		t.Errorf("Get = %+v, %v; want %+v", got, err, created)
 	}
 
@@ -83,7 +84,7 @@ func TestUpdate(t *testing.T) {
 	r := newRig(t)
 	ana, boris := r.create(t, "ana"), r.create(t, "boris")
 	want := customers.Customer{ID: ana.ID, Name: "eva", Email: "eva@example.com", Status: customers.StatusActive, Notes: "changed", Version: 2, CreatedAt: ana.CreatedAt}
-	if got, err := r.Update(t.Context(), ana.ID, edit("eva")); err != nil || got != want {
+	if got, err := r.Update(t.Context(), ana.ID, edit("eva")); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("Update = %+v, %v; want %+v", got, err, want)
 	}
 
@@ -93,7 +94,7 @@ func TestUpdate(t *testing.T) {
 	_, err = r.Update(t.Context(), boris.ID, edit("eva"))
 	testkit.WantError(t, err, apperr.KindConflict, "email_taken", "")
 	for id, want := range map[uuid.UUID]customers.Customer{ana.ID: want, boris.ID: boris} {
-		if got, err := r.Get(t.Context(), id); err != nil || got != want {
+		if got, err := r.Get(t.Context(), id); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("after refused changes: %+v, %v; want %+v", got, err, want)
 		}
 	}
@@ -154,7 +155,7 @@ func TestListInPages(t *testing.T) {
 		t.Fatalf("first page has %d customers, %v; want %d", len(first.Items), err, settings.PageSize)
 	}
 	second, err := r.List(t.Context(), customers.CustomerFilter{}, first.Next)
-	if err != nil || len(second.Items) != 1 || second.Next != "" || slices.Contains(first.Items, second.Items[0]) {
+	if err != nil || len(second.Items) != 1 || second.Next != "" || slices.ContainsFunc(first.Items, func(c customers.Customer) bool { return c.ID == second.Items[0].ID }) {
 		t.Errorf("second page = %+v, %v; want only the last customer", second, err)
 	}
 }

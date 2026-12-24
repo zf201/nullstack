@@ -48,6 +48,14 @@ func Email(field, s string) (string, error) {
 	return strings.ToLower(s), nil
 }
 
+// OptionalEmail is Email for a field that may be empty.
+func OptionalEmail(field, s string) (string, error) {
+	if strings.TrimSpace(s) == "" {
+		return "", nil
+	}
+	return Email(field, s)
+}
+
 func check(field, s string, minLength, maxLength int) (string, error) {
 	// Postgres accepts neither invalid UTF-8 nor NUL. ContainsRune finds invalid
 	// UTF-8 as U+FFFD, which reading JSON has already put where the text was broken.

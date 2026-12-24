@@ -31,3 +31,15 @@ func TestOf(t *testing.T) {
 		}
 	}
 }
+
+func TestDayThatMayBeMissing(t *testing.T) {
+	if got, err := day.ParseOptional("dueOn", nil); got != nil || err != nil || day.FormatOptional(got) != nil {
+		t.Errorf("a missing day = %v, %v; want it to stay missing", got, err)
+	}
+	got, err := day.ParseOptional("dueOn", new("2028-02-29"))
+	if err != nil || *day.FormatOptional(got) != "2028-02-29" {
+		t.Errorf("ParseOptional = %v, %v", got, err)
+	}
+	_, err = day.ParseOptional("dueOn", new(""))
+	testkit.WantError(t, err, apperr.KindInvalid, "invalid", "dueOn")
+}
