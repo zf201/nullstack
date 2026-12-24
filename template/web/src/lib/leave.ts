@@ -25,9 +25,12 @@ export function useAskToLeave(unsaved: Unsaved) {
 /** Reports whether the address is another page, and not only another search on this one. */
 export const isOtherPage = (url: string): boolean => new URL(url, location.href).pathname !== location.pathname;
 
+/** Reports whether something on this page is not saved. */
+export const hasUnsaved = (): boolean => [...open].some(({ isUnsaved }) => isUnsaved());
+
 /** Reports whether going to this address would lose something. */
 export function losesUnsaved(url: string): boolean {
-  return isOtherPage(url) && [...open].some(({ isUnsaved }) => isUnsaved());
+  return isOtherPage(url) && hasUnsaved();
 }
 
 export async function askToLeave(): Promise<boolean> {

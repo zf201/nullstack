@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/preact-query";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { enterCodeMutation } from "../../api/@tanstack/preact-query.gen";
 import { AuthPage } from "../../layouts/AuthPage";
+import { useBack } from "../../lib/back";
 import { useForm } from "../../lib/form";
-import { messageFor } from "../../lib/problem";
+import { isProblem, messageFor } from "../../lib/problem";
 import { setSession } from "../../lib/session";
 import { texts } from "../../lib/texts";
 import { Button } from "../../ui/Button";
@@ -25,13 +26,18 @@ type CodeStepProps = {
 /** The second step: the code from the mail. */
 export function CodeStep({ email, note, sentAt, onSendAgain, onOtherAddress, onSignedIn }: CodeStepProps) {
   const sendAgain = useMutation({ mutationFn: onSendAgain });
-  const seconds = useSecondsUntil(sentAt + pause * 1000);
+  const [usedUp, setUsedUp] = useState(0); // when that code was sent
+  const isUsedUp = usedUp === sentAt;
+  const toWait = useSecondsUntil(sentAt + pause * 1000);
+  const seconds = isUsedUp ? 0 : toWait;
+  useBack(onOtherAddress);
 
   return (
-    <AuthPage title={texts.signIn.codeTitle}>
+    <AuthPage title={texts.signIn.codeTitle} text={[texts.signIn.sentTo(email), note].filter(Boolean).join(" ")}>
       {/* A new code gets a new form, without the last code and its error. */}
-      <CodeForm key={sentAt} hint={[texts.signIn.sentTo(email), note].filter(Boolean).join(" ")} onSignedIn={onSignedIn} />
+      <CodeForm key={sentAt} hint={isUsedUp ? undefined : texts.signIn.codeHint} onUsedUp={() => setUsedUp(sentAt)} onSignedIn={onSignedIn} />
       <div class="grid justify-items-start gap-2">
+        <p class="text-ink-2">{texts.signIn.noMail}</p>
         <div class="flex flex-wrap gap-2">
           <Button disabled={seconds > 0} busy={sendAgain.isPending} onClick={() => sendAgain.mutate()}>
             {seconds > 0 ? texts.signIn.sendAgainIn(seconds) : texts.signIn.sendAgain}
@@ -50,12 +56,24 @@ export function CodeStep({ email, note, sentAt, onSendAgain, onOtherAddress, onS
   );
 }
 
-function CodeForm({ hint, onSignedIn }: { hint: string; onSignedIn: () => void }) {
+type CodeFormProps = { hint: string | undefined; onUsedUp: () => void; onSignedIn: () => void };
+
+function CodeForm({ hint, onUsedUp, onSignedIn }: CodeFormProps) {
   const queryClient = useQueryClient();
   const enterCode = useMutation(enterCodeMutation());
+  const wrong = useRef<{ code: string; error: unknown }>(undefined);
   const form = useForm({
     initial: { code: "" },
-    save: ({ code }) => enterCode.mutateAsync({ body: { code } }),
+    save: async ({ code }) => {
+      if (wrong.current?.code === code) throw wrong.current.error; // sending it again would only use up a try
+      try {
+        return await enterCode.mutateAsync({ body: { code } });
+      } catch (error) {
+        if (isProblem(error) && error.status === 422) wrong.current = { code, error };
+        if (isProblem(error) && error.code === "code_expired") onUsedUp();
+        throw error;
+      }
+    },
     onSaved: (user) => {
       onSignedIn();
       setSession(queryClient, user);

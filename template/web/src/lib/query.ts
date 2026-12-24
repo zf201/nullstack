@@ -1,5 +1,6 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/preact-query";
 import { client } from "../api/client.gen";
+import { hasUnsaved } from "./leave";
 import { isProblem, isSignedOut, isTimeout } from "./problem";
 import { setSession } from "./session";
 
@@ -28,8 +29,9 @@ client.interceptors.request.use((request, options) => {
 
 export function createQueryClient(): QueryClient {
   // The session may end at any time, also in another tab. Every request notices it here.
+  // But a form with something unsaved stays, and says what to do.
   const onError = (error: unknown) => {
-    if (isSignedOut(error)) setSession(queryClient, null);
+    if (isSignedOut(error) && !hasUnsaved()) setSession(queryClient, null, "ended");
   };
   const queryClient = new QueryClient({
     queryCache: new QueryCache({ onError }),

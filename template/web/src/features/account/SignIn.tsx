@@ -3,6 +3,7 @@ import { useLayoutEffect, useState } from "preact/hooks";
 import { signInMutation, signUpMutation } from "../../api/@tanstack/preact-query.gen";
 import { AuthPage } from "../../layouts/AuthPage";
 import { useForm } from "../../lib/form";
+import { farewell } from "../../lib/session";
 import { rememberedInTab, rememberInTab } from "../../lib/storage";
 import { texts } from "../../lib/texts";
 import { Button } from "../../ui/Button";
@@ -61,6 +62,7 @@ function AskForCode({ isNew, initial, send }: { isNew: boolean; initial: Person;
   const form = useForm({ initial, save: send, onSaved: () => {} });
   const element = form.props.ref;
   useLayoutEffect(() => element.current?.querySelector("input")?.focus(), [element]);
+  const why = farewell.use();
   const other = isNew
     ? { text: texts.signIn.isNotNew, page: "/sign-in", label: texts.signIn.title }
     : { text: texts.signIn.isNew, page: "/sign-up", label: texts.signIn.titleNew };
@@ -77,6 +79,7 @@ function AskForCode({ isNew, initial, send }: { isNew: boolean; initial: Person;
         </>
       }
     >
+      {why && !isNew && <Notice>{texts.signIn[why]}</Notice>}
       <form {...form.props} class="grid gap-4">
         {form.notice && <Notice tone={form.notice.tone}>{form.notice.text}</Notice>}
         {isNew && (

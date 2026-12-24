@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/preact-query";
 import { deleteAccountMutation } from "../../api/@tanstack/preact-query.gen";
-import { messageFor } from "../../lib/problem";
-import { endSession } from "../../lib/session";
+import { isSignedOut, messageFor } from "../../lib/problem";
+import { endSession, setSession } from "../../lib/session";
 import { texts } from "../../lib/texts";
 import { Button } from "../../ui/Button";
 import { confirm } from "../../ui/Confirm";
@@ -11,8 +11,11 @@ export function DeleteAccount() {
   const queryClient = useQueryClient();
   const { mutate, isPending } = useMutation({
     ...deleteAccountMutation(),
-    onSuccess: () => endSession(queryClient),
-    onError: (error) => toast(`${texts.account.notDeleted} ${messageFor(error)}`, { tone: "error" }),
+    onSuccess: () => endSession(queryClient, "deleted"),
+    onError: (error) => {
+      if (isSignedOut(error)) setSession(queryClient, null, "ended");
+      else toast(`${texts.account.notDeleted} ${messageFor(error)}`, { tone: "error" });
+    },
   });
   const ask = async () => {
     const { deleteQuestion: title, deleteWarning: text, delete: confirmLabel } = texts.account;
