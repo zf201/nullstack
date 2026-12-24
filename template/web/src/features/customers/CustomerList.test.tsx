@@ -60,10 +60,10 @@ test("deletes a customer after a question", async () => {
 });
 
 test("puts a customer back that the server does not delete", async () => {
-  serve((request) => (request.method === "GET" ? json({ items: [ana, eva] }) : problem(409, "customer_in_use", "Other data still belongs to this customer")));
+  serve((request) => (request.method === "GET" ? json({ items: [ana, eva] }) : problem(409, "customer_in_use", "Projects still belong to this customer")));
   open("/customers");
   await deleteAna();
-  expect((await screen.findByRole("alert")).textContent).toContain("Ana could not be deleted. Other data still belongs to this customer");
+  expect((await screen.findByRole("alert")).textContent).toContain("Ana could not be deleted. Projects still belong to this customer");
   await waitFor(() => expect(names()).toEqual(["Ana", "Eva"]));
 });
 

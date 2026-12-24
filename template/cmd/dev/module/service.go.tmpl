@@ -136,8 +136,8 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, edit [[.Type]]Edit) 
 // means all of it. One to which data of other modules belongs stays.
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	_, err := db.New(s.pool).Delete[[.Type]](ctx, id)
-	if platformdb.IsInUse(err) {
-		return apperr.Conflict("[[.Code]]_in_use", "other data still belongs to this [[.One]]")
+	if others := platformdb.UsedBy(err); others != "" {
+		return apperr.Conflict("[[.Code]]_in_use", others+" still belong to this [[.One]]")
 	}
 	return platformdb.OrNotFound(err, "[[.One]]")
 }

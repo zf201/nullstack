@@ -62,7 +62,7 @@ These are in `internal/platform`:
 | a calendar day | `day.Parse`, `day.Today` |
 | a row that is not there | `db.OrNotFound(err, "customer")` |
 | a value that is already taken | `db.IsDuplicate(err, "customers_email_key")`, with the name of the unique index |
-| rows that refer to each other | `db.IsMissing` and `db.IsInUse`, see [below](#use-the-data-of-another-module) |
+| rows that refer to each other | `db.IsMissing` and `db.UsedBy`, see [below](#use-the-data-of-another-module) |
 | a search with `LIKE` | `db.EscapeLike(search)` |
 | a long list, page by page | `db.After` before the query, `db.Page` after it |
 | several changes that belong together | `db.InTx` |
@@ -184,6 +184,6 @@ if platformdb.IsMissing(err, "projects_customer_id_fkey") {
 
 | After `REFERENCES customers` | Deleting the customer |
 |---|---|
-| nothing | is refused; `customers.Service` already answers with `customer_in_use` |
+| nothing | is refused; `customers.Service` already answers with `customer_in_use`, and "Projects still belong to this customer" |
 | `ON DELETE CASCADE` | also deletes the projects |
 | `ON DELETE SET NULL` | leaves them without a customer; the column must then allow `NULL` |

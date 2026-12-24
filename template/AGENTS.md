@@ -67,7 +67,7 @@ A new module: commit, then `null make module projects --fields "title:string due
 
 - **Update:** PUT with all that can change and the `version` that the user saw. Every
   field is required: a client that does not know a new one would erase it.
-- **Delete:** `httpx.ByID` in, `httpx.NoContent` out, `db.IsInUse` if rows refer to it.
+- **Delete:** `httpx.ByID` in, `httpx.NoContent` out, `db.UsedBy` if rows refer to it.
 - **A choice:** a string type with constants, `enum:"a,b"` in each tag, a `CHECK` in the
   table. A new value needs all three, with a migration that replaces the `CHECK`.
 - **Optional text:** `NOT NULL DEFAULT ''`; `omitempty` in `NewCustomer` only.

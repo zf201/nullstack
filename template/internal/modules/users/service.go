@@ -53,8 +53,8 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, edit ProfileEdit) (U
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	return platformdb.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		email, err := db.New(tx).DeleteUser(ctx, id)
-		if platformdb.IsInUse(err) {
-			return apperr.Conflict("account_in_use", "other data still belongs to this account")
+		if others := platformdb.UsedBy(err); others != "" {
+			return apperr.Conflict("account_in_use", others+" still belong to this account")
 		}
 		if err != nil {
 			return platformdb.OrNotFound(err, "user")

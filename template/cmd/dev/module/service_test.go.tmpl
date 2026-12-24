@@ -157,8 +157,8 @@ func TestDelete(t *testing.T) {
 func Test[[.Type]]With[[$.Types]]Stays(t *testing.T) {
 	r := newRig(t)
 	r.create(t, "One")
-	if _, err := r.pool.Exec(t.Context(), "DELETE FROM [[.Table]]"); !db.IsInUse(err) {
-		t.Errorf("error = %v, want that the [[.One]] is in use", err)
+	if _, err := r.pool.Exec(t.Context(), "DELETE FROM [[.Table]]"); db.UsedBy(err) != "[[$.Plural]]" {
+		t.Errorf("error = %v, want that [[$.Plural]] use the [[.One]]", err)
 	}
 }
 [[end]]

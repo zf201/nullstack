@@ -124,7 +124,7 @@ Two people who edit the same customer could also undo each other's work. To prev
 
 This takes a column, a field, and a condition in `UpdateCustomer`. Leave them out where it does no harm that the last change wins.
 
-`DELETE /api/customers/{id}` answers 204, without content. It does not look at the version, so it also deletes a customer that somebody has just changed. If data of another module still belongs to the customer, the answer is 409 with the code `customer_in_use`.
+`DELETE /api/customers/{id}` answers 204, without content. It does not look at the version, so it also deletes a customer that somebody has just changed. If data of another module still belongs to the customer, the answer is 409 with the code `customer_in_use`, and the message names the table that is in the way.
 
 ## Errors
 
