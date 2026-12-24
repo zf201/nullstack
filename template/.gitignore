@@ -5,3 +5,6 @@
 *.log
 *.log.[0-9]
 *.log.lock
+
+# The output of nohup null dev &
+nohup.out

@@ -13,7 +13,7 @@ type Props = {
 };
 
 export function CustomerList({ search, onSearch }: Props) {
-  // One by one: with preact-query 5.108.9, spreading the options loses the type of a page.
+  // One by one: spreading the options loses the type of a page.
   const { queryKey, queryFn } = listCustomersInfiniteOptions({ query: search ? { search } : {} });
   const list = useInfiniteQuery({
     queryKey,
