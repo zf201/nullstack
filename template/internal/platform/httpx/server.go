@@ -1,0 +1,63 @@
+// Package httpx runs the HTTP server and holds handlers every app needs.
+package httpx
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+)
+
+// shutdownTimeout is a variable so that tests do not have to wait for it.
+var shutdownTimeout = 8 * time.Second
+
+// Serve answers requests on addr until ctx ends. It then stops accepting and
+// waits for open requests to finish, cutting off those that take too long.
+func Serve(ctx context.Context, addr string, h http.Handler, l *slog.Logger) error {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          slog.NewLogLogger(l.Handler(), slog.LevelError),
+	}
+
+	failed := make(chan error, 1)
+	go func() { failed <- srv.Serve(listener) }()
+	l.Info("listening", "addr", listener.Addr().String())
+
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+
+	l.Info("stopping")
+	stop, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(stop); err != nil {
+		return errors.Join(fmt.Errorf("stop server: %w", err), srv.Close())
+	}
+	return nil
+}
+
+// Health reports that the app is up and which version it runs.
+func Health(version string) http.Handler {
+	body := struct {
+		OK      bool   `json:"ok"`
+		Version string `json:"version"`
+	}{true, version}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		// A failed write means the client has gone; there is nobody to tell.
+		_ = json.NewEncoder(w).Encode(body)
+	})
+}
