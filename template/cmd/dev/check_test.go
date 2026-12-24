@@ -74,12 +74,49 @@ func TestChecksOfWhatDidNotChangeAreSkipped(t *testing.T) {
 		}
 		return names
 	}
-	all := []string{"go test", "go vet", "go lint", "gofmt", "web types", "web tests", "web lint", "web format"}
+	all := []string{"go test", "go vet", "go lint", "gofmt", "web types", "web tests", "web lint", "web format", "web build"}
 	if got := names(everything); !slices.Equal(got, all) {
 		t.Errorf("steps for everything = %q, want %q", got, all)
 	}
 	if got, want := names(changes{}), []string{"go vet", "gofmt"}; !slices.Equal(got, want) {
 		t.Errorf("steps without changes = %q, want %q", got, want)
+	}
+}
+
+// The build that goes live is not touched, because it may be in use.
+func TestWebBuildGoesToATemporaryFolder(t *testing.T) {
+	root, tmp := t.TempDir(), t.TempDir()
+	t.Chdir(root)
+	t.Setenv("TMPDIR", tmp)
+	write(t, root, "web/dist/index.html", "live")
+	vite := filepath.Join(root, "web/node_modules/.bin/vite")
+	run := func(script string) (failed int, out string) {
+		write(t, root, "web/node_modules/.bin/vite", "#!/bin/sh\n"+script)
+		if err := os.Chmod(vite, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		only := slices.DeleteFunc(checkSteps(nil), func(s Step) bool { return s.Name != "web build" })
+		failed = RunSteps(t.Context(), &b, only)
+		return failed, b.String()
+	}
+
+	failed, out := run(`echo "$PWD $*" > "$TMPDIR/called"` + "\n")
+	called := read(t, tmp, "called")
+	if failed != 0 || !strings.Contains(called, "/web build ") || !strings.Contains(called, "--outDir "+tmp+"/") {
+		t.Errorf("failed = %d, %s; called with %q, want a build in web/ into %s", failed, out, called, tmp)
+	}
+	if err := os.Remove(filepath.Join(tmp, "called")); err != nil {
+		t.Fatal(err)
+	}
+	if failed, out := run("echo 'cannot resolve ./gone' >&2; exit 1\n"); failed != 1 || !strings.Contains(out, "cannot resolve ./gone") {
+		t.Errorf("failed = %d, %s; want what Vite says", failed, out)
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) > 0 {
+		t.Errorf("left behind: %v, %v", left, err)
+	}
+	if got := read(t, root, "web/dist/index.html"); got != "live" {
+		t.Errorf("web/dist/index.html = %q, want it untouched", got)
 	}
 }
 

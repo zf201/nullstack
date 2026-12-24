@@ -37,8 +37,8 @@ running then, use nohup.
   null dev
   nohup null dev &`},
 	{group: "Every day", name: "check", summary: "run every check, before each commit", flags: []string{"--fast"}, run: check, help: `
-Compares the generated files, then runs the linters and all tests. It changes
-no file.
+Compares the generated files, then runs the linters and all tests, and tries to
+build the web app. It changes no file.
 
   --fast   only test the Go packages that uncommitted changes can affect, and
            skip the web app if nothing in web/ or api/ changed

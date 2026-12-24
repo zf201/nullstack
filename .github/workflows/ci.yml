@@ -151,6 +151,11 @@ jobs:
         working-directory: ${{ runner.temp }}/demo-app
         env:
           TEST_DATABASE_URL: postgres://demo_app:demo_app@127.0.0.1:5432/demo_app?sslmode=disable
+      - name: It runs in production
+        run: .github/try-production.sh "$RUNNER_TEMP/demo-app"
+        timeout-minutes: 5
+        env:
+          DATABASE_URL: postgres://demo_app:demo_app@127.0.0.1:5432/demo_app?sslmode=disable
 
   vulnerabilities:
     runs-on: ubuntu-latest

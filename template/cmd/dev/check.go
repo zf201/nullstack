@@ -32,6 +32,7 @@ func checkSteps(goPackages []string) []Step {
 		{Name: "web tests", Dir: "web", Cmd: []string{"node_modules/.bin/vitest", "run"}},
 		{Name: "web lint", Dir: "web", Cmd: []string{"node_modules/.bin/eslint", "--max-warnings=0", "."}, Fix: "npm run lint --prefix web -- --fix"},
 		{Name: "web format", Dir: "web", Cmd: []string{"node_modules/.bin/prettier", "--check", "."}, Fix: "npm run format --prefix web"},
+		{Name: "web build", Dir: "web", Run: webBuild},
 	}
 }
 
@@ -110,6 +111,18 @@ func testDatabase(ctx context.Context) error {
 		return fmt.Errorf("the tests need the database at TEST_DATABASE_URL. Correct it, or unset it and run: null db up\n%w", err)
 	}
 	return fmt.Errorf("the tests need the database, run: null db up\n%w", err)
+}
+
+// webBuild builds what goes live, but into a temporary folder: web/dist may be in
+// use, and a check changes no file.
+func webBuild(ctx context.Context, _ io.Writer) error {
+	dir, err := os.MkdirTemp("", "check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	_, err = output(ctx, "web", "node_modules/.bin/vite", "build", "--outDir", dir, "--emptyOutDir")
+	return err
 }
 
 func gofmt(_ context.Context, w io.Writer) error {

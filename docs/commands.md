@@ -55,7 +55,7 @@ Ctrl+C stops everything but the database. `null dev` also stops when its shell e
 
 ### `null check`
 
-Compares the generated files with their sources, then runs the linters and all tests. It changes no file. The database must run.
+Compares the generated files with their sources, then runs the linters and all tests, and tries to build the web app. It changes no file, so the build that `web/dist` holds stays as it is. The database must run.
 
 | Flag | Meaning |
 |---|---|
