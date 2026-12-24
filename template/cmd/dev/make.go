@@ -29,7 +29,7 @@ func makeMigration(_ context.Context, t *tool, args []string) error {
 		return errors.New("a migration needs a name of letters a-z, digits and _, such as: null make migration customer_phone")
 	}
 	path := nextMigration(name)
-	if err := createFile(path, []byte(newMigration)); err != nil {
+	if err := createFile(path, []byte(newMigration), 0o644); err != nil {
 		return err
 	}
 	fmt.Fprintf(t.out, "%s\nIt fails until you replace <table>, or all of its SQL. Then run: null gen\n", path)

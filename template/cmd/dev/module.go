@@ -58,14 +58,18 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 	if name == "" || *fields == "" || flags.NArg() > 0 {
 		return errors.New("give one name in the plural, and the fields in quotes, such as:\n  " + moduleExample)
 	}
-	m, err := newModule(name, *singular, *fields)
+	var above *parent
+	if *belongsTo != "" {
+		var err error
+		if above, err = findParent(*belongsTo); err != nil {
+			return err
+		}
+	}
+	m, err := newModule(name, *singular, *fields, above)
 	if err != nil {
 		return err
 	}
-	if *belongsTo != "" {
-		if m.Parent, err = findParent(*belongsTo); err != nil {
-			return err
-		}
+	if m.Parent != nil {
 		if slices.ContainsFunc(m.Fields, func(f field) bool { return f.JSON == m.Parent.JSON || f.JSON == m.Parent.NameJSON }) {
 			return fmt.Errorf("--belongs-to makes the fields %s and %s itself: leave them out of --fields", m.Parent.JSON, m.Parent.NameJSON)
 		}
@@ -74,13 +78,10 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 		return errors.New("give the module at least two fields")
 	}
 	files := m.files()
-	for _, f := range files {
-		if _, err := os.Lstat(f.path); err == nil {
-			return fmt.Errorf("%s is there already, and this command overwrites nothing", f.path)
+	for _, p := range m.newPaths(files) {
+		if _, err := os.Lstat(p); err == nil {
+			return fmt.Errorf("%s is there already, and this command overwrites nothing", p)
 		}
-	}
-	if found, err := tableExists(m.Table); err != nil || found {
-		return errors.Join(err, fmt.Errorf("a migration makes the table %s already", m.Table))
 	}
 	edits, err := m.edits()
 	if err != nil {
@@ -94,7 +95,7 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 		fmt.Fprintln(t.out, "… writing and compiling it in a copy of the project")
 		changes, err := m.try(ctx, files, edits)
 		if err != nil {
-			return fmt.Errorf("%w\nNothing was changed", err)
+			return fmt.Errorf("%w\nNothing was changed. If the errors are in new files, a name probably means something else\nthere already: try another name for the field or the module, or another --singular", err)
 		}
 		if err := writeAll(changes); err != nil {
 			return err
@@ -103,21 +104,24 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 	for _, f := range files {
 		fmt.Fprintln(t.out, "new     ", f.path)
 	}
+	edited := ""
 	for _, e := range edits {
 		fmt.Fprintln(t.out, "changed ", e.path)
+		edited += " " + e.path
 	}
+	fmt.Fprintf(t.out, "\nOne of them is %s %s. If that is wrong, use --singular.\n", article(m.One), m.One)
 	if *dryRun {
-		fmt.Fprintln(t.out, "\nNothing was written. null gen will also change the generated files.")
+		fmt.Fprintln(t.out, "Nothing was written. null gen will also change the generated files.")
 		return nil
 	}
-	fmt.Fprintf(t.out, "\nOne of them is %s %s; if that is wrong, undo this and use --singular.\n", article(m.One), m.One)
+	fmt.Fprintf(t.out, "To take it back, if you had committed before:\n  git restore%s\n  rm -r %s\n  null gen\n", edited, strings.Join(m.newPaths(files), " "))
 	fmt.Fprintf(t.out, "Next: null check, and look at /%s while null dev runs. Then write its rules, in\n%s, each with a test.\n", m.Path, files[0].path)
 	return nil
 }
 
 var moduleName = regexp.MustCompile(`^[a-z][a-z0-9]*([_-][a-z0-9]+)*$`)
 
-func newModule(name, singular, fields string) (*module, error) {
+func newModule(name, singular, fields string, above *parent) (*module, error) {
 	if !moduleName.MatchString(name) || len(name) > 40 {
 		return nil, fmt.Errorf("the name %q does not work: use lower-case letters, digits and single -, such as projects or order-lines", name)
 	}
@@ -135,7 +139,7 @@ func newModule(name, singular, fields string) (*module, error) {
 		Package: strings.Join(many, ""), Table: strings.Join(many, "_"), Path: strings.Join(many, "-"),
 		Plural: strings.Join(many, " "), Title: sentence(many), Types: pascal(many),
 		One: strings.Join(one, " "), OnePath: strings.Join(one, "-"), Code: strings.Join(one, "_"),
-		Type: pascal(one), Var: camel(one),
+		Type: pascal(one), Var: camel(one), Parent: above,
 	}
 	if m.Type == m.Types {
 		return nil, fmt.Errorf("%s would be the name of one and of many: give another one with --singular", name)
@@ -149,6 +153,22 @@ func newModule(name, singular, fields string) (*module, error) {
 	if m.Fields, err = parseFields(m.Package, fields); err != nil {
 		return nil, err
 	}
+	types := []string{m.Type}
+	for _, f := range m.ChoiceFields() {
+		types = append(types, f.Go)
+	}
+	for i, name := range types {
+		if slices.Contains(takenTypes, name) || slices.Contains(types[:i], name) {
+			return nil, fmt.Errorf("%s cannot be the name of a type here, because the code of a module has one: use another name, or --singular", name)
+		}
+	}
+	for _, column := range m.Columns() {
+		// Postgres would shorten it, and the code would not know the name in the error.
+		if constraint := m.Table + "_" + column + "_check"; len(constraint) > maxNameInPostgres {
+			return nil, fmt.Errorf("%s and %s together are too long: Postgres allows %d characters for the name %s, so choose a shorter name for one of them",
+				m.Table, column, maxNameInPostgres, constraint)
+		}
+	}
 	i := slices.IndexFunc(m.Fields, func(f field) bool { return f.Kind == "string" })
 	if i < 0 {
 		return nil, errors.New("one field must be a string that is not optional: it names the record in lists and links")
@@ -157,11 +177,18 @@ func newModule(name, singular, fields string) (*module, error) {
 	return m, nil
 }
 
+const maxNameInPostgres = 63
+
+// takenTypes are those that the code of a module declares or imports.
+var takenTypes = strings.Fields(`Badge Button Checkbox Confirmer Date Details DetailPage Error Field Form FormDialog Input Link
+	ListPage Map Promise Request Response SearchPicker Select Service Set String Textarea Time Toaster Values`)
+
 // takenPackages are what the code of a module imports, and its own names.
 var takenPackages = strings.Fields(`apperr cmp context data db day errors http httpx huma id jobs list pgx pgxpool
 	platformdb search settings text time uuid values`)
 
-var irregular = map[string]string{"people": "person", "children": "child", "men": "man", "women": "woman", "statuses": "status", "movies": "movie", "news": "", "series": ""}
+var irregular = map[string]string{"people": "person", "children": "child", "men": "man", "women": "woman", "statuses": "status", "movies": "movie", "news": "", "series": "",
+	"shelves": "shelf", "knives": "knife", "leaves": "leaf", "halves": "half", "potatoes": "potato", "heroes": "hero"}
 
 // singularOf returns "" for what does not look like a plural.
 func singularOf(word string) string {
@@ -228,6 +255,7 @@ func (m *module) files() (files []newFile) {
 		{web + "Form.tsx", "Form.tsx", m},
 		{web + "Form.test.tsx", "Form.test.tsx", m},
 		{web + "Details.tsx", "Details.tsx", m},
+		{web + "Details.test.tsx", "Details.test.tsx", m},
 		{path.Dir(web) + "/useDelete" + m.Type + ".ts", "useDelete.ts", m},
 		{"web/src/pages/" + m.Types + "Page.tsx", "PluralPage.tsx", m},
 		{"web/src/pages/" + m.Type + "Page.tsx", "Page.tsx", m},
@@ -240,6 +268,17 @@ func (m *module) files() (files []newFile) {
 	}
 	// Last, because null dev applies it as soon as it is there.
 	return append(files, newFile{nextMigration(m.Table), "migration.sql", m})
+}
+
+// newPaths are the folders of the module, and its files elsewhere.
+func (m *module) newPaths(files []newFile) []string {
+	paths := []string{"internal/modules/" + m.Package, "web/src/features/" + m.Path}
+	for _, f := range files {
+		if !strings.HasPrefix(f.path, paths[0]+"/") && !strings.HasPrefix(f.path, paths[1]+"/") {
+			paths = append(paths, f.path)
+		}
+	}
+	return paths
 }
 
 func (f newFile) render() ([]byte, error) {
@@ -435,10 +474,7 @@ func writeAll(changes []change) (err error) {
 	}()
 	for _, c := range changes {
 		if c.old == nil {
-			if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
-				return err
-			}
-			err = createFile(c.path, c.want)
+			err = createFile(c.path, c.want, 0o644)
 		} else {
 			var now []byte
 			if now, err = os.ReadFile(c.path); err == nil && !bytes.Equal(now, c.old) {
@@ -527,6 +563,16 @@ func (m *module) Gos() (names []string) {
 	return names
 }
 
+// Emptied are those that may be empty.
+func (m *module) Emptied() []field {
+	return only(m.Fields, func(f field) bool { return f.empty != "" })
+}
+
+// SearchedToo are the searched ones after the label.
+func (m *module) SearchedToo() []field {
+	return only(m.Searched(), func(f field) bool { return f.JSON != m.Label.JSON })
+}
+
 // Longest are the fields with the longest texts.
 func (m *module) Longest() []field {
 	return only(m.Fields, func(f field) bool { return f.Kind == "text" || f.Kind == "text?" })
@@ -585,6 +631,8 @@ func (m *module) Shown() []field {
 		return room >= 0
 	})
 }
+
+func (m *module) ShowsDays() bool { return uses(m.Details(), "date") }
 
 func (m *module) InList(kind string) bool { return uses(m.Shown(), kind) }
 

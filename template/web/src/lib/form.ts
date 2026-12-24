@@ -189,7 +189,8 @@ function unreadable(form: HTMLFormElement | null): { field: string; message: str
   return [...(form?.elements ?? [])].flatMap((control) => {
     if (!(control instanceof HTMLInputElement) || !control.name || !control.willValidate) return [];
     const isNumber = control.type === "number";
-    const hasNoText = isNumber || /^(date|datetime-local|time|file)$/.test(control.type) || control.getAttribute("role") === "combobox";
+    const isTypedNumber = /^(numeric|decimal)$/.test(control.getAttribute("inputmode") ?? "");
+    const hasNoText = isNumber || isTypedNumber || /^(date|datetime-local|time|file)$/.test(control.type) || control.getAttribute("role") === "combobox";
     if (control.validity.badInput) return [{ field: control.name, message: isNumber ? texts.form.noNumber : texts.form.incomplete }];
     return control.validity.valueMissing && hasNoText ? [{ field: control.name, message: texts.form.isRequired }] : [];
   });

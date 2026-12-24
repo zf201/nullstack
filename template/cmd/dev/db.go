@@ -30,7 +30,7 @@ func environment(out io.Writer) (getenv func(string) string, err error) {
 			return nil, err
 		}
 		// Only for this user, because passwords may be added to it.
-		if err := os.WriteFile(".env", example, 0o600); err != nil {
+		if err := createFile(".env", example, 0o600); err != nil {
 			return nil, err
 		}
 		fmt.Fprintln(out, "made .env from .env.example")

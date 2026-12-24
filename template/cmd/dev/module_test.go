@@ -35,7 +35,7 @@ func TestMakeModuleRefuses(t *testing.T) {
 		{"sprocket/--fields/name:string done:bool", "--singular"},
 		{"types/--fields/name:string done:bool", "type cannot be used"},
 		{"analyse/--singular/analysis/--fields/name:string done:bool", "analyse cannot be used"},
-		{"sprockets/--fields/name:string done:maybe", "bool, date, date?"},
+		{"sprockets/--fields/name:string done:maybe", "bool, date, email"},
 		{"sprockets/--fields/name:string done:bool?", `no kind "bool?"`},
 		{"sprockets/--fields/name:string order:int", "cannot be named order"},
 		{"sprockets/--fields/name:string version:int", "cannot be named version"},
@@ -46,7 +46,10 @@ func TestMakeModuleRefuses(t *testing.T) {
 		{"sprockets/--fields/name:string", "two fields"},
 		{"sprockets/--fields/name:string/--belongs-to/nosprockets", "no module internal/modules/nosprockets"},
 		{"widgets/--fields/name:string done:bool", "is there already"},
-		{"cache-entries/--fields/name:string done:bool", "makes the table cache_entries already"},
+		{"services/--fields/name:string done:bool", "Service cannot be the name of a type"},
+		{"sprockets/--fields/name:string input:on|off", "Input cannot be the name of a type"},
+		{"sprockets/--fields/name:string sprocket:on|off", "Sprocket cannot be the name of a type"},
+		{"sprockets-of-the-old-factory-in-town/--singular/x/--fields/name:string day_of_the_last_inspection:date", "Postgres allows 63"},
 	} {
 		code, stdout, stderr := runIn(t, root, append([]string{"make", "module"}, strings.Split(c.args, "/")...)...)
 		if code == 0 || stdout != "" || !strings.Contains(stderr, c.want) {
@@ -64,7 +67,7 @@ func TestMakeModuleDryRun(t *testing.T) {
 	}
 	for _, want := range []string{
 		"internal/modules/sprocketorders/service.go", "_sprocket_orders.sql", "features/sprocket-orders/SprocketOrderList.tsx", "features/sprocket-orders/StateBadge.tsx",
-		"changed  " + appFile,
+		"changed  " + appFile, "One of them is a sprocket order",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output lacks %s: %s", want, stdout)
@@ -75,10 +78,56 @@ func TestMakeModuleDryRun(t *testing.T) {
 	}
 }
 
+// A project has another module path than the template, and may write its code differently.
+func TestModuleIsConnected(t *testing.T) {
+	m, err := newModule("sprockets", "", "name:string done:bool", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.connect(`package main
+
+import (
+	"errors"
+
+	"github.com/ana/shop/internal/platform/httpx"
+)
+
+func addModules(api *httpx.API, p parts) {
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"\t\"example.com/app/internal/modules/sprockets\"\n",
+		"\tsprocketService := sprockets.NewService(p.pool)\n\tsprockets.RegisterHTTP(api, sprocketService)\n}\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("app.go lacks %q:\n%s", want, got)
+		}
+	}
+	if _, err := m.connect("package main"); err == nil || !strings.Contains(err.Error(), "no function addModules") {
+		t.Errorf("error = %v; want what is missing", err)
+	}
+	app := read(t, "../..", appFile)
+	for route, isKnown := range map[string]bool{
+		"<Route default component={NotFoundPage} />": true, "<Route component={NotFoundPage} default />": true, "<Route path=\"/\" component={Start} />": false,
+	} {
+		root := t.TempDir()
+		t.Chdir(root)
+		write(t, root, appFile, app)
+		write(t, root, webNav, "export const nav = [\n];\n")
+		write(t, root, webApp, "import { NotFoundPage } from \"./pages/NotFoundPage\";\n  "+route+"\n")
+		if _, err := m.edits(); isKnown != (err == nil) || err != nil && !strings.Contains(err.Error(), "component={NotFoundPage}") {
+			t.Errorf("%s: error = %v", route, err)
+		}
+	}
+}
+
 func TestSingular(t *testing.T) {
 	for word, want := range map[string]string{
 		"projects": "project", "companies": "company", "addresses": "address", "boxes": "box", "branches": "branch",
-		"invoices": "invoice", "people": "person", "ties": "tie", "news": "", "status": "", "orders": "order", "address": "", "sheep": "", "s": "",
+		"invoices": "invoice", "people": "person", "ties": "tie", "news": "", "status": "", "orders": "order", "shelves": "shelf", "archives": "archive", "potatoes": "potato", "shoes": "shoe", "address": "", "sheep": "", "s": "",
 	} {
 		if got := singularOf(word); got != want {
 			t.Errorf("singular of %s = %q, want %q", word, got, want)

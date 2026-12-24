@@ -14,6 +14,9 @@ import { saveRow } from "../../lib/list";
 [[- if .Uses "money"]]
 import { moneyText, parseMoney } from "../../lib/money";
 [[- end]]
+[[- if .Uses "int"]]
+import { parseWhole } from "../../lib/number";
+[[- end]]
 [[- if .Uses "bool"]]
 import { Checkbox } from "../../ui/Checkbox";
 [[- end]]
@@ -74,7 +77,9 @@ export function [[.Type]]Form({ [[.Var]], onClose }: { [[.Var]]?: [[.Type]] | un
     initial: [[.Var]] ? editOf([[.Var]]) : blank,
 [[- if .Converts]]
     save: ({ version, ...values }) => {
+[[- if .Parent]]
       // The form has refused what is required and empty by now.
+[[- end]]
       const body = {
         ...values,
 [[- with .Parent]]

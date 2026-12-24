@@ -96,7 +96,10 @@ Show the form while it is needed: `{isAdding && <OrderForm onClose={() => setIsA
 - **A record from the API**, such as the customer of an order: `SearchPicker`. Its value is the record, or only its ID and name. Name it like the field of the API, and send its ID.
 - **A few fixed values:** `Select`.
 - **A day:** `<Input type="date" />`. Its value is text such as `2026-12-24`, as in the API. The form refuses half a date.
-- **A number:** `<Input type="number" />`. Its value is text, because a field can be empty. Send `Number(quantity)`. The form refuses an empty one, unless the `Field` is `optional`: then send `quantity === "" ? null : Number(quantity)`.
+- **A whole number:** `<Input inputMode="numeric" />`. Its value is text. Send `parseWhole("quantity", quantity)` from `lib/number.ts`; if the `Field` is `optional`, send `quantity.trim() === "" ? null : parseWhole("quantity", quantity)`. What is no whole number, also "1.000", is an error at the field.
+- **Money:** `<Input inputMode="decimal" />`, `parseMoney("total", total)` from `lib/money.ts`, and `moneyText` for an amount that is there. A comma and a point both work before the cents, so "12,50" is "12.50". "1.234" is refused, because it is 1234 to some people and about 1.23 to others.
+
+  Do not use `type="number"` for these. Browsers read "12,50" there in their own way, and Safari in English makes it 1250.
 - **A file:** `FileInput`.
 - **Before deleting:** `useDelete`, as in `useDeleteCustomer.ts`. For other questions, `confirm`.
 

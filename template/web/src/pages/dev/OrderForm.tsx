@@ -2,6 +2,7 @@ import { listCustomers } from "../../api";
 import { FormDialog } from "../../layouts/FormDialog";
 import { today } from "../../lib/dates";
 import { useForm } from "../../lib/form";
+import { parseWhole } from "../../lib/number";
 import { Field } from "../../ui/Field";
 import { Input } from "../../ui/Input";
 import { SearchPicker } from "../../ui/SearchPicker";
@@ -32,8 +33,8 @@ type OrderFormProps = { order?: Order | undefined; save: (order: OrderEdit) => P
 export function OrderForm({ order, save, onClose }: OrderFormProps) {
   const form = useForm({
     initial: order ? editOf(order) : blank(),
-    // The form has refused an empty customer and an empty number by now.
-    save: ({ customerId, dueOn, quantity }) => save({ customerId: customerId?.id ?? "", dueOn, quantity: Number(quantity) }),
+    // The form has refused an empty customer by now.
+    save: ({ customerId, dueOn, quantity }) => save({ customerId: customerId?.id ?? "", dueOn, quantity: parseWhole("quantity", quantity) }),
     onSaved: (saved) => {
       onClose();
       toast(`The order of ${saved.customerName} was saved`);
@@ -49,7 +50,7 @@ export function OrderForm({ order, save, onClose }: OrderFormProps) {
         <Input {...form.field("dueOn")} type="date" />
       </Field>
       <Field label="Quantity" error={form.errors.quantity}>
-        <Input {...form.field("quantity")} type="number" min={1} step={1} />
+        <Input {...form.field("quantity")} inputMode="numeric" />
       </Field>
     </FormDialog>
   );

@@ -17,6 +17,6 @@ CREATE TABLE [[.Table]] (
 CREATE INDEX [[.Table]]_newest ON [[.Table]] (created_at DESC, id DESC);
 [[- with .Parent]]
 
--- For the [[$.Plural]] of one [[.One]], also when Postgres looks for them before a delete.
-CREATE INDEX [[$.Table]]_[[.Code]] ON [[$.Table]] ([[.Column]]);
+-- The same for one [[.One]]. Postgres also uses it before a delete.
+CREATE INDEX [[$.Table]]_[[.Code]] ON [[$.Table]] ([[.Column]], created_at DESC, id DESC);
 [[- end]]

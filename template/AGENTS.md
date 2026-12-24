@@ -75,7 +75,7 @@ this, with tests. Then add its rules; those about the input go in `clean`.
 - **A day:** `date` in the table, a `string` with `format:"date"` in the API,
   `day.Parse` and `Format(time.DateOnly)` between them. `day.Today()` for today. If it
   may be missing: a nullable column, a `*string` without `omitempty`, `ParseOptional`.
-- **Money:** whole cents, as `bigint` and `int64`; `web/src/lib/money.ts` shows them.
+- **Money:** whole cents, as `bigint` and `int64`; `web/src/lib/money.ts` reads and shows them.
 - **Data of another module:** `REFERENCES`, an index, `db.IsMissing`, and `Names` of its
   service for all IDs of a page.
 - **A daily job:** `jobs.Daily(j, "07:00", worker)` in `RegisterJobs`; or `jobs.Every`.

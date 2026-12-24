@@ -33,7 +33,7 @@ ${form.trimEnd()}
 - **Names:** each value has the name that the API gives it, and a \`Field\`. Then its errors appear there. Everything else appears at the top of the form.
 - **A record:** \`SearchPicker\`. The value is the record, or its ID and name; send the ID.
 - **A day:** \`type="date"\`. The value is text such as 2026-12-24, as in the API. If it is optional, send \`dueOn || null\`, or what the API wants for none.
-- **A number:** \`type="number"\`. The value is text, so that the field can be empty: send \`Number(quantity)\`, and for an optional one \`quantity === "" ? null : Number(quantity)\`. The form refuses half a date, what is no number, and an empty number or day that is not optional.
+- **A number:** \`inputMode="numeric"\`. The value is text: send \`parseWhole("quantity", quantity)\`, and for an optional one \`quantity.trim() === "" ? null : parseWhole("quantity", quantity)\`. It refuses what is empty or no whole number, at the field. **Money:** \`inputMode="decimal"\`, \`parseMoney\` and \`moneyText\`. Not \`type="number"\`: some browsers read "12,50" as 1250.
 - **A file:** \`FileInput\`. **A few fixed values:** \`Select\`. **Yes or no:** \`Checkbox\`.
 - **Addresses from data:** \`Link\`, never \`<a href={…}>\`: only http, https and mailto are safe.
 `;

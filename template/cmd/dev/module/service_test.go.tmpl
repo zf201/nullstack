@@ -124,6 +124,19 @@ func TestUpdate(t *testing.T) {
 	if got, err := r.Get(t.Context(), before.ID); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("after a refused change: %+v, %v; want %+v", got, err, want)
 	}
+[[- if .Emptied]]
+
+	// What may be empty can be emptied again.
+	edit := r.edit("Two")
+	edit.Version = 2
+[[- range .Emptied]]
+	edit.[[.Go]], want.[[.Go]] = [[.Empty]], [[.Empty]]
+[[- end]]
+	want.Version = 3
+	if got, err := r.Update(t.Context(), before.ID, edit); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("Update = %+v, %v; want %+v", got, err, want)
+	}
+[[- end]]
 }
 
 func TestDelete(t *testing.T) {
@@ -177,6 +190,22 @@ func TestList(t *testing.T) {
 			t.Errorf("%+v finds %q, %v; want %q", filter, got, err, want)
 		}
 	}
+[[- if .SearchedToo]]
+	for search, change := range map[string]func(*[[.Package]].New[[.Type]]){
+[[- range .SearchedToo]]
+		"[[.Wanted]]": func(in *[[$.Package]].New[[$.Type]]) { in.[[.Go]] = "[[.Wanted]]" },
+[[- end]]
+	} {
+		in := r.input("Three")
+		change(&in)
+		if _, err := r.Create(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+		if page, err := r.List(t.Context(), [[.Package]].[[.Type]]Filter{Search: search}, ""); err != nil || len(page.Items) != 1 {
+			t.Errorf("%q finds %+v, %v; want the one that has it", search, page.Items, err)
+		}
+	}
+[[- end]]
 	_, err := r.List(t.Context(), [[.Package]].[[.Type]]Filter{}, "nope")
 	testkit.WantError(t, err, apperr.KindInvalid, "invalid", "after")
 }

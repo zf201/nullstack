@@ -53,9 +53,6 @@ func findParent(name string) (*parent, error) {
 	unlike := func(what string) error {
 		return fmt.Errorf("--belongs-to %s: %s; make the module without --belongs-to, and connect it by hand, see AGENTS.md", name, what)
 	}
-	if found, err := tableExists(p.Table); err != nil || !found {
-		return nil, errors.Join(err, unlike("no migration makes the table "+p.Table))
-	}
 	if p.Type = code.recordType(); p.Type == "" {
 		return nil, unlike("its service has no method Get that returns one")
 	}
@@ -86,7 +83,11 @@ func findParent(name string) (*parent, error) {
 	if err != nil {
 		return nil, err
 	}
-	services := newServices(wiring)
+	_, addModules, err := parseApp(wiring)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", appFile, err)
+	}
+	services := newServices(addModules)
 	service, ok := services[p.Package]
 	if !ok {
 		return nil, unlike(appFile + " does not make its service with NewService")
@@ -238,14 +239,41 @@ type madeService struct {
 	args []string
 }
 
-var newService = regexp.MustCompile(`(?m)^\t(\w+) := (\w+)\.NewService\(([^()]*)\)$`)
-
-func newServices(app []byte) services {
+func newServices(addModules *ast.FuncDecl) services {
 	made := services{}
-	for _, found := range newService.FindAllStringSubmatch(string(app), -1) {
-		made[found[2]] = madeService{found[1], strings.Split(found[3], ", ")}
+	for _, statement := range addModules.Body.List {
+		assign, ok := statement.(*ast.AssignStmt)
+		if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+			continue
+		}
+		call, ok := assign.Rhs[0].(*ast.CallExpr)
+		if !ok {
+			continue
+		}
+		if pkg, isNew := strings.CutSuffix(typeText(call.Fun), ".NewService"); isNew {
+			service := madeService{name: typeText(assign.Lhs[0])}
+			for _, arg := range call.Args {
+				service.args = append(service.args, typeText(arg))
+			}
+			made[pkg] = service
+		}
 	}
 	return made
+}
+
+// parseApp returns what app.go imports, and its function addModules. Their positions
+// are offsets in the file, counted from 1.
+func parseApp(app []byte) ([]*ast.ImportSpec, *ast.FuncDecl, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), "", app, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, d := range file.Decls {
+		if f, ok := d.(*ast.FuncDecl); ok && f.Name.Name == "addModules" && f.Body != nil {
+			return file.Imports, f, nil
+		}
+	}
+	return nil, nil, errors.New("there is no function addModules to connect modules in")
 }
 
 // forTests returns the call that makes a service which is only asked for names, and
@@ -278,39 +306,20 @@ func (s services) forTests(pkg string) (call string, imports []string, err error
 	return pkg + ".NewService(" + strings.Join(args, ", ") + ")", imports, nil
 }
 
-// migrationText returns the text of all migrations.
-func migrationText() (string, error) {
+// referenced returns the table to which a column such as customer_id refers.
+func referenced(column string) (string, error) {
+	reference := regexp.MustCompile(`(?i)\b` + column + `\s+uuid[^,;]*REFERENCES\s+(\w+)`)
 	files, err := filepath.Glob("db/migrations/*.sql")
-	if err != nil {
-		return "", err
-	}
-	var all strings.Builder
 	for _, file := range files {
 		content, err := os.ReadFile(file)
 		if err != nil {
 			return "", err
 		}
-		all.Write(content)
+		if found := reference.FindSubmatch(content); found != nil {
+			return string(found[1]), nil
+		}
 	}
-	return all.String(), nil
-}
-
-func tableExists(table string) (bool, error) {
-	all, err := migrationText()
-	return regexp.MustCompile(`(?i)CREATE\s+(UNLOGGED\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?` + table + `\b`).MatchString(all), err
-}
-
-// referenced returns the table to which a column such as customer_id refers.
-func referenced(column string) (string, error) {
-	all, err := migrationText()
-	if err != nil {
-		return "", err
-	}
-	found := regexp.MustCompile(`(?i)\b` + column + `\s+uuid[^,;]*REFERENCES\s+(\w+)`).FindStringSubmatch(all)
-	if found == nil {
-		return "", fmt.Errorf("no migration says to which table %s refers", column)
-	}
-	return found[1], nil
+	return "", errors.Join(err, fmt.Errorf("no migration says to which table %s refers", column))
 }
 
 const (
@@ -334,18 +343,18 @@ func (m *module) edits() (edits []change, err error) {
 		edits = append(edits, change{file, old, []byte(want)})
 		return nil
 	}
-	app := func(s string) (string, error) { return m.connect(s) }
+	app := m.connect
 	routes := func(s string) (string, error) {
-		s, err := insertBefore(s, `(?m)^\s*<Route (path="/dev/|default)`,
+		s, err := insertBefore(s, `(?m)^\s*<Route\b[^>]*(\spath="/dev/|\sdefault\b)`, `<Route default component={NotFoundPage} />`,
 			fmt.Sprintf("<Route path=\"/%s\" component={%sPage} />\n<Route path=\"/%s/:id\" component={%sPage} />\n", m.Path, m.Types, m.Path, m.Type))
 		if err != nil {
 			return "", err
 		}
-		return insertAfter(s, `(?m)^import .* from "\./pages/\w+";\n`,
+		return insertAfter(s, `(?m)^import .* from "\./pages/\w+";\n`, `import { NotFoundPage } from "./pages/NotFoundPage";`,
 			fmt.Sprintf("import { %sPage } from \"./pages/%sPage\";\nimport { %sPage } from \"./pages/%sPage\";\n", m.Type, m.Type, m.Types, m.Types))
 	}
 	nav := func(s string) (string, error) {
-		return insertBefore(s, `(?m)^\s*\.\.\.\(import\.meta\.env\.DEV|^\];`,
+		return insertBefore(s, `(?m)^\s*\.\.\.\(import\.meta\.env\.DEV|^\];`, `];`,
 			fmt.Sprintf("  { href: \"/%s\", label: \"%s\", icon: \"package\" },\n", m.Path, m.Title))
 	}
 	if err := errors.Join(edit(appFile, app), edit(webApp, routes), edit(webNav, nav)); err != nil {
@@ -359,30 +368,23 @@ func (m *module) edits() (edits []change, err error) {
 	return edits, err
 }
 
-// connect adds the module to the end of addModules.
+// connect adds the module to the end of addModules, and its import to the others.
 func (m *module) connect(s string) (string, error) {
-	files := token.NewFileSet()
-	file, err := parser.ParseFile(files, "", s, 0)
+	imports, addModules, err := parseApp([]byte(s))
 	if err != nil {
 		return "", err
-	}
-	i := slices.IndexFunc(file.Decls, func(d ast.Decl) bool {
-		f, ok := d.(*ast.FuncDecl)
-		return ok && f.Name.Name == "addModules"
-	})
-	if i < 0 {
-		return "", errors.New("there is no function addModules to connect the module in")
 	}
 	service, name := m.Var+"Service", ""
 	if m.Parent != nil {
 		name = ", " + m.Parent.service
 	}
-	end := files.Position(file.Decls[i].(*ast.FuncDecl).Body.Rbrace).Offset
-	s = s[:end] + fmt.Sprintf("\n\t%s := %s.NewService(p.pool%s)\n\t%s.RegisterHTTP(api, %s)\n", service, m.Package, name, m.Package, service) + s[end:]
-	s, err = insertBefore(s, `(?m)^\t"example\.com/app/internal/platform/`, fmt.Sprintf("\t%q\n", "example.com/app/internal/modules/"+m.Package))
-	if err != nil {
-		return "", err
+	i := slices.IndexFunc(imports, func(i *ast.ImportSpec) bool { return strings.Contains(i.Path.Value, "/internal/") })
+	if i < 0 {
+		return "", errors.New("it imports nothing of internal/, so it is not clear where the module belongs")
 	}
+	start, end := int(imports[i].Pos())-1, int(addModules.Body.Rbrace)-1
+	s = s[:start] + fmt.Sprintf("%q\n\t", "example.com/app/internal/modules/"+m.Package) + s[start:end] +
+		fmt.Sprintf("\n\t%s := %s.NewService(p.pool%s)\n\t%s.RegisterHTTP(api, %s)\n", service, m.Package, name, m.Package, service) + s[end:]
 	code, err := format.Source([]byte(s)) // also sorts the imports
 	return string(code), err
 }
@@ -411,19 +413,19 @@ func (s *Service) Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]str
 }
 
 // insertAfter inserts after the last line of this kind.
-func insertAfter(s, line, text string) (string, error) {
+func insertAfter(s, line, example, text string) (string, error) {
 	all := regexp.MustCompile(line).FindAllStringIndex(s, -1)
 	if len(all) == 0 {
-		return "", fmt.Errorf("the lines after which the module belongs are gone; they look like this: %s", line)
+		return "", fmt.Errorf("the module belongs after a line such as this one, and there is none: %s", example)
 	}
 	at := all[len(all)-1][1]
 	return s[:at] + text + s[at:], nil
 }
 
-func insertBefore(s, line, text string) (string, error) {
+func insertBefore(s, line, example, text string) (string, error) {
 	at := regexp.MustCompile(line).FindStringIndex(s)
 	if at == nil {
-		return "", fmt.Errorf("the line before which the module belongs is gone; it starts like this: %s", line)
+		return "", fmt.Errorf("the module belongs before a line such as this one, and there is none: %s", example)
 	}
 	return s[:at[0]] + text + s[at[0]:], nil
 }

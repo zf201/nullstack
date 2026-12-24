@@ -24,6 +24,10 @@ test("adds an order with a customer, a day and a number", async () => {
   await userEvent.click(await screen.findByRole("option", { name: /Eva/ }));
   await userEvent.clear(screen.getByLabelText("Due"));
   await userEvent.type(screen.getByLabelText("Due"), "2026-05-06");
+  await userEvent.type(screen.getByLabelText("Quantity"), "1.200");
+  await userEvent.click(screen.getByRole("button", { name: "Add order" }));
+  await screen.findByText("Quantity must be a whole number, with digits only, such as 1200.");
+  await userEvent.clear(screen.getByLabelText("Quantity"));
   await userEvent.type(screen.getByLabelText("Quantity"), "12");
   await userEvent.click(screen.getByRole("button", { name: "Add order" }));
   await waitFor(() => expect(save.mock.calls).toEqual([[{ customerId: "8", dueOn: "2026-05-06", quantity: 12 }]]));

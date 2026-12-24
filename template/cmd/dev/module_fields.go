@@ -29,94 +29,94 @@ type fieldKind struct {
 
 	// For the tests: two values in Go, in JSON, in SQL and in TypeScript, what somebody
 	// types to get the first one, and what the service, the API and the table refuse.
-	one, other         string
+	one, other, empty  string
 	jsonOne, jsonOther string
 	sqlOne, tsOne      string
-	typed              string
+	typed, shown       string // and how the page of a record shows the first one
 	badInput, badJSON  string
 	badSQL             []string
 }
 
-const text200 = `strings.Repeat("š", 201)`
-
-// fieldKinds are few on purpose: everything else is a change by hand afterwards. One
-// with a ? may be missing.
+// fieldKinds are few on purpose: everything else is a change by hand afterwards.
 var fieldKinds = map[string]fieldKind{
-	"string": {
-		sql: "text NOT NULL CHECK (char_length($col) BETWEEN 1 AND 200)", goType: "string", tag: `minLength:"1" maxLength:"200"`,
-		clean: `text.Line("$json", in.$Go, 1, 200)`, control: `<Input {...form.field("$json")} maxLength={200} />`, column: `, muted: true, hideBelow: "md"`,
-		one: `"One"`, other: `"Other"`, sqlOne: "'One'", typed: "One",
-		badInput: text200, badJSON: `""`, badSQL: []string{"$col = ''", "$col = repeat('š', 201)"},
-	},
-	"string?": {
-		sql: "text NOT NULL DEFAULT '' CHECK (char_length($col) <= 200)", goType: "string", tag: `maxLength:"200"`, optional: true,
-		clean: `text.Line("$json", in.$Go, 0, 200)`, control: `<Input {...form.field("$json")} maxLength={200} />`, column: `, muted: true, hideBelow: "md"`,
-		one: `"One"`, other: `"Other"`, badInput: text200, badSQL: []string{"$col = repeat('š', 201)"},
-	},
-	"text": {
-		sql: "text NOT NULL CHECK (char_length($col) BETWEEN 1 AND 2000)", goType: "string", tag: `minLength:"1" maxLength:"2000"`,
-		clean: `text.Lines("$json", in.$Go, 1, 2000)`, control: `<Textarea {...form.field("$json")} maxLength={2000} />`,
-		one: `"One\ntwo"`, other: `"changed"`, sqlOne: "'One'", typed: "One", tsOne: `"One"`,
-		badInput: `strings.Repeat("š", 2001)`, badJSON: `""`, badSQL: []string{"$col = ''", "$col = repeat('š', 2001)"},
-	},
-	"text?": {
-		sql: "text NOT NULL DEFAULT '' CHECK (char_length($col) <= 2000)", goType: "string", tag: `maxLength:"2000"`, optional: true,
-		clean: `text.Lines("$json", in.$Go, 0, 2000)`, control: `<Textarea {...form.field("$json")} maxLength={2000} />`,
-		one: `"One\ntwo"`, other: `"changed"`, tsOne: `"One"`,
-		badInput: `strings.Repeat("š", 2001)`, badSQL: []string{"$col = repeat('š', 2001)"},
-	},
+	"string": shortText(200, `text.Line("$json", in.$Go, 1, 200)`, "<Input", `, muted: true, hideBelow: "md"`),
+	"text":   shortText(2000, `text.Lines("$json", in.$Go, 1, 2000)`, "<Textarea", ""),
 	"email": {
 		sql: "text NOT NULL CHECK (char_length($col) BETWEEN 1 AND 254)", goType: "string", tag: `format:"email" maxLength:"254"`,
 		clean: `text.Email("$json", in.$Go)`, control: `<Input {...form.field("$json")} type="email" maxLength={254} />`,
 		show: "<Link email={$it.$json} />", column: `, muted: true, hideBelow: "sm"`,
-		one: `"ana@example.com"`, other: `"eva@example.com"`, sqlOne: "'ana@example.com'", typed: "ana@example.com",
+		one: `"ana@example.com"`, other: `"eva@example.com"`, sqlOne: "'ana@example.com'", typed: "ana@example.com", shown: `"ana@example.com"`,
 		badInput: `"ana"`, badJSON: `"ana"`, badSQL: []string{"$col = ''", "$col = repeat('a', 255)"},
 	},
-	"email?": {
-		sql: "text NOT NULL DEFAULT '' CHECK (char_length($col) <= 254)", goType: "string", tag: `maxLength:"254"`, optional: true,
-		clean: `text.OptionalEmail("$json", in.$Go)`, control: `<Input {...form.field("$json")} type="email" maxLength={254} />`,
-		show: "<Link email={$it.$json} />", column: `, muted: true, hideBelow: "sm"`,
-		one: `"ana@example.com"`, other: `"eva@example.com"`, badInput: `"ana"`, badSQL: []string{"$col = repeat('a', 255)"},
-	},
 	"int": {
-		sql: "integer NOT NULL", goType: "int32", tag: `minimum:"-1000000000" maximum:"1000000000"`, control: `<Input {...form.field("$json")} type="number" step={1} />`,
-		formType: "string", toForm: "String($json)", toAPI: "Number(values.$json)", column: `, align: "end", hideBelow: "md", width: "w-24"`,
-		one: "5", other: "7", jsonOne: "5.0", jsonOther: "7.0", sqlOne: "5", typed: "5", badJSON: "1000000001",
-	},
-	"int?": {
-		sql: "integer", goType: "*int32", tag: `minimum:"-1000000000" maximum:"1000000000"`, control: `<Input {...form.field("$json")} type="number" step={1} />`,
-		formType: "string", toForm: `String($json ?? "")`, toAPI: `values.$json === "" ? null : Number(values.$json)`, column: `, align: "end", hideBelow: "md", width: "w-24"`,
-		one: "new(int32(5))", other: "nil", jsonOne: "5.0", tsOne: "5", badJSON: "1000000001",
+		sql: "integer NOT NULL", goType: "int32", tag: `minimum:"-1000000000" maximum:"1000000000"`, control: `<Input {...form.field("$json")} inputMode="numeric" />`,
+		formType: "string", toForm: "String($json)", toAPI: `parseWhole("$json", values.$json)`, column: `, align: "end", hideBelow: "md", width: "w-24"`,
+		one: "5", other: "7", jsonOne: "5.0", jsonOther: "7.0", sqlOne: "5", typed: "5", shown: `"5"`, badJSON: "1000000001",
 	},
 	"bool": {
 		sql: "boolean NOT NULL", goType: "bool", control: `<Checkbox label="$label" error={form.errors.$json} {...form.field("$json")} />`, blank: "false",
 		show: `$it.$json ? "Yes" : "No"`, column: `, hideBelow: "md", width: "w-24"`,
-		one: "true", other: "false", sqlOne: "true", badJSON: `"maybe"`,
+		one: "false", other: "true", sqlOne: "false", shown: `"No"`, badJSON: `"maybe"`,
 	},
 	"date": {
 		sql: "date NOT NULL", goType: "string", tag: `format:"date"`, clean: `day.Parse("$json", in.$Go)`, fromRow: "row.$Go.Format(time.DateOnly)",
 		control: `<Input {...form.field("$json")} type="date" />`, show: "<Time value={$it.$json} />", column: `, hideBelow: "md", width: "w-30"`,
-		one: `"2027-01-31"`, other: `"2028-02-29"`, sqlOne: "'2027-01-31'", typed: "2027-01-31", badInput: `"2027-02-29"`, badJSON: `"2027-02-29"`,
-	},
-	"date?": {
-		sql: "date", goType: "*string", tag: `format:"date"`, clean: `day.ParseOptional("$json", in.$Go)`, fromRow: "day.FormatOptional(row.$Go)",
-		control:  `<Input {...form.field("$json")} type="date" />`,
-		formType: "string", toForm: `$json ?? ""`, toAPI: "values.$json || null", show: "<Time value={$it.$json} />", column: `, hideBelow: "md", width: "w-30"`,
-		one: `new("2027-01-31")`, other: "nil", jsonOne: `"2027-01-31"`, tsOne: `"2027-01-31"`, badInput: `new("2027-02-29")`, badJSON: `"2027-02-29"`,
+		one: `"2027-01-31"`, other: `"2028-02-29"`, sqlOne: "'2027-01-31'", typed: "2027-01-31", shown: `formatDay("2027-01-31")`,
+		badInput: `"2027-02-29"`, badJSON: `"2027-02-29"`,
 	},
 	"money": {
 		sql: "bigint NOT NULL CHECK ($col BETWEEN 0 AND 999999999999)", goType: "int64", tag: `minimum:"0" maximum:"999999999999" doc:"In the smallest unit of the currency, such as cents"`,
-		control:  `<Input {...form.field("$json")} type="number" min={0} step="any" />`,
-		formType: "string", toForm: "moneyText($json)", toAPI: "parseMoney(values.$json)", show: "formatMoney($it.$json)", column: `, align: "end", hideBelow: "sm", width: "w-32"`,
-		one: "1250", other: "0", jsonOne: "1250.0", jsonOther: "0.0", sqlOne: "1250", typed: "12.50", badJSON: "-1", badSQL: []string{"$col = -1", "$col = 1000000000000"},
+		control:  `<Input {...form.field("$json")} inputMode="decimal" />`,
+		formType: "string", toForm: "moneyText($json)", toAPI: `parseMoney("$json", values.$json)`, show: "formatMoney($it.$json)", column: `, align: "end", hideBelow: "sm", width: "w-32"`,
+		one: "1250", other: "990", jsonOne: "1250.0", jsonOther: "990.0", sqlOne: "1250", typed: "12,50", shown: "formatMoney(1250)",
+		badJSON: "-1", badSQL: []string{"$col = -1", "$col = 1000000000000"},
 	},
-	"money?": {
-		sql: "bigint CHECK ($col BETWEEN 0 AND 999999999999)", goType: "*int64", tag: `minimum:"0" maximum:"999999999999" doc:"In the smallest unit of the currency, such as cents"`,
-		control:  `<Input {...form.field("$json")} type="number" min={0} step="any" />`,
-		formType: "string", toForm: `$json === null ? "" : moneyText($json)`, toAPI: `values.$json === "" ? null : parseMoney(values.$json)`,
-		show: "formatMoney($it.$json)", column: `, align: "end", hideBelow: "sm", width: "w-32"`,
-		one: "new(int64(1250))", other: "nil", jsonOne: "1250.0", tsOne: "1250", badJSON: "-1", badSQL: []string{"$col = -1", "$col = 1000000000000"},
-	},
+}
+
+func shortText(most int, clean, control, column string) fieldKind {
+	return fieldKind{
+		sql: fmt.Sprintf("text NOT NULL CHECK (char_length($col) BETWEEN 1 AND %d)", most), goType: "string", tag: fmt.Sprintf(`minLength:"1" maxLength:"%d"`, most),
+		clean: clean, control: fmt.Sprintf(`%s {...form.field("$json")} maxLength={%d} />`, control, most), column: column,
+		one: `"One"`, other: `"Other"`, sqlOne: "'One'", typed: "One", shown: `"One"`,
+		badInput: fmt.Sprintf(`strings.Repeat("š", %d)`, most+1), badJSON: `""`, badSQL: []string{"$col = ''", fmt.Sprintf("$col = repeat('š', %d)", most+1)},
+	}
+}
+
+// orEmpty is the same kind with a ?. An empty text stands for none, and otherwise NULL.
+func (k fieldKind) orEmpty() fieldKind {
+	k.jsonOne, k.tsOne = or(k.jsonOne, k.one), or(k.tsOne, k.one)
+	k.sqlOne, k.typed = "", "" // so the tests leave it out where they can
+	if k.goType == "string" && k.fromRow == "" {
+		k.optional, k.empty = true, `""`
+		k.sql = strings.Replace(k.sql, "NOT NULL CHECK (char_length($col) BETWEEN 1 AND", "NOT NULL DEFAULT '' CHECK (char_length($col) <=", 1)
+		k.tag = strings.NewReplacer(`minLength:"1" `, "", `format:"email" `, "").Replace(k.tag)
+		k.clean = strings.NewReplacer("in.$Go, 1,", "in.$Go, 0,", "text.Email", "text.OptionalEmail").Replace(k.clean)
+		if k.show != "" {
+			k.show = "$it.$json && " + k.show // or an empty link would hide that there is none
+		}
+		k.badJSON, k.badSQL = "", k.badSQL[1:] // all but the empty one
+		return k
+	}
+	typed := func(value string) string {
+		if k.goType == "string" {
+			return "new(" + value + ")"
+		}
+		return "new(" + k.goType + "(" + value + "))"
+	}
+	k.one, k.other, k.empty = typed(k.one), typed(k.other), "nil"
+	if k.badInput != "" {
+		k.badInput = typed(k.badInput)
+	}
+	k.goType = "*" + k.goType
+	k.sql = strings.Replace(k.sql, " NOT NULL", "", 1)
+	k.clean = strings.Replace(k.clean, "day.Parse", "day.ParseOptional", 1)
+	if k.formType == "" { // a day, which is a text in the form and in the API
+		k.formType, k.toForm, k.toAPI, k.fromRow = "string", `$json ?? ""`, "values.$json || null", "day.FormatOptional(row.$Go)"
+		return k
+	}
+	k.toForm = `$json === null ? "" : ` + k.toForm
+	k.toAPI = `values.$json.trim() === "" ? null : ` + k.toAPI
+	return k
 }
 
 // choiceKind is the kind of open|active|done.
@@ -131,7 +131,7 @@ func choiceKind(values []string) fieldKind {
 		control: `<Select {...form.field("$json")} options={$jsonOptions} />`, blank: `"` + values[0] + `"`,
 		show: "<$GoBadge $json={$it.$json} />", column: `, width: "` + width + `"`,
 		one: "$pkg.$Go" + pascal(words(values[0])), other: "$pkg.$Go" + pascal(words(values[1])),
-		jsonOne: `"` + values[0] + `"`, jsonOther: `"` + values[1] + `"`, sqlOne: "'" + values[0] + "'", tsOne: `"` + values[0] + `"`,
+		jsonOne: `"` + values[0] + `"`, jsonOther: `"` + values[1] + `"`, sqlOne: "'" + values[0] + "'", shown: `"` + sentence(words(values[0])) + `"`, tsOne: `"` + values[0] + `"`,
 		badJSON: `"?"`, badSQL: []string{"$col = '?'"},
 	}
 }
@@ -175,10 +175,14 @@ func parseFields(pkg, text string) (fields []field, err error) {
 			}
 			f.fieldKind = choiceKind(strings.Split(kindName, "|"))
 		} else {
-			known := false
-			if f.fieldKind, known = fieldKinds[kindName]; !known {
-				return nil, fmt.Errorf("%s: there is no kind %q. There are: %s, and a choice such as open|active|done. A ? means that it may be empty",
+			base, isOptional := strings.CutSuffix(kindName, "?")
+			kind, known := fieldKinds[base]
+			if !known || isOptional && base == "bool" {
+				return nil, fmt.Errorf("%s: there is no kind %q. There are: %s, and a choice such as open|active|done. A ? after a kind, except bool, means that it may be empty",
 					name, kindName, strings.Join(slices.Sorted(maps.Keys(fieldKinds)), ", "))
+			}
+			if f.fieldKind = kind; isOptional {
+				f.fieldKind = kind.orEmpty()
 			}
 		}
 		f.names = strings.NewReplacer("$col", f.Column, "$json", f.JSON, "$Go", f.Go, "$label", f.Label, "$pkg", pkg)
@@ -325,6 +329,8 @@ func (f field) Cell(record string) string {
 
 func (f field) One() string       { return f.names.Replace(f.one) }
 func (f field) Other() string     { return f.names.Replace(f.other) }
+func (f field) Empty() string     { return f.empty }
+func (f field) Shown() string     { return f.shown }
 func (f field) JSONOne() string   { return or(f.jsonOne, f.one) }
 func (f field) JSONOther() string { return or(f.jsonOther, f.other) }
 func (f field) TSOne() string     { return or(f.tsOne, f.one) }
@@ -336,6 +342,14 @@ func (f field) BadSQL() (changes []string) {
 		changes = append(changes, f.names.Replace(change))
 	}
 	return changes
+}
+
+// Wanted is a value of its own for a field that is searched.
+func (f field) Wanted() string {
+	if strings.HasPrefix(f.Kind, "email") {
+		return "in." + strings.ToLower(f.JSON) + "@example.com"
+	}
+	return "in " + f.JSON
 }
 
 // TSUntouched is what a form sends for a field that nobody filled in.

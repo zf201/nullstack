@@ -19,6 +19,7 @@ import { listCustomers } from "../../api";
 import { FormDialog } from "../../layouts/FormDialog";
 import { today } from "../../lib/dates";
 import { useForm } from "../../lib/form";
+import { parseWhole } from "../../lib/number";
 import { Field } from "../../ui/Field";
 import { Input } from "../../ui/Input";
 import { SearchPicker } from "../../ui/SearchPicker";
@@ -49,8 +50,8 @@ type OrderFormProps = { order?: Order | undefined; save: (order: OrderEdit) => P
 export function OrderForm({ order, save, onClose }: OrderFormProps) {
   const form = useForm({
     initial: order ? editOf(order) : blank(),
-    // The form has refused an empty customer and an empty number by now.
-    save: ({ customerId, dueOn, quantity }) => save({ customerId: customerId?.id ?? "", dueOn, quantity: Number(quantity) }),
+    // The form has refused an empty customer by now.
+    save: ({ customerId, dueOn, quantity }) => save({ customerId: customerId?.id ?? "", dueOn, quantity: parseWhole("quantity", quantity) }),
     onSaved: (saved) => {
       onClose();
       toast(`The order of ${saved.customerName} was saved`);
@@ -66,7 +67,7 @@ export function OrderForm({ order, save, onClose }: OrderFormProps) {
         <Input {...form.field("dueOn")} type="date" />
       </Field>
       <Field label="Quantity" error={form.errors.quantity}>
-        <Input {...form.field("quantity")} type="number" min={1} step={1} />
+        <Input {...form.field("quantity")} inputMode="numeric" />
       </Field>
     </FormDialog>
   );
@@ -76,7 +77,7 @@ export function OrderForm({ order, save, onClose }: OrderFormProps) {
 - **Names:** each value has the name that the API gives it, and a `Field`. Then its errors appear there. Everything else appears at the top of the form.
 - **A record:** `SearchPicker`. The value is the record, or its ID and name; send the ID.
 - **A day:** `type="date"`. The value is text such as 2026-12-24, as in the API. If it is optional, send `dueOn || null`, or what the API wants for none.
-- **A number:** `type="number"`. The value is text, so that the field can be empty: send `Number(quantity)`, and for an optional one `quantity === "" ? null : Number(quantity)`. The form refuses half a date, what is no number, and an empty number or day that is not optional.
+- **A number:** `inputMode="numeric"`. The value is text: send `parseWhole("quantity", quantity)`, and for an optional one `quantity.trim() === "" ? null : parseWhole("quantity", quantity)`. It refuses what is empty or no whole number, at the field. **Money:** `inputMode="decimal"`, `parseMoney` and `moneyText`. Not `type="number"`: some browsers read "12,50" as 1250.
 - **A file:** `FileInput`. **A few fixed values:** `Select`. **Yes or no:** `Checkbox`.
 - **Addresses from data:** `Link`, never `<a href={…}>`: only http, https and mailto are safe.
 

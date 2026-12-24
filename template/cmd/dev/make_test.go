@@ -39,10 +39,10 @@ func TestMakeMigration(t *testing.T) {
 
 func TestCreateFileOverwritesNothing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a")
-	if err := createFile(path, []byte("one")); err != nil {
+	if err := createFile(path, []byte("one"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := createFile(path, []byte("two")); !errors.Is(err, os.ErrExist) || read(t, "/", path) != "one" {
+	if err := createFile(path, []byte("two"), 0o644); !errors.Is(err, os.ErrExist) || read(t, "/", path) != "one" {
 		t.Errorf("error = %v, content %q; want the first file kept", err, read(t, "/", path))
 	}
 }
