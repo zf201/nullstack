@@ -88,7 +88,7 @@ func Health(version string) http.Handler // {"ok":true,"version":"..."}; Cache-C
   - `TestLogEscapesLineBreaks`: logging a path with `"\n{\"level\":\"ERROR\"}"` writes exactly one line.
   - `TestServeFinishesOpenRequests`: handler sleeps 300 ms; cancel ctx after 50 ms; the client still gets 200 and `Serve` returns nil.
 - [ ] **Step 2:** `go test ./...` → FAIL, undefined names.
-- [ ] **Step 3: Implement.** `PORT` defaults to 8080, `ENV` to `development`. `SMTP_URL` is required only in production. Listen on `127.0.0.1`.
+- [ ] **Step 3: Implement.** `PORT` defaults to 8080. `ENV` is required: a server that forgot it must not behave like development. `SMTP_URL` is required only in production. Listen on `127.0.0.1`.
 - [ ] **Step 4:** `go test ./...` → PASS. `go run ./cmd/app serve` with `.env.example` values, `curl 127.0.0.1:8080/health` → `{"ok":true,"version":"dev"}`.
 - [ ] **Step 5:** Commit `Add app that starts, answers health and stops cleanly`.
 
@@ -121,21 +121,23 @@ func Database(t testing.TB) *pgxpool.Pool // own migrated database, dropped afte
 
 ### Task 3: API registration that is closed by default
 
-**Files:** Create `internal/platform/httpx/{api,access,problem}.go`, `internal/platform/testkit/client.go`. Modify `cmd/app/app.go`.
+**Files:** Create `internal/platform/apperr/apperr.go`, `internal/platform/httpx/{api,access,problem,request}.go`, `internal/platform/testkit/client.go`. Modify `cmd/app/app.go`.
 
 **Interfaces — Produces:**
 ```go
 package httpx
-type User struct { ID uuid.UUID; Email, Role string }
+type User struct { ID uuid.UUID; Email string }
 type Authenticator interface { User(r *http.Request) (*User, error) } // nil, nil: not signed in
 func CurrentUser(ctx context.Context) *User
 type Access struct{ /* unexported */ }
-func Public() Access; func SignedIn() Access; func Role(roles ...string) Access
+func Public() Access; func SignedIn() Access
 type API struct{ /* wraps huma.API */ }
-func NewAPI(mux *http.ServeMux, version string, auth Authenticator) *API
+func NewAPI(mux *http.ServeMux, version string, auth Authenticator, l *slog.Logger) *API
 func Register[I, O any](a *API, access Access, op huma.Operation, h func(context.Context, *I) (*O, error))
 func (a *API) OpenAPI() ([]byte, error)       // indented JSON, same bytes every time
 func (a *API) Operations() []OperationInfo    // Method, Path, ID, Access: used by tests and `null routes`
+
+package apperr // no HTTP: services return these, httpx turns them into problems
 func NotFound(what string) error
 func Conflict(code, message string) error
 func Invalid(field, message string) error     // 422 with a field error
@@ -147,19 +149,19 @@ Problem body: `{"status","title","code","errors":[{"field","message"}]}`, conten
 
 - [ ] **Step 1: Write failing tests**
   - `TestRegisterWithoutAccessPanics`: `Register(a, Access{}, op, h)` panics with the operation ID in the message.
-  - `TestAccess`, table: Public / SignedIn / Role("admin") against anonymous / member / admin → 200,200,200 / 401,200,200 / 401,403,200.
+  - `TestAccess`, table: Public / SignedIn against anonymous / signed in → 200,200 / 401,200.
   - `TestValidationProblem`: a missing required `name` gives 422, code `invalid`, `errors[0].field == "name"`.
   - `TestUnexpectedErrorIsHidden`: a handler returning `errors.New("password=x")` gives 500, body without `password`, and the log has the error.
   - `TestBodyLimit`: a 2 MB body gives 413.
   - `TestCrossSiteRefused`: POST with `Sec-Fetch-Site: cross-site` gives 403.
 - [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3: Implement** with `humago` and `http.CrossOriginProtection`. Body limit 1 MB. Real sign-in is milestone 4: until then `cmd/app` uses `devAuth`, which returns a fixed admin `dev@example.com` when `Env == "development"`, and in production an authenticator that always answers "not signed in". Test both.
+- [ ] **Step 3: Implement** with `humago` and `http.CrossOriginProtection`. Body limit 1 MB. Real sign-in is milestone 4: until then `cmd/app` uses `devAuth`, which returns a fixed user `dev@example.com` when `Env == "development"`, and in production an authenticator that always answers "not signed in". Test both.
 - [ ] **Step 4:** Run → PASS.
 - [ ] **Step 5:** Commit `Add API registration with required access rules`.
 
 ### Task 4: The customers module, end to end in Go
 
-**Files:** Create `db/migrations/00002_customers.sql`, `sqlc.yaml`, `tools/go.mod`, `internal/modules/customers/{customers,service,http,policy}.go`, `queries.sql`, `internal/db/` (generated), `service_test.go`, `http_test.go`.
+**Files:** Create `db/migrations/00002_customers.sql`, `sqlc.yaml`, `tools/go.mod`, `internal/modules/customers/{customers,service,http}.go`, `queries.sql`, `internal/db/` (generated), `service_test.go`, `http_test.go`.
 
 **Interfaces — Produces:**
 ```go
@@ -177,7 +179,7 @@ func RegisterHTTP(a *httpx.API, s *Service)
 | Operation ID | Route | Access |
 |---|---|---|
 | `list-customers` | `GET /api/customers?search=&after=` | SignedIn |
-| `create-customer` | `POST /api/customers` → 201 | Role admin |
+| `create-customer` | `POST /api/customers` → 201 | SignedIn |
 | `get-customer` | `GET /api/customers/{id}` | SignedIn |
 
 Table `customers`: `id`, `name`, `email`, `created_at`; unique index on `lower(email)`.
@@ -188,7 +190,7 @@ Table `customers`: `id`, `name`, `email`, `created_at`; unique index on `lower(e
   - `TestCreateDuplicateEmail`: second create, different capitals → Conflict, code `email_taken`.
   - `TestSearchIsLiteral`: names `100% Cotton` and `Other`; searching `%` finds only the first; same for `_`.
   - `TestListPages`: 120 rows with the same `created_at`; following `next` returns 50, 50, 20, no duplicates.
-  - HTTP: unknown ID → 404; `not-a-uuid` → 422; bad `after` → 422; member creating → 403.
+  - HTTP: unknown ID → 404; `not-a-uuid` → 422; bad `after` → 422; anonymous → 401 on every route.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3: Implement.** sqlc output goes to `internal/modules/customers/internal/db`, one block per module in `sqlc.yaml`, `uuid` mapped to `uuid.UUID`. Page position is `created_at, id`, base64url. Escape `\ % _` before `ILIKE`. Run sqlc with `go tool -modfile=tools/go.mod sqlc generate`.
 - [ ] **Step 4:** Run → PASS.
