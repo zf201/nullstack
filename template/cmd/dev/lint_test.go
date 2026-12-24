@@ -214,7 +214,36 @@ var (
 	_ driver.Valuer
 )
 `,
-	"cmd/dev/main.go": `package main
+	"cmd/dev/process.go": `package main
+
+import (
+	"os"
+	"os/exec"
+)
+
+func Run() error { return exec.Command(os.Args[1], os.Args[2:]...).Run() }
+`,
+	"cmd/dev/shell.go": `package main
+
+import (
+	"os"
+	"os/exec"
+)
+
+func Shell() error { return exec.Command("sh", "-c", "ls "+os.Args[1]).Run() } // want gosec G702
+`,
+	"internal/platform/shell/shell.go": `package shell
+
+import (
+	"net/http" // want depguard http.go
+	"os/exec"
+)
+
+func Handle(_ http.ResponseWriter, r *http.Request) {
+	_ = exec.Command("sh", "-c", "ls "+r.FormValue("folder")).Run() // want gosec G702
+}
+`,
+	"cmd/dev/migrations.go": `package main
 
 import (
 	"context"

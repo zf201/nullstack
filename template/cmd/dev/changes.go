@@ -21,7 +21,7 @@ type changes struct {
 	since    string // what was compared, for people
 }
 
-var everything = changes{packages: []string{"./..."}, web: true, since: "everything, because git cannot tell what changed"}
+var everything = changes{packages: []string{"./..."}, web: true}
 
 func (c changes) String() string {
 	packages := fmt.Sprintf("%d Go packages", len(c.packages))
@@ -37,37 +37,49 @@ func (c changes) String() string {
 	return ", with tests for " + packages + " and not the web app"
 }
 
-// findChanges compares the working tree with the commit where this branch left the
-// main branch. On the main branch itself that is the last one that was pushed.
-// Without such commits it compares with the last commit, and if nothing changed
-// since, it takes what that one changed. When it cannot tell what a change
-// affects, it returns everything.
+// findChanges compares the working tree with the commit that this branch shares
+// with the one it will go to. When there is none, or it cannot tell what a change
+// affects, it returns everything, so that a green line is never empty by mistake.
 func findChanges(ctx context.Context) (changes, error) {
-	head := commit(ctx, "HEAD")
-	base, since := head, "changes since the last commit, "+head
-	if main := mainBranch(ctx); main != "" {
-		shared, _ := gitOutput(ctx, "merge-base", "HEAD", main)
-		if base = commit(ctx, shared); base != head {
-			since = "changes since " + base + ", the last commit shared with " + main
-		}
+	all := func(why string) (changes, error) {
+		c := everything
+		c.since = "everything, because " + why
+		return c, ctx.Err()
 	}
-	files, err := changedSince(ctx, base)
-	if err == nil && len(files) == 0 {
-		since = "changes of the last commit, " + head
-		files, err = changedSince(ctx, commit(ctx, "HEAD~1"))
+	if commit(ctx, "HEAD") == "" {
+		return all("git cannot tell what changed")
 	}
+	branch, _ := gitOutput(ctx, "symbolic-ref", "--short", "--quiet", "HEAD")
+	target, _ := gitOutput(ctx, "rev-parse", "--abbrev-ref", "@{upstream}")
+	if target == "" || strings.HasSuffix(target, "/"+branch) {
+		target = mainBranch(ctx) // the upstream is only the copy of this branch
+	}
+	if target == "" || target == branch {
+		return all("there is no other branch to compare with")
+	}
+	shared, err := gitOutput(ctx, "merge-base", "HEAD", target)
 	if err != nil {
-		return everything, ctx.Err() // no repository, or no earlier commit
+		return all("this branch shares no commit with " + target)
 	}
-	c := changes{since: since}
+	base := commit(ctx, shared) + ", the last commit shared with " + target
+	files, err := changedSince(ctx, shared)
+	if err != nil {
+		return all("git cannot tell what changed")
+	}
 	if len(files) == 0 {
-		return c, nil
+		return all("nothing changed since " + base)
 	}
 	packages, err := listPackages(ctx)
 	if err != nil {
-		return everything, ctx.Err()
+		return all("Go cannot list the packages")
 	}
+	c := changesOf(files, packages)
+	c.since = "changes since " + base
+	return c, nil
+}
 
+// changesOf says what changes of these files can break.
+func changesOf(files []string, packages []goPackage) (c changes) {
 	direct := map[string]bool{}
 	allGo := false
 	for _, file := range files {
@@ -105,14 +117,11 @@ func findChanges(ctx context.Context) (changes, error) {
 	} else {
 		c.packages = affectedBy(direct, packages)
 	}
-	return c, nil
+	return c
 }
 
 // changedSince lists the files that differ from a commit, also new ones.
 func changedSince(ctx context.Context, commit string) ([]string, error) {
-	if commit == "" {
-		return nil, errors.New("there is no such commit")
-	}
 	changed, err := gitOutput(ctx, "diff", "--name-only", "--no-renames", "--relative", "-z", commit)
 	if err != nil {
 		return nil, err

@@ -63,7 +63,7 @@ Compares the generated files with their sources, then runs the linters and all t
 |---|---|
 | `--fast` | test only the Go packages that the changes of your branch can affect, and skip the web app if nothing in `web/` or `api/` changed |
 
-`--fast` counts everything since your branch left the main branch: commits, and what is not committed yet. On the main branch itself it counts what is not pushed. If there is nothing of that, it takes the last commit. Its first line says what it compared with:
+`--fast` counts everything since your branch left the main branch: commits, and what is not committed yet. On the main branch itself it counts what is not pushed. If the upstream of your branch is a branch with another name, it compares with that one. If nothing changed, or there is no other branch to compare with, as in a new project, it runs everything. Its first line says what it compared with:
 
 ```text
 changes since 3f2a1b4, the last commit shared with origin/main
