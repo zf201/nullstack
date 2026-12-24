@@ -102,9 +102,9 @@ func TestFastComparesWithTheMainBranch(t *testing.T) {
 	const all = "./..."
 	want("no commit", all, "git cannot tell")
 	commit("one.md", "")
-	want("a clean main branch without a server", all, "no other branch")
+	want("a clean main branch without a server", all, "nothing changed since")
 	write(t, project, "top/top.go", "package top\n")
-	want("a change on it", all, "no other branch")
+	want("a change on it", "x/top", "the last commit, as there is no other branch")
 	git(t, project, "checkout", "-q", "top/top.go")
 
 	git(t, project, "checkout", "-q", "-b", "feature")
