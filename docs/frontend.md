@@ -103,6 +103,45 @@ Show the form while it is needed: `{isAdding && <OrderForm onClose={() => setIsA
 - **A file:** `FileInput`.
 - **Before deleting:** `useDelete`, as in `useDeleteCustomer.ts`. For other questions, `confirm`.
 
+## Add a button that does something
+
+A button outside a form, such as "Mark as paid", calls a mutation. In `InvoiceDetails.tsx`:
+
+```tsx
+const queryClient = useQueryClient();
+const pay = useMutation({
+  ...payInvoiceMutation(),
+  onSuccess: (saved) => {
+    queryClient.setQueryData(getInvoiceQueryKey({ path: { id: saved.id } }), saved);
+    saveRow(queryClient, listInvoicesInfiniteQueryKey(), saved);
+    toast(`${saved.subject} is paid`);
+  },
+  onError: (error) => toast(messageFor(error), { tone: "error" }),
+});
+```
+
+```tsx
+<Button icon="check" busy={pay.isPending} onClick={() => pay.mutate({ path: { id: invoice.id } })}>
+  Mark as paid
+</Button>
+```
+
+`setQueryData` changes the page, and `saveRow` the row in every list. If the action changes something else that is on the screen, such as a total, load it again with `queryClient.invalidateQueries`.
+
+## Show two features on one page
+
+One feature never imports another; the linter refuses it. The page knows both. Say the page of a customer should show what is still to be paid: let `CustomerDetails` take `children` and show them below its `Details`, and put a part of invoices there in `web/src/pages/CustomerPage.tsx`:
+
+```tsx
+export function CustomerPage({ id }: { id: string }) {
+  return (
+    <CustomerDetails id={id}>
+      <OpenTotal customerId={id} />
+    </CustomerDetails>
+  );
+}
+```
+
 ## Show links from data
 
 Use `Link` for an address or an email address that somebody typed. It makes a link only of http, https and mailto, because an address such as `javascript:…` would run as part of your page. In a text without a component, `safeHref` does the same.

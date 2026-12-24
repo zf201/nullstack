@@ -118,6 +118,8 @@ err := sender.Send(ctx, mail.Message{
 })
 ```
 
+An amount is in cents. From 0 up, write it with `fmt.Sprintf("%d.%02d EUR", total/100, total%100)`.
+
 Without `SMTP_URL`, nothing is sent. `null dev` prints the mail instead, but only its text, not its HTML:
 
 ```text

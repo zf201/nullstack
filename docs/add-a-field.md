@@ -208,3 +208,42 @@ This can take a minute. If something is wrong, it says what, and often which com
 git add .
 git commit -m "Add a phone number to customers"
 ```
+
+## A number that the app gives
+
+Nobody types the number of an invoice: the app gives it, and no two invoices have the same. So it is in no form, and in none of the types for new or changed records. Say there is a module of invoices, made without the number:
+
+```sh
+null make module invoices --owner everyone --belongs-to customers --fields "subject:string issued_on:date total:money"
+```
+
+The table gives the number, also to the invoices that are there already. Start a migration with `null make migration invoice_number`, and replace everything in the file:
+
+```sql
+-- +goose Up
+-- The last number given in each year.
+CREATE TABLE invoice_numbers (
+    year integer PRIMARY KEY,
+    last integer NOT NULL
+);
+
+-- The next number, such as 2026-001. Whoever asks at the same time waits until the
+-- first invoice is saved. If saving fails, its number is free again.
+CREATE FUNCTION next_invoice_number() RETURNS text LANGUAGE sql AS $$
+    INSERT INTO invoice_numbers (year, last)
+    VALUES (extract(year FROM now() AT TIME ZONE 'Europe/Ljubljana'), 1)
+    ON CONFLICT (year) DO UPDATE SET last = invoice_numbers.last + 1
+    RETURNING year || '-' || lpad(last::text, greatest(3, length(last::text)), '0')
+$$;
+
+ALTER TABLE invoices ADD COLUMN number text NOT NULL UNIQUE DEFAULT next_invoice_number();
+```
+
+Do not look for the highest number and add 1: two invoices saved at the same time would get the same one. Then:
+
+1. In `invoices.go`, add ``Number string `json:"number"` `` to `Invoice`, but not to `NewInvoice` or `InvoiceEdit`.
+2. In `service.go`, add `Number: row.Number,` where an `Invoice` is made of a row.
+3. Run `null gen`, and show `invoice.number` in `InvoiceList.tsx` and `InvoiceDetails.tsx`. The first column of a list is the link to the record, so put it second, or change the tests of the list too.
+4. `null check` names the tests that now need a number.
+
+Test the numbers themselves too: create two invoices, and compare. A module that belongs to invoices can be made as before.
