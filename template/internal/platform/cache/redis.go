@@ -20,11 +20,27 @@ func redisOptions(url string) (*redis.Options, error) {
 	if !strings.HasPrefix(url, "redis://") && !strings.HasPrefix(url, "rediss://") {
 		return nil, errURL
 	}
+	if splitsPassword(url) {
+		return nil, errURL
+	}
 	options, err := redis.ParseURL(url)
 	if err != nil {
 		return nil, errURL // the parser's own error can quote the password
 	}
 	return options, nil
+}
+
+// splitsPassword reports whether a special character that is not percent-encoded
+// ends the password too early. What is left of it would pass for a host or a
+// port, which errors name.
+func splitsPassword(url string) bool {
+	_, rest, _ := strings.Cut(url, "://")
+	// A "/", "?" or "#" ends the part with the password, so the "@" comes after it.
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 && strings.Contains(rest[end:], "@") {
+		return true
+	}
+	// An address has no use for "#" or a second "@".
+	return strings.Contains(rest, "#") || strings.Count(rest, "@") > 1
 }
 
 func newRedis(url string) (Store, io.Closer, error) {

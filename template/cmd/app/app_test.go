@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -149,13 +152,8 @@ type serving struct {
 
 func startServe(t *testing.T, args ...string) serving {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	_, port, _ := net.SplitHostPort(addr)
-	l.Close()
+	port := freePort(t)
+	addr := net.JoinHostPort("127.0.0.1", port)
 	t.Setenv("PORT", port)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -182,6 +180,18 @@ func startServe(t *testing.T, args ...string) serving {
 			t.Fatal("serve did not stop")
 		}
 	}}
+}
+
+// freePort returns a port on which nothing listens.
+func freePort(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	return port
 }
 
 func waitFor(t *testing.T, what string, done func() bool) {
@@ -241,6 +251,103 @@ func TestRunServeWithoutJobs(t *testing.T) {
 	app = startServe(t)
 	waitFor(t, "the mail", func() bool { return strings.Contains(app.stdout.String(), subject) })
 	app.stop()
+}
+
+func TestRunServeLogsToTheFile(t *testing.T) {
+	setEnv(t, "DATABASE_URL", migratedDatabase(t))
+	t.Setenv("ENV", "development")
+	path := filepath.Join(t.TempDir(), "app.log")
+	t.Setenv("LOG_FILE", path)
+
+	app := startServe(t)
+	res, err := http.Post("http://"+app.addr+"/api/customers", "application/json", strings.NewReader(`{"name":"Ana","email":"ana@example.com"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	// Mail is not the log: it stays on the console.
+	waitFor(t, "the mail", func() bool { return strings.Contains(app.stdout.String(), "Subject: New customer: Ana\n") })
+	app.stop()
+
+	logged, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []string{`"msg":"listening"`, `"msg":"stopping"`} {
+		if !strings.Contains(string(logged), message) {
+			t.Errorf("log file = %s, want %s", logged, message)
+		}
+	}
+	if strings.Contains(app.stdout.String(), `"level"`) {
+		t.Errorf("standard output = %s, want no log there", app.stdout)
+	}
+}
+
+func TestRunServeNeedsAWritableLogFile(t *testing.T) {
+	setEnv(t, "LOG_FILE", filepath.Join(t.TempDir(), "s3cret", "app.log"))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second) // if it serves after all
+	defer cancel()
+	var stdout, stderr testkit.Buffer
+	code := run(ctx, []string{"serve"}, &stdout, &stderr)
+	if want := "LOG_FILE cannot be opened: no such file or directory\n"; code != 1 || stderr.String() != want {
+		t.Errorf("run = %d, %q; want 1 and %q", code, stderr.String(), want)
+	}
+	if stdout.String() != "" {
+		t.Errorf("output = %q, want none", stdout.String())
+	}
+}
+
+func TestRunServeLogsWhyItEnded(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	_, busyPort, _ := net.SplitHostPort(busy.Addr().String())
+	migrated := migratedDatabase(t)
+
+	for name, c := range map[string]struct{ setting, value, reason string }{
+		"port taken":        {"PORT", busyPort, "address already in use"},
+		"no database":       {"DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/app?sslmode=disable", "cannot reach the database"},
+		"not migrated":      {"DATABASE_URL", testkit.EmptyDatabase(t), "start jobs"},
+		"bad database URL":  {"DATABASE_URL", "postgres://app:12/s3cret@127.0.0.1:1/app", "percent-encoded"},
+		"wrong mail server": {"SMTP_URL", "smtp://user:s3cret/x@mail.example.com", "SMTP_URL must"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setEnv(t, "DATABASE_URL", migrated)
+			t.Setenv("PORT", freePort(t))
+			t.Setenv(c.setting, c.value)
+			path := filepath.Join(t.TempDir(), "app.log")
+			t.Setenv("LOG_FILE", path)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second) // if it serves after all
+			defer cancel()
+			var stdout, stderr testkit.Buffer
+			code := run(ctx, []string{"serve"}, &stdout, &stderr)
+			if code != 1 || !strings.Contains(stderr.String(), c.reason) || strings.Count(stderr.String(), "\n") != 1 {
+				t.Errorf("run = %d, %q; want 1 and the reason, once", code, stderr.String())
+			}
+			if stdout.String() != "" {
+				t.Errorf("output = %q, want none", stdout.String())
+			}
+			logged, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var entries []string
+			for line := range strings.Lines(string(logged)) {
+				if strings.Contains(line, `"msg":"app stopped"`) {
+					entries = append(entries, line)
+				}
+			}
+			if len(entries) != 1 || !strings.Contains(entries[0], `"level":"ERROR"`) || !strings.Contains(entries[0], c.reason) {
+				t.Errorf("log file = %s, want one error entry with %q", logged, c.reason)
+			}
+			if strings.Contains(string(logged), "s3cret") {
+				t.Errorf("log file shows the password: %s", logged)
+			}
+		})
+	}
 }
 
 // Two instances overlap when one fails to stop. The second must not work jobs.
@@ -374,6 +481,8 @@ func TestRunMigrate(t *testing.T) {
 		}
 		return stdout.String()
 	}
+	logFile := filepath.Join(t.TempDir(), "app.log")
+	t.Setenv("LOG_FILE", logFile) // which only serve writes to
 
 	pending := command("migrate", "--status")
 	if !strings.HasPrefix(pending, "00001_base.sql\n") || !strings.Contains(pending, "\nriver 001\n") {
@@ -387,6 +496,9 @@ func TestRunMigrate(t *testing.T) {
 	}
 	if out := command("migrate", "--status"); out != "" {
 		t.Errorf("status after migrate = %q, want nothing", out)
+	}
+	if _, err := os.Stat(logFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("migrate touched the log file: %v", err)
 	}
 }
 
@@ -408,6 +520,8 @@ func TestRunOpenAPI(t *testing.T) {
 	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "MAIL_FROM"} {
 		t.Setenv(name, "")
 	}
+	logFile := filepath.Join(t.TempDir(), "app.log")
+	t.Setenv("LOG_FILE", logFile)
 	for range 2 {
 		var stdout, stderr bytes.Buffer
 		if code := run(t.Context(), []string{"openapi"}, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
@@ -416,6 +530,9 @@ func TestRunOpenAPI(t *testing.T) {
 		if !strings.Contains(stdout.String(), `"/api/customers"`) || !bytes.Equal(stdout.Bytes(), committed) {
 			t.Fatal("the document is not api/openapi.json; if the API changed, run: null gen")
 		}
+	}
+	if _, err := os.Stat(logFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("openapi touched the log file: %v", err)
 	}
 }
 
@@ -451,6 +568,7 @@ func setEnv(t *testing.T, name, value string) {
 		"BASE_URL":     "http://127.0.0.1:8080",
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "",
+		"LOG_FILE":     "",
 		"CACHE_URL":    "",
 		name:           value,
 	} {

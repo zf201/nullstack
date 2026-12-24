@@ -75,6 +75,14 @@ const (
 	MailTimeout = 30 * time.Second
 )
 
+// Log file, when LOG_FILE is set. It takes at most LogFileSize * LogFiles of disk.
+const (
+	// LogFileSize is how large the file may get before a new one is started.
+	LogFileSize = 5 << 20 // 5 MB
+	// LogFiles is how many files are kept: app.log, app.log.1 and app.log.2.
+	LogFiles = 3
+)
+
 // Lists
 const (
 	// PageSize is how many entries a list returns at a time.
