@@ -17,6 +17,9 @@ import (
 // oldAfter is the age at which what calls left in the cache is removed.
 const oldAfter = 24 * time.Hour
 
+// unusedAfter is the age at which all that a project has in the cache is removed.
+const unusedAfter = 30 * 24 * time.Hour
+
 // build builds the project's cmd/dev into the cache folder and returns the
 // binary. "go run" would not do: it keeps neither the exit code nor the signals
 // sent to it. If a signal arrives, build stops Go and returns it.
@@ -34,6 +37,7 @@ func build(root string, signals <-chan os.Signal) (binary string, stopped os.Sig
 	name := []rune(filepath.Base(root))
 	dir := filepath.Join(all, fmt.Sprintf("%s-%x", string(name[:min(len(name), 40)]), sum[:8]))
 	forgetRemoved(all)
+	forgetUnused(all, dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", nil, err
 	}
@@ -173,6 +177,25 @@ func forgetRemoved(all string) {
 		}
 		if _, err := os.Stat(string(root)); errors.Is(err, os.ErrNotExist) {
 			os.RemoveAll(filepath.Dir(file))
+		}
+	}
+}
+
+// cacheFolder is how build names the folder of a project.
+var cacheFolder = regexp.MustCompile(`-[0-9a-f]{16}$`)
+
+// forgetUnused removes the builds of projects in which null was not called for a
+// long time, but never those in keep. Every call changes the project's folder, so
+// its time says when that was. A command that still runs goes on without its file.
+func forgetUnused(all, keep string) {
+	entries, _ := os.ReadDir(all)
+	for _, entry := range entries {
+		dir := filepath.Join(all, entry.Name())
+		if !entry.IsDir() || dir == keep || !cacheFolder.MatchString(entry.Name()) { // a link is no folder
+			continue
+		}
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > unusedAfter {
+			os.RemoveAll(dir)
 		}
 	}
 }

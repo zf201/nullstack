@@ -503,6 +503,37 @@ func TestForgetsRemovedProjects(t *testing.T) {
 	}
 }
 
+// A project that is left alone keeps no space either. Its next call builds again.
+func TestForgetsWhatIsUnused(t *testing.T) {
+	project := func() (root, folder string) {
+		root = newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1))
+		return root, filepath.Dir(newBuild(t, func() { version(t, root, "one") }))
+	}
+	_, unused := project()
+	_, recent := project()
+	unknown := filepath.Join(filepath.Dir(unused), "lost-0123456789abcdef") // without the project's name
+	foreign := filepath.Join(filepath.Dir(unused), "notes")
+	outside := t.TempDir()
+	write(t, outside, "file", "")
+	link := filepath.Join(filepath.Dir(unused), "link-0123456789abcdef")
+	if err := errors.Join(os.Mkdir(unknown, 0o700), os.Mkdir(foreign, 0o700), os.Symlink(outside, link)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(link); os.Remove(foreign) })
+	for path, days := range map[string]int{unused: 31, unknown: 31, foreign: 31, outside: 31, recent: 29} {
+		then := time.Now().AddDate(0, 0, -days)
+		if err := os.Chtimes(path, then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project()
+	for path, want := range map[string]bool{unused: false, unknown: false, recent: true, foreign: true, link: true, filepath.Join(outside, "file"): true} {
+		if _, err := os.Lstat(path); (err == nil) != want {
+			t.Errorf("%s: %v, want it there: %t", path, err, want)
+		}
+	}
+}
+
 func TestCallsAtTheSameTime(t *testing.T) {
 	root := newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1))
 	results := make(chan string)

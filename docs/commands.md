@@ -43,6 +43,8 @@ These belong to the project, in its `cmd/dev`, so each project keeps the command
 
 `null` runs code of the project you are in, so use it only in projects you trust.
 
+It keeps the built commands of each project in your cache folder, about 100 MB. It removes them when the project is gone, or when you did not call `null` there for 30 days. The next call builds them again.
+
 ### `null dev`
 
 Runs the database, the API and the web app. It applies new migrations and reloads when you save a file. When a build fails, the old API keeps running.
