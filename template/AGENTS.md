@@ -76,8 +76,8 @@ A new module also needs a block in `sqlc.yaml` and lines in `cmd/app/app.go`:
   `Invalid`; the API shows these word for word. Every other error is logged, and
   the caller only sees a 500. So wrap unexpected errors, and never put an internal
   detail in an `apperr`.
-- A Huma resolver returns `*huma.ErrorDetail` or an `apperr` error. The text of
-  any other error is hidden from the caller and logged as unexpected.
+- A Huma resolver returns `apperr.Invalid` for each wrong field. The text of an
+  error that is not from `apperr` or Huma is hidden and logged as unexpected.
 - Every operation is registered with `httpx.Register` and says who may call it:
   `httpx.Public()` or `httpx.SignedIn()`. Without that the app does not start.
 - Never change data in a GET operation: a GET from another site is not refused.

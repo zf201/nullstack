@@ -111,15 +111,16 @@ func Load(getenv func(string) string) (Config, error) {
 	return c, nil
 }
 
-// onThisComputer reports whether only this computer itself can be reached at
-// address.
 func onThisComputer(address string) bool {
 	u, err := url.Parse(address)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "localhost" || strings.HasSuffix(host, ".localhost") || net.ParseIP(host).IsLoopback()
+	return err == nil && IsLocalHost(u.Host)
+}
+
+// IsLocalHost reports whether host, with or without a port, always means the
+// computer that asks: localhost, a name under it, or a loopback address.
+func IsLocalHost(host string) bool {
+	name := strings.ToLower((&url.URL{Host: host}).Hostname())
+	return name == "localhost" || strings.HasSuffix(name, ".localhost") || net.ParseIP(name).IsLoopback()
 }
 
 // originPattern holds a scheme, a host name or IPv6 address, and maybe a port.

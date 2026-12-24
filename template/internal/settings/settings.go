@@ -28,7 +28,9 @@ const (
 	// DatabaseStatementTimeout is how long one SQL statement of the app may take,
 	// so that a slow one does not hold a connection for good. It is not for
 	// migrations. A job that needs longer runs SET LOCAL statement_timeout first, in
-	// its transaction. River rebuilds its indexes each night under this limit too.
+	// its transaction. With a very large job table it also cuts off the nightly rebuild
+	// of River's indexes. River then logs "Found reindex artifact" each night, and
+	// skips that index until the leftover one, which ends in _ccnew, is dropped.
 	DatabaseStatementTimeout = 30 * time.Second
 	// DatabaseLockTimeout is how long a migration waits for a table that is in use.
 	// Meanwhile everyone else who wants the table waits behind it, so the migration

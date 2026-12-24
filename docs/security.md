@@ -9,10 +9,10 @@ This page says what a new project protects, how, and what is still missing.
 | `ENV` | Who is signed in |
 |---|---|
 | not set | the app does not start |
-| `development` | everyone, as the same user, without a password |
+| `development` | everyone on this computer, as the same user, without a password |
 | `test`, `production` | nobody |
 
-So an app in production starts and shows its pages, but every operation that needs a signed-in user answers `401`. Only operations marked `Public()` work. `ENV=development` is only for your own computer: the app refuses to start with it unless `BASE_URL` is at `localhost`, a name under `.localhost`, or a loopback address such as `127.0.0.1`.
+So an app in production starts and shows its pages, but every operation that needs a signed-in user answers `401`. Only operations marked `Public()` work. `ENV=development` is only for your own computer: the app refuses to start with it unless `BASE_URL` is at `localhost`, a name under `.localhost`, or a loopback address such as `127.0.0.1`. It also signs nobody in when a request names another host, or has a header that a proxy adds (`X-Forwarded-For`, `X-Forwarded-Host` or `Forwarded`). The log says so once.
 
 **There are no roles.** Once there is sign-in, anyone who can sign in sees and changes everything, until your project adds permissions. The service is the place to check them. It does not know the user by itself: `http.go` reads it with `httpx.CurrentUser(ctx)` and passes it on.
 

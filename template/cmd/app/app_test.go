@@ -128,8 +128,8 @@ func TestAllowedOriginsReachTheAPI(t *testing.T) {
 func TestHandlerServesCustomers(t *testing.T) {
 	h := newTestApp(t, "development", testkit.Database(t))
 	client := testkit.Client(t, h)
-	client.Post("/api/customers", map[string]string{"name": "Ana", "email": "ana@example.com"}).Want(http.StatusCreated)
-	if got := client.Get("/api/customers").Want(http.StatusOK).Body; !strings.Contains(string(got), "ana@example.com") {
+	client.Post("http://localhost/api/customers", map[string]string{"name": "Ana", "email": "ana@example.com"}).Want(http.StatusCreated)
+	if got := client.Get("http://localhost/api/customers").Want(http.StatusOK).Body; !strings.Contains(string(got), "ana@example.com") {
 		t.Errorf("list = %s, want the new customer", got)
 	}
 }
@@ -385,7 +385,7 @@ func TestRunServeLogsWhyItEnded(t *testing.T) {
 func TestRunServeOnABusyPortRunsNoJobs(t *testing.T) {
 	pool := testkit.Database(t)
 	h := newTestApp(t, "development", pool)
-	testkit.Client(t, h).Post("/api/customers", map[string]string{"name": "Ana", "email": "ana@example.com"}).Want(http.StatusCreated)
+	testkit.Client(t, h).Post("http://localhost/api/customers", map[string]string{"name": "Ana", "email": "ana@example.com"}).Want(http.StatusCreated)
 
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
