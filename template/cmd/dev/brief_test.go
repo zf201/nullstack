@@ -148,6 +148,21 @@ TestingLibraryElementError: Unable to find a button
 			}
 		}
 	})
+	t.Run("five differences", func(t *testing.T) {
+		var text strings.Builder
+		for i := range 5 {
+			fmt.Fprintf(&text, " FAIL  src/lib/page.test.ts > page %d\nAssertionError: expected { …(2) } to deeply equal { …(2) }\n\n- Expected\n+ Received\n\n", i)
+			fmt.Fprintf(&text, "  {\n    \"items\": [\n      {\n-       \"id\": 1,\n+       \"id\": 7%d,\n", i)
+			text.WriteString(strings.Repeat("        \"tag\": \"a\",\n", 20) + "  }\n\n")
+			fmt.Fprintf(&text, " ❯ src/lib/page.test.ts:%d:26\n      1| x\n\n", i+10)
+		}
+		short, _ := briefIn(t, text.String())
+		for i := range 2 {
+			if want := fmt.Sprintf(`+       "id": 7%d`, i); !strings.Contains(short, want) {
+				t.Errorf("lacks %q: %s", want, short)
+			}
+		}
+	})
 	t.Run("a long difference in Go", func(t *testing.T) {
 		text := "--- FAIL: TestA (0.00s)\n    a_test.go:3: differs:\n"
 		for i := range 40 {

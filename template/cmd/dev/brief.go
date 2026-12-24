@@ -143,9 +143,9 @@ func usefulLines(lines []string) (useful []string) {
 		keep(len(lines) - 1 - i)
 	}
 	// First a little of each failure, then more while lines are free.
-	for _, more := range []int{6, 12, 24, briefLines} {
+	for _, more := range []int{14, 24, briefLines} {
 		for _, start := range append(starts, 0) {
-			if more == 6 && heading.MatchString(lines[start]) {
+			if more == 14 && heading.MatchString(lines[start]) {
 				for i := start - briefBefore; i < start; i++ {
 					keep(i)
 				}

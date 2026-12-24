@@ -63,7 +63,7 @@ Compares the generated files with their sources, then runs the linters and all t
 |---|---|
 | `--fast` | test only the Go packages that the changes of your branch can affect, and skip the web app if nothing in `web/` or `api/` changed |
 
-`--fast` counts everything since your branch left the main branch: commits, and what is not committed yet. On the main branch itself it counts what is not pushed. If the upstream of your branch is a branch with another name, it compares with that one. If nothing changed, or there is no other branch to compare with, as in a new project, it runs everything. Its first line says what it compared with:
+`--fast` counts everything since your branch left the main branch: commits, and what is not committed yet. On the main branch itself it counts what is not pushed. If the upstream of your branch is another local branch, it compares with that one. If nothing changed, or there is no other branch to compare with, as in a new project, it runs everything. Its first line says what it compared with:
 
 ```text
 changes since 3f2a1b4, the last commit shared with origin/main
@@ -174,7 +174,7 @@ If you edit a migration that your local database already has, nothing changes th
 
 If the file with that number has another name, you are probably on another branch than the one that was applied. The warning then names both files, and going back to that branch keeps your data.
 
-Comments, spaces and the letter case of SQL words do not count. To notice an edit, these commands keep the table `null_dev_migrations` in your local database. The app itself never makes it, so there is none on a server.
+Comments, spaces and the letter case of SQL words do not count, except in the text of a function. To notice an edit, these commands keep the table `null_dev_migrations` in your local database. The app itself never makes it, so there is none on a server.
 
 ### `null db shell`
 

@@ -134,11 +134,11 @@ func TestFastComparesWithTheMainBranch(t *testing.T) {
 	git(t, project, "branch", "-q", "--set-upstream-to", "feature")
 	git(t, project, "mv", "tested/tested.go", "top/tested.go")
 	want("a branch with an upstream", "x/above x/tested x/top", "shared with feature")
-	git(t, project, "update-ref", "refs/remotes/origin/part", "part")
+	git(t, project, "update-ref", "refs/remotes/origin/mine", "part")
 	git(t, project, "config", "remote.origin.url", ".")
 	git(t, project, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
-	git(t, project, "branch", "-q", "--set-upstream-to", "origin/part")
-	want("a branch that is pushed", "x/above x/files x/tested x/top", "shared with origin/main")
+	git(t, project, "branch", "-q", "--set-upstream-to", "origin/mine")
+	want("a branch that is pushed under another name", "x/above x/files x/tested x/top", "shared with origin/main")
 }
 
 func TestFastWithoutGitRunsEverything(t *testing.T) {

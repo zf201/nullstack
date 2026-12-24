@@ -31,7 +31,7 @@ type migrations struct {
 
 // sqlParts are, in this order: what is quoted, what is a comment or space, words,
 // and single characters.
-var sqlParts = regexp.MustCompile(`(?s)('[^']*'|"[^"]*"|\$\w*\$.*?\$\w*\$)|(--[^\n]*|/\*.*?\*/|\s+)|[\pL\w]+|.`)
+var sqlParts = regexp.MustCompile(`(?s)([eE]'(?:\\.|[^'\\])*'|'[^']*'|"[^"]*"|\$\w*\$.*?\$\w*\$)|(--[^\n]*|/\*.*?\*/|\s+)|[\pL\w]+|.`)
 
 func readMigrations(fsys fs.FS) (found migrations, err error) {
 	names, err := fs.Glob(fsys, "*.sql")
@@ -71,6 +71,7 @@ func readMigrations(fsys fs.FS) (found migrations, err error) {
 type editedMigration struct {
 	Version       int64
 	Applied, File string // the names
+	Now           string `db:"-"` // the name of the applied file, if it has another number now
 }
 
 // compareMigrations returns those of files that differ from what was applied to
@@ -99,7 +100,16 @@ func compareMigrations(ctx context.Context, url string, files migrations, rememb
 		FROM null_dev_migrations AS applied
 		JOIN unnest($1::bigint[], $2::text[], $3::text[]) AS file (version, name, sum) USING (version)
 		WHERE applied.sum <> file.sum ORDER BY version`, files.versions, files.names, files.sums)
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[editedMigration]) // also returns the error of Query
+	edited, err := pgx.CollectRows(rows, pgx.RowToStructByPos[editedMigration]) // also returns the error of Query
+	for i, e := range edited {
+		_, title, _ := strings.Cut(e.Applied, "_")
+		for _, name := range files.names {
+			if _, other, _ := strings.Cut(name, "_"); other == title && name != e.File {
+				edited[i].Now = name
+			}
+		}
+	}
+	return edited, err
 }
 
 // warnEdited says which files were edited after they had been applied. It only
@@ -120,6 +130,9 @@ func sayEdited(out io.Writer, edited []editedMigration) {
 		if e.Applied != e.File {
 			f.text = fmt.Sprintf("the local database has %s as number %d, and this branch %s", e.Applied, e.Version, e.File)
 			f.fix = "to keep your data, go back to the branch with " + e.Applied + orReset
+			if e.Now != "" {
+				f.fix = e.Applied + " is " + e.Now + " now; start over with null db reset, which deletes all local data"
+			}
 		}
 		f.write(out)
 	}

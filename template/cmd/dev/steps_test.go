@@ -115,3 +115,16 @@ func TestPanicFailsOnlyItsStep(t *testing.T) {
 		t.Errorf("failed = %d, %s; want the panic, where it was, and the other step", failed, out.String())
 	}
 }
+
+func TestOneFileHasTheWholeOutput(t *testing.T) {
+	var out strings.Builder
+	RunSteps(t.Context(), &out, []Step{{Name: "long", Run: func(_ context.Context, w io.Writer) error {
+		io.WriteString(w, "the output\n"+strings.Repeat("a\n", 100))
+		return errors.New("the error\n" + strings.Repeat("b\n", 100))
+	}}})
+	_, file, _ := strings.Cut(out.String(), " lines: ")
+	file, _, _ = strings.Cut(file, "\n")
+	if whole := read(t, "/", file); strings.Count(out.String(), "shortened;") != 1 || !strings.Contains(whole, "the output") || !strings.Contains(whole, "the error") {
+		t.Errorf("%s has %q, want the output and the error: %s", file, whole, out.String())
+	}
+}

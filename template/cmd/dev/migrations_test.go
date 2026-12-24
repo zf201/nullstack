@@ -18,6 +18,9 @@ func TestOnlyWhatChangesTheDatabaseIsAnEdit(t *testing.T) {
 		return found.sums[0]
 	}
 	const first = "CREATE TABLE b (x text DEFAULT 'A -- b', \"Y\" int);\nSELECT $$ a  /* b */ $$;"
+	if sum(`SELECT E'a\' -- b' , 1`) == sum(`SELECT E'a\' -- c', 1`) {
+		t.Error("the text after an escaped quote does not count")
+	}
 	for sql, same := range map[string]bool{
 		"-- The table.\n\ncreate table b(\n\tx TEXT default 'A -- b' , -- why\n\t\"Y\" int /* and\nmore */ ) ;\nSELECT $$ a  /* b */ $$;\n": true,
 		strings.Replace(first, "x text", "x int", 1):   false,
@@ -84,6 +87,12 @@ func TestEditedMigrationIsNoticed(t *testing.T) {
 	back, reset := strings.Index(said, "go back to the branch with 00001_a.sql"), strings.Index(said, "null db reset")
 	if !strings.Contains(said, "the local database has 00001_a.sql as number 1, and this branch 00001_other.sql") || back < 0 || reset < back || strings.Contains(said, "--yes") {
 		t.Errorf("says %q, want both files, and first how to keep the data", said)
+	}
+
+	// A merge gave it a new number: there is no branch to go back to.
+	said = say(fstest.MapFS{"00001_other.sql": file("CREATE TABLE other ();"), "00002_a.sql": first["00001_a.sql"]})
+	if !strings.Contains(said, "00001_a.sql is 00002_a.sql now") || strings.Contains(said, "go back") || !strings.Contains(said, "null db reset") {
+		t.Errorf("says %q, want the new name and no branch", said)
 	}
 }
 

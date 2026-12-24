@@ -44,7 +44,7 @@ build the web app. It changes no file.
   --fast   only test the Go packages that the changes of your branch can affect,
            and skip the web app if nothing in web/ or api/ changed. It compares
            with the last commit shared with the main branch, or with the
-           upstream if that is another branch. Without either, or if nothing
+           upstream if that is a local branch. Without either, or if nothing
            changed, it runs everything
 
   null check --fast`},

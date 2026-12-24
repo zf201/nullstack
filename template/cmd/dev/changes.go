@@ -50,9 +50,10 @@ func findChanges(ctx context.Context) (changes, error) {
 		return all("git cannot tell what changed")
 	}
 	branch, _ := gitOutput(ctx, "symbolic-ref", "--short", "--quiet", "HEAD")
-	target, _ := gitOutput(ctx, "rev-parse", "--abbrev-ref", "@{upstream}")
-	if target == "" || strings.HasSuffix(target, "/"+branch) {
-		target = mainBranch(ctx) // the upstream is only the copy of this branch
+	upstream, _ := gitOutput(ctx, "rev-parse", "--symbolic-full-name", "@{upstream}")
+	target, local := strings.CutPrefix(upstream, "refs/heads/")
+	if !local {
+		target = mainBranch(ctx) // an upstream on a server is often the copy of this branch
 	}
 	if target == "" || target == branch {
 		return all("there is no other branch to compare with")

@@ -132,7 +132,10 @@ func (s Step) explain(w io.Writer, out string, err error) string {
 		}
 		text += paint(w, faint, "$ "+line) + "\n"
 	}
-	text += brief(s.Name, out) + brief(s.Name, err.Error())
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	text += brief(s.Name, out+err.Error())
 	fix := s.Fix
 	if own, ok := errors.AsType[fixable](err); ok {
 		fix = own.fix
