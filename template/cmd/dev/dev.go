@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"syscall"
 	"time"
@@ -182,10 +183,15 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 	begin := time.Now()
 	a.builds++
 	binary := filepath.Join(a.bin, "app"+strconv.Itoa(a.builds))
-	// Before the build, so that an edit during it is noticed.
-	files, noFiles := readMigrations(os.DirFS("db/migrations"))
+	files, _ := readMigrations(os.DirFS("db/migrations"))
 	// Without the state of git, a commit is no change of the app.
 	_, err := output(ctx, "", "go", "build", "-buildvcs=false", "-o", binary, "./cmd/app")
+	if now, _ := readMigrations(os.DirFS("db/migrations")); err == nil && !reflect.DeepEqual(now, files) {
+		// Nobody knows which of the two would be applied. The next look at the files
+		// builds again.
+		os.Remove(binary)
+		return
+	}
 	if err == nil {
 		if a.process != nil && sameContent(binary, a.binary) {
 			os.Remove(binary) // only tests changed, or queries without null gen
@@ -195,8 +201,8 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 		if applied, err = output(ctx, "", binary, "migrate"); string(applied) != "nothing to apply\n" {
 			_, _ = a.out.Write(applied)
 		}
-		if a.database != "" && noFiles == nil {
-			afterMigrating(ctx, a.out, a.database, files)
+		if a.database != "" {
+			warnEdited(ctx, a.out, a.database, files, true)
 		}
 	}
 	if ctx.Err() != nil {

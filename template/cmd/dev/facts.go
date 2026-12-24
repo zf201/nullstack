@@ -105,7 +105,7 @@ func findDatabase(ctx context.Context, s settingsFacts) (d databaseFacts) {
 	switch {
 	case err == nil:
 	case answered && refused.Code == noDatabase:
-		d.problem, d.fix = refused.Message, "null db reset --yes"
+		d.problem, d.fix = refused.Message, "null db reset"
 	case answered && refused.Code == startsOrStops:
 		d.problem, d.fix, d.passing = refused.Message, again, true
 	case answered:

@@ -177,7 +177,7 @@ func migrate(ctx context.Context, out io.Writer, cfg config.Config) error {
 	}
 	// Also after a failure, which an edited file may explain.
 	if files, readErr := readMigrations(appdb.Migrations); readErr == nil && cfg.Env != "production" {
-		afterMigrating(ctx, out, cfg.DatabaseURL, files)
+		warnEdited(ctx, out, cfg.DatabaseURL, files, true)
 	}
 	return err
 }

@@ -251,7 +251,7 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.setting(t, "DATABASE_URL", strings.Replace(h.database, "/"+local.Name, "/nowhere", 1))
-		}, "✗ database ", []string{`database "nowhere" does not exist`, "fix: null db reset --yes"}, 1},
+		}, "✗ database ", []string{`database "nowhere" does not exist`, "fix: null db reset\n"}, 1},
 		"refused login": {func(t *testing.T, h healthy) {
 			h.setting(t, "DATABASE_URL", regexp.MustCompile(`//[^@]*@`).ReplaceAllString(h.database, "//nobody:s3cret@"))
 		}, "✗ database ", []string{"it refuses: ", "nobody", "fix: change DATABASE_URL in .env\n"}, 1},

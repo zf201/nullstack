@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"io/fs"
-	"slices"
+	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	appdb "example.com/app/db"
 	"example.com/app/internal/platform/db"
@@ -20,114 +23,116 @@ import (
 // is true for that database only: it goes away with it, and folders that share the
 // database share it too. The app itself never makes this table.
 
-// migrations are the files by their number, which is how goose knows them.
-type migrations map[int64]migrationFile
+// migrations are the files, by their number as goose knows them.
+type migrations struct {
+	versions    []int64
+	names, sums []string
+}
 
-type migrationFile struct{ name, sum string }
+// sqlParts are, in this order: what is quoted, what is a comment or space, words,
+// and single characters.
+var sqlParts = regexp.MustCompile(`(?s)('[^']*'|"[^"]*"|\$\w*\$.*?\$\w*\$)|(--[^\n]*|/\*.*?\*/|\s+)|[\pL\w]+|.`)
 
-func readMigrations(fsys fs.FS) (migrations, error) {
+func readMigrations(fsys fs.FS) (found migrations, err error) {
 	names, err := fs.Glob(fsys, "*.sql")
 	if err != nil {
-		return nil, err
+		return found, err
 	}
-	found := migrations{}
 	for _, name := range names {
 		content, err := fs.ReadFile(fsys, name)
 		if err != nil {
-			return nil, err
+			return found, err
 		}
-		// Comments, empty lines and indentation change nothing in the database.
-		var said []string
-		for line := range strings.Lines(string(content)) {
-			if !strings.HasPrefix(strings.TrimSpace(line), "--") {
-				said = append(said, strings.Fields(line)...)
-			}
-		}
-		sum := sha256.Sum256([]byte(strings.Join(said, " ")))
 		number, _, _ := strings.Cut(name, "_")
-		if version, err := strconv.ParseInt(number, 10, 64); err == nil {
-			found[version] = migrationFile{name, hex.EncodeToString(sum[:])}
+		version, err := strconv.ParseInt(number, 10, 64)
+		if err != nil {
+			continue // goose does not take it either
 		}
+		// Only what reaches the database, however it is laid out.
+		hash := sha256.New()
+		for _, part := range sqlParts.FindAllStringSubmatch(string(content), -1) {
+			switch {
+			case part[2] != "":
+				continue
+			case part[1] == "":
+				part[0] = strings.ToLower(part[0])
+			}
+			fmt.Fprintln(hash, part[0])
+		}
+		found.versions = append(found.versions, version)
+		found.names = append(found.names, name)
+		found.sums = append(found.sums, hex.EncodeToString(hash.Sum(nil)))
 	}
 	return found, nil
 }
 
-// rememberMigrations notes those of files that are applied to the database at url
-// and not noted yet.
-func rememberMigrations(ctx context.Context, url string, files migrations) error {
-	pool, err := db.Open(ctx, url)
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-	if _, err := pool.Exec(ctx, "CREATE TABLE IF NOT EXISTS null_dev_migrations (version bigint PRIMARY KEY, sum text NOT NULL)"); err != nil {
-		return err
-	}
-	for version, file := range files {
-		_, err := pool.Exec(ctx, `INSERT INTO null_dev_migrations
-			SELECT $1, $2 WHERE EXISTS (SELECT FROM goose_db_version WHERE version_id = $1 AND is_applied)
-			ON CONFLICT DO NOTHING`, version, file.sum)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+// editedMigration is a file that says something else than what was applied under
+// its number.
+type editedMigration struct {
+	Version       int64
+	Applied, File string // the names
 }
 
-// editedMigrations returns the names of the files that say something else than
-// what was applied to the database at url.
-func editedMigrations(ctx context.Context, url string, files migrations) (edited []string, err error) {
+// compareMigrations returns those of files that differ from what was applied to
+// the database at url. With remember it first notes those that are applied and not
+// noted yet; without, it changes nothing, and fails if nothing was ever noted.
+func compareMigrations(ctx context.Context, url string, files migrations, remember bool) ([]editedMigration, error) {
 	pool, err := db.Open(ctx, url)
 	if err != nil {
 		return nil, err
 	}
 	defer pool.Close()
-	var noted bool
-	if err := pool.QueryRow(ctx, "SELECT to_regclass('null_dev_migrations') IS NOT NULL").Scan(&noted); err != nil || !noted {
-		return nil, err
-	}
-	for version, file := range files {
-		var changed bool
-		err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM null_dev_migrations WHERE version = $1 AND sum <> $2)", version, file.sum).Scan(&changed)
+	if remember {
+		_, err := pool.Exec(ctx, "CREATE TABLE IF NOT EXISTS null_dev_migrations (version bigint PRIMARY KEY, name text NOT NULL, sum text NOT NULL)")
 		if err != nil {
 			return nil, err
 		}
-		if changed {
-			edited = append(edited, file.name)
+		_, err = pool.Exec(ctx, `INSERT INTO null_dev_migrations
+			SELECT * FROM unnest($1::bigint[], $2::text[], $3::text[]) AS file (version, name, sum)
+			WHERE version IN (SELECT version_id FROM goose_db_version WHERE is_applied)
+			ON CONFLICT DO NOTHING`, files.versions, files.names, files.sums)
+		if err != nil {
+			return nil, err
 		}
 	}
-	slices.Sort(edited)
-	return edited, nil
+	rows, _ := pool.Query(ctx, `SELECT version, applied.name, file.name
+		FROM null_dev_migrations AS applied
+		JOIN unnest($1::bigint[], $2::text[], $3::text[]) AS file (version, name, sum) USING (version)
+		WHERE applied.sum <> file.sum ORDER BY version`, files.versions, files.names, files.sums)
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[editedMigration]) // also returns the error of Query
 }
 
-// afterMigrating says which files were edited after they had been applied, and
-// notes those that were applied now. It only helps, so it is silent if it fails.
-func afterMigrating(ctx context.Context, out io.Writer, url string, files migrations) {
-	if rememberMigrations(ctx, url, files) == nil {
-		sayEdited(ctx, out, url, files)
+// warnEdited says which files were edited after they had been applied. It only
+// helps, so it is silent if it cannot tell.
+func warnEdited(ctx context.Context, out io.Writer, url string, files migrations, remember bool) {
+	if edited, err := compareMigrations(ctx, url, files, remember); err == nil {
+		sayEdited(out, edited)
 	}
 }
 
-// warnEdited does the same without a change, for null check: its tests make their
-// own databases from the files, so they pass although the app fails here.
-func warnEdited(ctx context.Context, out io.Writer) {
+func sayEdited(out io.Writer, edited []editedMigration) {
+	const orReset = ", or start over with null db reset, which deletes all local data"
+	for _, e := range edited {
+		f := finding{
+			warn, "migrations", e.File + " changed after it was applied to the local database, which stays as it was",
+			"to keep your data, undo the edit and add another migration" + orReset,
+		}
+		if e.Applied != e.File {
+			f.text = fmt.Sprintf("the local database has %s as number %d, and this branch %s", e.Applied, e.Version, e.File)
+			f.fix = "to keep your data, go back to the branch with " + e.Applied + orReset
+		}
+		f.write(out)
+	}
+}
+
+// warnEditedLocally is for null check: its tests make their own databases from the
+// files, so they pass although the app fails on the local one.
+func warnEditedLocally(ctx context.Context, out io.Writer) {
 	settings := findSettings()
 	if d := findDatabase(ctx, settings); d.problem != "" {
 		return
 	}
 	if files, err := readMigrations(appdb.Migrations); err == nil {
-		sayEdited(ctx, out, settings.getenv("DATABASE_URL"), files)
+		warnEdited(ctx, out, settings.getenv("DATABASE_URL"), files, false)
 	}
-}
-
-func sayEdited(ctx context.Context, out io.Writer, url string, files migrations) {
-	edited, err := editedMigrations(ctx, url, files)
-	if err != nil || len(edited) == 0 {
-		return
-	}
-	finding{
-		warn, "migrations",
-		some(edited) + " changed after it was applied to the local database, which stays as it was",
-		"null db reset --yes (deletes all local data); if the migration has been released, undo the edit and add another one",
-	}.write(out)
 }

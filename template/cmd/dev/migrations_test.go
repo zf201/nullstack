@@ -1,8 +1,6 @@
 package main
 
 import (
-	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -11,61 +9,81 @@ import (
 	"example.com/app/internal/platform/testkit"
 )
 
-func TestEditedMigrationIsNoticed(t *testing.T) {
-	url := testkit.EmptyDatabase(t)
+func TestOnlyWhatChangesTheDatabaseIsAnEdit(t *testing.T) {
+	sum := func(sql string) string {
+		found, err := readMigrations(fstest.MapFS{"00001_a.sql": {Data: []byte("-- +goose Up\n" + sql)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found.sums[0]
+	}
+	const first = "CREATE TABLE b (x text DEFAULT 'A -- b', \"Y\" int);\nSELECT $$ a  /* b */ $$;"
+	for sql, same := range map[string]bool{
+		"-- The table.\n\ncreate table b(\n\tx TEXT default 'A -- b' , -- why\n\t\"Y\" int /* and\nmore */ ) ;\nSELECT $$ a  /* b */ $$;\n": true,
+		strings.Replace(first, "x text", "x int", 1):   false,
+		strings.Replace(first, "A -- b", "a -- b", 1):  false,
+		strings.Replace(first, "A -- b", "A  -- b", 1): false,
+		strings.Replace(first, `"Y"`, `"y"`, 1):        false,
+		strings.Replace(first, "a  /*", "a /*", 1):     false,
+		strings.Replace(first, "TABLE b", "TABLEb", 1): false,
+	} {
+		if got := sum(sql) == sum(first); got != same {
+			t.Errorf("the same as the first = %t, want %t: %s", got, same, sql)
+		}
+	}
+}
+
+// noted makes a database that has migration 1, and says what a command then says
+// about files.
+func noted(t *testing.T, applied fstest.MapFS) (url string, say func(files fstest.MapFS) string) {
+	t.Helper()
+	url = testkit.EmptyDatabase(t)
 	pool, err := db.Open(t.Context(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
 	testkit.Exec(t, pool, "CREATE TABLE goose_db_version (version_id bigint, is_applied boolean)")
-	testkit.Exec(t, pool, "INSERT INTO goose_db_version VALUES (0, true), (1, true), (2, true)")
-
-	const second = "-- +goose Up\nCREATE TABLE b (\n    x int\n);\n"
-	files := func(second string) migrations {
-		found, err := readMigrations(fstest.MapFS{
-			"00001_a.sql": {Data: []byte("-- +goose Up\n")},
-			"00002_b.sql": {Data: []byte(second)},
-			"00003_c.sql": {Data: []byte("-- +goose Up\n")}, // not applied
-		})
+	testkit.Exec(t, pool, "INSERT INTO goose_db_version VALUES (0, true), (1, true)")
+	say = func(files fstest.MapFS) string {
+		t.Helper()
+		found, err := readMigrations(files)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return found
-	}
-	if edited, err := editedMigrations(t.Context(), url, files("before anything was remembered")); err != nil || len(edited) != 0 {
-		t.Errorf("edited = %q, %v; want none, because nothing is known yet", edited, err)
-	}
-	for range 2 { // a second time changes nothing
-		if err := rememberMigrations(t.Context(), url, files(second)); err != nil {
+		edited, err := compareMigrations(t.Context(), url, found, true)
+		if err != nil {
 			t.Fatal(err)
 		}
+		var out strings.Builder
+		sayEdited(&out, edited)
+		return out.String()
 	}
-	for _, c := range []struct {
-		name, content string
-		edited        bool
-	}{
-		{"nothing", second, false},
-		{"a comment and spaces", "-- +goose Up\n\n-- The table.\nCREATE TABLE b (\n\tx  int\n);", false},
-		{"a column", "-- +goose Up\nCREATE TABLE b (x int, y int);\n", true},
-	} {
-		// What was applied stays what it was, however often a command looks.
-		if err := rememberMigrations(t.Context(), url, files(c.content)); err != nil {
-			t.Fatal(err)
-		}
-		edited, err := editedMigrations(t.Context(), url, files(c.content))
-		if err != nil || slices.Contains(edited, "00002_b.sql") != c.edited || len(edited) > 1 {
-			t.Errorf("%s: edited = %q, %v; want 00002_b.sql: %t", c.name, edited, err, c.edited)
-		}
+	if said := say(applied); said != "" {
+		t.Errorf("says %q of what it sees first, want nothing", said)
 	}
+	return url, say
+}
 
-	testkit.Exec(t, pool, "INSERT INTO goose_db_version VALUES (3, true)")
-	if err := rememberMigrations(t.Context(), url, files(second)); err != nil {
-		t.Fatal(err)
+func file(content string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(content)} }
+
+func TestEditedMigrationIsNoticed(t *testing.T) {
+	first := fstest.MapFS{"00001_a.sql": file("CREATE TABLE a ();"), "00002_b.sql": file("not applied")}
+	_, say := noted(t, first)
+	if said := say(fstest.MapFS{"00001_renamed.sql": first["00001_a.sql"], "00002_b.sql": file("still not applied")}); said != "" {
+		t.Errorf("says %q, want nothing about what is the same or not applied", said)
 	}
-	var n int
-	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM null_dev_migrations").Scan(&n); err != nil || n != 3 {
-		t.Errorf("remembers %d migrations, %v; want also the one that was applied later", n, err)
+	for range 2 { // however often a command looks
+		said := say(fstest.MapFS{"00001_a.sql": file("CREATE TABLE a (x int);")})
+		undo, reset := strings.Index(said, "undo the edit and add another migration"), strings.Index(said, "null db reset")
+		if !strings.Contains(said, "00001_a.sql changed after") || undo < 0 || reset < undo || strings.Contains(said, "--yes") {
+			t.Errorf("says %q, want first how to keep the data, then the reset without --yes", said)
+		}
+	}
+	said := say(fstest.MapFS{"00001_other.sql": file("CREATE TABLE other ();")})
+	back, reset := strings.Index(said, "go back to the branch with 00001_a.sql"), strings.Index(said, "null db reset")
+	if !strings.Contains(said, "the local database has 00001_a.sql as number 1, and this branch 00001_other.sql") || back < 0 || reset < back || strings.Contains(said, "--yes") {
+		t.Errorf("says %q, want both files, and first how to keep the data", said)
 	}
 }
 
@@ -83,40 +101,17 @@ func TestMigrateSaysWhatWasEdited(t *testing.T) {
 	defer pool.Close()
 	// As if another version of the file had been applied.
 	testkit.Exec(t, pool, "UPDATE null_dev_migrations SET sum = 'x' WHERE version = 1")
-	code, stdout, stderr := runIn(t, root, "db", "migrate")
-	if code != 0 || !strings.Contains(stdout, "00001_base.sql changed after it was applied") || !strings.Contains(stdout, "null db reset --yes") {
-		t.Errorf("migrate = %d, %q, %q; want 0, the file and the command that repairs it", code, stdout, stderr)
-	}
-	var out strings.Builder
-	warnEdited(t.Context(), &out)
-	if !strings.Contains(out.String(), "00001_base.sql") {
-		t.Errorf("check says %q, want the edited file too", out.String())
+	if code, stdout, stderr := runIn(t, root, "db", "migrate"); code != 0 || !strings.Contains(stdout, "00001_base.sql changed after it was applied") {
+		t.Errorf("migrate = %d, %q, %q; want 0 and the file", code, stdout, stderr)
 	}
 
-	if code, stdout, _ := runIn(t, root, "db", "reset", "--yes"); code != 0 || strings.Contains(stdout, "changed after") {
-		t.Errorf("reset = %d, %q; want it repaired", code, stdout)
-	}
-	setEnv(t, "DATABASE_URL", "postgres://app:app@127.0.0.1:1/app")
-	out.Reset()
-	if warnEdited(t.Context(), &out); out.Len() > 0 {
-		t.Errorf("without a database check says %q, want nothing", out.String())
-	}
-}
-
-func TestProductionIsNotMarked(t *testing.T) {
-	url := testkit.EmptyDatabase(t)
-	setEnv(t, "DATABASE_URL", url)
+	testkit.Exec(t, pool, "DROP TABLE null_dev_migrations")
 	t.Setenv("ENV", "production")
 	t.Setenv("BASE_URL", "https://app.example.com")
-	if code, _, stderr := runIn(t, t.TempDir(), "db", "migrate"); code != 0 {
+	if code, _, stderr := runIn(t, root, "db", "migrate"); code != 0 {
 		t.Fatalf("migrate = %d, %s", code, stderr)
 	}
-	pool, err := db.Open(t.Context(), url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	if _, err := pool.Exec(t.Context(), "SELECT * FROM null_dev_migrations"); err == nil || errors.Is(err, t.Context().Err()) {
-		t.Errorf("error = %v, want no such table", err)
+	if _, err := pool.Exec(t.Context(), "SELECT FROM null_dev_migrations"); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("error = %v, want no table with ENV=production", err)
 	}
 }
