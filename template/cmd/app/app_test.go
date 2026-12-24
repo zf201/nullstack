@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -411,8 +412,30 @@ func TestRunOpenAPI(t *testing.T) {
 			t.Fatalf("run = %d, %q; want 0", code, stderr.String())
 		}
 		if !strings.Contains(stdout.String(), `"/api/customers"`) || !bytes.Equal(stdout.Bytes(), committed) {
-			t.Fatal("the document is not api/openapi.json; if the API changed, run: go run ./cmd/app openapi > api/openapi.json")
+			t.Fatal("the document is not api/openapi.json; if the API changed, run: null gen")
 		}
+	}
+}
+
+func TestRunRoutes(t *testing.T) {
+	t.Chdir(t.TempDir()) // without a .env
+	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "MAIL_FROM"} {
+		t.Setenv(name, "")
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run(t.Context(), []string{"routes"}, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
+		t.Fatalf("run = %d, %q; want 0", code, stderr.String())
+	}
+	var got [][]string
+	for line := range strings.Lines(stdout.String()) {
+		got = append(got, strings.Fields(line))
+	}
+	want := []string{"POST", "/api/customers", "create-customer", "signed", "in"}
+	if !slices.ContainsFunc(got, func(row []string) bool { return slices.Equal(row, want) }) {
+		t.Errorf("routes = %s, want a line with %q", stdout.String(), want)
+	}
+	if !slices.IsSortedFunc(got, func(a, b []string) int { return strings.Compare(a[1], b[1]) }) {
+		t.Errorf("routes = %s, want them sorted by path", stdout.String())
 	}
 }
 
@@ -429,18 +452,6 @@ func setEnv(t *testing.T, name, value string) {
 		name:           value,
 	} {
 		t.Setenv(k, v)
-	}
-}
-
-func TestEnvironmentWinsOverDotEnv(t *testing.T) {
-	t.Setenv("APP_TEST_SET", "real")
-	t.Setenv("APP_TEST_EMPTY", "")
-	getenv := withFallback(map[string]string{"APP_TEST_SET": "file", "APP_TEST_EMPTY": "file", "APP_TEST_UNSET": "file"})
-
-	for name, want := range map[string]string{"APP_TEST_SET": "real", "APP_TEST_EMPTY": "", "APP_TEST_UNSET": "file"} {
-		if got := getenv(name); got != want {
-			t.Errorf("getenv(%s) = %q, want %q", name, got, want)
-		}
 	}
 }
 

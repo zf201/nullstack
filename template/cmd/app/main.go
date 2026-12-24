@@ -21,7 +21,8 @@ commands:
   serve --no-jobs    run the web server; jobs are saved but not run
   migrate            apply the pending database migrations
   migrate --status   list the pending database migrations
-  openapi            print the API as an OpenAPI document`
+  openapi            print the API as an OpenAPI document
+  routes             list the operations of the API and who may call them`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -43,6 +44,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = migrationStatus(ctx, stdout)
 	case slices.Equal(args, []string{"openapi"}):
 		err = openAPI(stdout)
+	case slices.Equal(args, []string{"routes"}):
+		err = routes(stdout)
 	default:
 		fmt.Fprintln(stderr, usage)
 		return 2

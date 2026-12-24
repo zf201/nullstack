@@ -12,12 +12,15 @@ import (
 	"example.com/app/internal/settings"
 )
 
+// errInvalidURL replaces the parser's own error, which can quote the address,
+// password included.
+var errInvalidURL = errors.New("the database address is not a valid Postgres URL")
+
 // Open returns a pool for the database at url, after checking that it answers.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		// The parser's own error can quote the address, password included.
-		return nil, errors.New("the database address is not a valid Postgres URL")
+		return nil, errInvalidURL
 	}
 	config.MaxConns = settings.DatabaseConns
 	config.ConnConfig.ConnectTimeout = settings.DatabaseConnectTimeout

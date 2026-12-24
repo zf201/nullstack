@@ -115,3 +115,10 @@ func admin(t *testing.T) *pgx.Conn {
 	t.Cleanup(func() { conn.Close(context.Background()) })
 	return conn
 }
+
+func drop(t *testing.T, name string) {
+	t.Helper()
+	conn := dial(t)
+	defer conn.Close(context.Background())
+	execute(t, conn, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+}

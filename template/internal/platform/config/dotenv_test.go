@@ -43,3 +43,17 @@ func TestReadDotEnvBadLineHidesContent(t *testing.T) {
 		t.Errorf("error shows file content: %v", err)
 	}
 }
+
+func TestEnvironmentWinsOverDotEnv(t *testing.T) {
+	t.Setenv("APP_TEST_SET", "real")
+	t.Setenv("APP_TEST_EMPTY", "")
+	getenv, err := Environment(writeDotEnv(t, "APP_TEST_SET=file\nAPP_TEST_EMPTY=file\nAPP_TEST_UNSET=file\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"APP_TEST_SET": "real", "APP_TEST_EMPTY": "", "APP_TEST_UNSET": "file"} {
+		if got := getenv(name); got != want {
+			t.Errorf("getenv(%s) = %q, want %q", name, got, want)
+		}
+	}
+}

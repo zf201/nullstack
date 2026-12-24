@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
+	"slices"
 	"strconv"
+	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -158,14 +160,31 @@ const openAPIVersion = "1.0.0"
 
 // openAPI prints the document from which the web client is generated.
 func openAPI(stdout io.Writer) error {
-	api := httpx.NewAPI(http.NewServeMux(), openAPIVersion, nil, signedOut{}, slog.New(slog.DiscardHandler))
-	registerHTTP(api, services{})
-	document, err := api.OpenAPI()
+	document, err := describedAPI().OpenAPI()
 	if err != nil {
 		return err
 	}
 	_, err = stdout.Write(document)
 	return err
+}
+
+// routes lists the operations by path.
+func routes(stdout io.Writer) error {
+	operations := describedAPI().Operations()
+	slices.SortStableFunc(operations, func(a, b httpx.OperationInfo) int { return strings.Compare(a.Path, b.Path) })
+	table := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
+	for _, o := range operations {
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", o.Method, o.Path, o.ID, o.Access)
+	}
+	return table.Flush()
+}
+
+// describedAPI has every operation but no services behind them, so it needs no
+// settings and no database.
+func describedAPI() *httpx.API {
+	api := httpx.NewAPI(http.NewServeMux(), openAPIVersion, nil, signedOut{}, slog.New(slog.DiscardHandler))
+	registerHTTP(api, services{})
+	return api
 }
 
 func printLines(w io.Writer, lines []string) {
@@ -176,19 +195,9 @@ func printLines(w io.Writer, lines []string) {
 
 // loadConfig reads the settings from the environment and the .env file.
 func loadConfig() (config.Config, error) {
-	dotEnv, err := config.ReadDotEnv(".env")
+	getenv, err := config.Environment(".env")
 	if err != nil {
 		return config.Config{}, err
 	}
-	return config.Load(withFallback(dotEnv))
-}
-
-// withFallback reads the environment first, and fallback only for unset names.
-func withFallback(fallback map[string]string) func(string) string {
-	return func(name string) string {
-		if v, ok := os.LookupEnv(name); ok {
-			return v
-		}
-		return fallback[name]
-	}
+	return config.Load(getenv)
 }

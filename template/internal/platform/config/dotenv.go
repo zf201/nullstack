@@ -8,6 +8,21 @@ import (
 	"strings"
 )
 
+// Environment looks up settings in the environment, and those that are not set
+// there in the file at path, which may be missing.
+func Environment(path string) (getenv func(string) string, err error) {
+	file, err := ReadDotEnv(path)
+	if err != nil {
+		return nil, err
+	}
+	return func(name string) string {
+		if v, ok := os.LookupEnv(name); ok {
+			return v
+		}
+		return file[name]
+	}, nil
+}
+
 // ReadDotEnv reads NAME=value lines from path. A missing file gives an empty map.
 // Values may be quoted. There are no inline comments, since URLs can contain "#".
 func ReadDotEnv(path string) (map[string]string, error) {

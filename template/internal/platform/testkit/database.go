@@ -27,6 +27,8 @@ const (
 	// Only databases with these prefixes are ever dropped.
 	testPrefix     = "app_test_"
 	templatePrefix = "app_template_"
+	// unfinishedSuffix marks a template that is still being made.
+	unfinishedSuffix = "_new"
 
 	// defaultServerURL is the database of compose.yaml.
 	defaultServerURL = "postgres://app:app@127.0.0.1:55432/app?sslmode=disable"
@@ -42,7 +44,7 @@ func Database(t testing.TB) *pgxpool.Pool {
 	lock(t, conn)
 	name := testName()
 	// Migrating is slow, so it is done once, and each test copies the result.
-	create(t, conn, name, " TEMPLATE "+template(t, conn))
+	create(t, name, " TEMPLATE "+template(t, conn))
 
 	pool, err := db.Open(context.Background(), at(t, name))
 	if err != nil {
@@ -56,17 +58,20 @@ func Database(t testing.TB) *pgxpool.Pool {
 // is dropped after the test.
 func EmptyDatabase(t testing.TB) string {
 	t.Helper()
-	conn := dial(t)
-	defer conn.Close(context.Background())
 	name := testName()
-	create(t, conn, name, "")
+	create(t, name, "")
 	return at(t, name)
 }
 
-func create(t testing.TB, conn *pgx.Conn, name, options string) {
+// create keeps a connection until the database is dropped. Its lock tells
+// DropLeftovers that the test still runs.
+func create(t testing.TB, name, options string) {
 	t.Helper()
+	conn := dial(t)
+	t.Cleanup(func() { conn.Close(context.Background()) })
+	execute(t, conn, "SELECT pg_advisory_lock($1)", useLock(name))
 	execute(t, conn, "CREATE DATABASE "+name+options)
-	t.Cleanup(func() { drop(t, name) })
+	t.Cleanup(func() { execute(t, conn, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)") })
 }
 
 func testName() string {
@@ -88,7 +93,7 @@ func template(t testing.TB, conn *pgx.Conn) string {
 	}
 
 	// It gets its name only when complete, so a killed run leaves no half-made template.
-	unfinished := name + "_new"
+	unfinished := name + unfinishedSuffix
 	execute(t, conn, "DROP DATABASE IF EXISTS "+unfinished+" WITH (FORCE)")
 	execute(t, conn, "CREATE DATABASE "+unfinished)
 	if _, err := db.Migrate(context.Background(), at(t, unfinished), log.New(io.Discard)); err != nil {
@@ -142,13 +147,6 @@ func dropOldTemplates(t testing.TB, conn *pgx.Conn, keep ...string) {
 	}
 }
 
-func drop(t testing.TB, name string) {
-	t.Helper()
-	conn := dial(t)
-	defer conn.Close(context.Background())
-	execute(t, conn, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-}
-
 // lock keeps other test processes out until conn is closed.
 func lock(t testing.TB, conn *pgx.Conn) {
 	t.Helper()
@@ -165,14 +163,16 @@ func execute(t testing.TB, conn *pgx.Conn, sql string, args ...any) {
 // dial connects to the database from which the others are created and dropped.
 func dial(t testing.TB) *pgx.Conn {
 	t.Helper()
-	conn, err := pgx.Connect(context.Background(), serverURL())
+	conn, err := pgx.Connect(context.Background(), ServerURL())
 	if err != nil {
 		t.Fatalf("cannot reach the test database, run: null db up (%v)", err)
 	}
 	return conn
 }
 
-func serverURL() string {
+// ServerURL is where the test databases are made: TEST_DATABASE_URL, or the database
+// of compose.yaml.
+func ServerURL() string {
 	if v := os.Getenv("TEST_DATABASE_URL"); v != "" {
 		return v
 	}
@@ -182,7 +182,7 @@ func serverURL() string {
 // at returns the server's address with another database name.
 func at(t testing.TB, name string) string {
 	t.Helper()
-	u, err := url.Parse(serverURL())
+	u, err := url.Parse(ServerURL())
 	if err != nil {
 		t.Fatal("TEST_DATABASE_URL is not a valid URL") // the error would show the password
 	}
