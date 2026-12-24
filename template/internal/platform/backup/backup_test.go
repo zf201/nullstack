@@ -2,11 +2,15 @@ package backup_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +37,7 @@ func newKey(t *testing.T) *age.HybridIdentity {
 func newMaker(t *testing.T, url, pgDump string) (*backup.Maker, *testkit.Storage, *age.HybridIdentity) {
 	t.Helper()
 	storage, key := testkit.NewStorage(t), newKey(t)
-	config := backup.Config{Storage: storage.Config, PublicKey: key.Recipient().String(), PGDump: pgDump, AlertEmail: "ana@example.com"}
+	config := backup.Config{Storage: storage.Config, Host: "app.example.com", PublicKey: key.Recipient().String(), PGDump: pgDump, AlertEmail: "ana@example.com"}
 	return backup.New(config, url, "v1.2.3+dirty"), storage, key
 }
 
@@ -171,11 +175,11 @@ func TestFailedDumpIsNoBackup(t *testing.T) {
 		"writes nothing":    {script("exit 0"), server, nil, "did not write a backup"},
 		"writes other text": {script("echo hello"), server, nil, "did not write a backup"},
 		"no database":       {script(good), "postgres://app:s3cret@127.0.0.1:1/app", nil, "cannot reach the database"},
-		"storage refuses":   {script(good), server, answer("PUT", http.StatusForbidden, ""), "403 Forbidden, AccessDenied"},
+		"storage refuses":   {script(good), server, answer("PUT", http.StatusForbidden), "403 Forbidden, AccessDenied"},
 		"storage refuses it halfway while pg_dump is silent": {
-			script(long + "; exec sleep 60"), server, answer("PUT", http.StatusForbidden, ""), "403 Forbidden, AccessDenied"},
-		"it is not there afterwards":     {script(good), server, answer("HEAD", http.StatusNotFound, ""), "404 Not Found"},
-		"it has another size afterwards": {script(good), server, answer("HEAD", http.StatusOK, "7"), "the storage has 7 bytes"},
+			script(long + "; exec sleep 60"), server, answer("PUT", http.StatusForbidden), "403 Forbidden, AccessDenied"},
+		"it is not there afterwards":     {script(good), server, list("<ListBucketResult/>"), "does not have daily/"},
+		"it has another size afterwards": {script(good), server, list(""), "the storage has 7 bytes"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			maker, storage, _ := newMaker(t, c.url, c.setting(t))
@@ -208,26 +212,34 @@ func old(t *testing.T) string {
 	return path
 }
 
-// answer refuses the requests with a method, or answers them with a size.
-func answer(method string, status int, size string) func(http.ResponseWriter, *http.Request) bool {
+// answer refuses the requests with a method.
+func answer(method string, status int) func(http.ResponseWriter, *http.Request) bool {
 	return func(w http.ResponseWriter, r *http.Request) bool {
-		if r.Method != method {
-			return false
+		if r.Method == method {
+			testkit.StorageError(w, status, "AccessDenied")
 		}
-		if size != "" {
-			w.Header().Set("Content-Length", size)
-			return true
-		}
-		testkit.StorageError(w, status, "AccessDenied")
-		return true
+		return r.Method == method
 	}
 }
 
-// Other users of the server see the arguments of each program.
-func TestPasswordIsNoArgument(t *testing.T) {
-	t.Parallel()
+// list answers what there is, or without a content that each file has 7 bytes.
+func list(content string) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == "GET" {
+			fmt.Fprint(w, cmp.Or(content, "<ListBucketResult><Contents><Key>"+r.URL.Query().Get("prefix")+"</Key><Size>7</Size></Contents></ListBucketResult>"))
+		}
+		return r.Method == "GET"
+	}
+}
+
+// Other users of the server see the arguments of each program. Its environment they do
+// not see, but no other secret belongs there.
+func TestWhatPGDumpIsTold(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "seen")
-	maker, _, _ := newMaker(t, testkit.ServerURL(), fake(t, `echo "$@" > `+seen+`; echo "$PGPASSWORD" >> `+seen+"; "+good))
+	t.Setenv("APP_KEY", "s3cret-of-the-app")
+	t.Setenv("LC_ALL", "C")
+	t.Setenv("PGSSLMODE", "disable")
+	maker, _, _ := newMaker(t, testkit.ServerURL(), fake(t, `echo "$@" > `+seen+`; env >> `+seen+"; "+good))
 	if _, err := maker.Make(t.Context(), backup.Daily); err != nil {
 		t.Fatal(err)
 	}
@@ -235,9 +247,17 @@ func TestPasswordIsNoArgument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	arguments, password, _ := strings.Cut(string(content), "\n")
-	if strings.Contains(arguments, "postgres://") || strings.Contains(arguments, "password=") || password == "\n" {
-		t.Errorf("arguments = %s, and the password in the environment is %q", arguments, password)
+	arguments, env, _ := strings.Cut(string(content), "\n")
+	if strings.Contains(arguments, "postgres://") || strings.Contains(arguments, "password=") {
+		t.Errorf("arguments = %s", arguments)
+	}
+	for _, name := range []string{"PGPASSWORD=", "PGHOST=", "PATH=", "HOME=", "LC_ALL=C", "PGSSLMODE=disable"} {
+		if !strings.Contains(env, name) {
+			t.Errorf("the environment has no %s", name)
+		}
+	}
+	if strings.Contains(env, "s3cret-of-the-app") {
+		t.Error("pg_dump gets a secret of the app")
 	}
 }
 
@@ -247,25 +267,54 @@ func TestListAndNewest(t *testing.T) {
 	if b, err := maker.Newest(t.Context()); err != nil || b.Name != "" {
 		t.Errorf("Newest = %+v, %v; want none", b, err)
 	}
+	const app = settings.BackupName + "-app.example.com-"
 	for _, name := range []string{
-		"daily/shop-20270130T030000Z-v1.4.0.dump.age", "weekly/shop-20270131T030000Z-v1.4.0-2-gab12.dump.age",
-		"other/shop-20270129T101500Z-dev.dump.age", "daily/notes.txt", "daily/shop-20279999T030000Z-v1.dump.age", "else/shop-20280131T030000Z-v1.dump.age",
+		"daily/" + app + "20270130T030000Z-v1.4.0.dump.age", "weekly/" + app + "20270131T030000Z-v1.4.0-2-gab12.dump.age",
+		"other/" + app + "20270129T101500Z-dev.dump.age", "daily/notes.txt", "daily/" + app + "20279999T030000Z-v1.dump.age", "else/" + app + "20280131T030000Z-v1.dump.age",
+		"daily/another-app.example.com-20270301T030000Z-v1.dump.age",
 	} {
 		storage.Save(name, []byte("content"))
 	}
-	storage.Save("daily/shop-20270201T030000Z-v1.4.0.dump.age", nil) // empty, so it is no good
-	all, err := backup.List(t.Context(), maker.Storage())
-	var names []string
-	for _, b := range all {
-		names = append(names, b.Name)
+	storage.Save("daily/"+app+"20270201T030000Z-v1.4.0.dump.age", nil) // empty, so it is no good
+	names := func() (names []string) {
+		t.Helper()
+		all, err := backup.List(t.Context(), maker.Storage())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range all {
+			names = append(names, b.Name)
+		}
+		return names
 	}
-	want := []string{"weekly/shop-20270131T030000Z-v1.4.0-2-gab12.dump.age", "daily/shop-20270130T030000Z-v1.4.0.dump.age", "other/shop-20270129T101500Z-dev.dump.age"}
-	if err != nil || !slices.Equal(names, want) {
-		t.Fatalf("List = %q, %v; want %q", names, err, want)
+	want := []string{"weekly/" + app + "20270131T030000Z-v1.4.0-2-gab12.dump.age", "daily/" + app + "20270130T030000Z-v1.4.0.dump.age", "other/" + app + "20270129T101500Z-dev.dump.age"}
+	if got := names(); !slices.Equal(got, want) {
+		t.Fatalf("List = %q, want %q", got, want)
 	}
-	newest := backup.Backup{Name: want[0], Made: time.Date(2027, 1, 31, 3, 0, 0, 0, time.UTC), Version: "v1.4.0-2-gab12", Size: 7}
+
+	// One of a test server with the same settings must not hide that this app's are old.
+	const staging = "daily/" + settings.BackupName + "-staging.example.com-20270215T030000Z-v1.dump.age"
+	storage.Save(staging, []byte("content"))
+	if got := names(); len(got) != 4 || got[0] != staging {
+		t.Errorf("List = %q, want also the one of the test server", got)
+	}
+	newest := backup.Backup{Name: want[0], Host: "app.example.com", Made: time.Date(2027, 1, 31, 3, 0, 0, 0, time.UTC), Version: "v1.4.0-2-gab12", Size: 7}
 	if got, err := maker.Newest(t.Context()); err != nil || got != newest {
 		t.Errorf("Newest = %+v, %v; want %+v", got, err, newest)
+	}
+}
+
+func TestBackupThatTakesTooLong(t *testing.T) {
+	t.Parallel()
+	maker, storage, _ := newMaker(t, testkit.ServerURL(), fake(t, long+"; exec sleep 60"))
+	maker.SetTimeout(500 * time.Millisecond)
+	start := time.Now()
+	_, err := maker.Make(t.Context(), backup.Daily)
+	if err == nil || !strings.Contains(err.Error(), "took longer than 500ms") || time.Since(start) > 5*time.Second {
+		t.Errorf("Make = %v after %v, want that it took too long", err, time.Since(start))
+	}
+	if storage.Files() != nil || storage.Unfinished() != 0 {
+		t.Errorf("left %q and %d uploads", storage.Files(), storage.Unfinished())
 	}
 }
 
@@ -335,5 +384,52 @@ func TestTablesWithSecretsHaveNoRows(t *testing.T) {
 	}
 	for _, table := range tables {
 		t.Errorf("%s seems to hold secrets, and its rows are in the backups: add it to settings.BackupWithoutRows", table)
+	}
+}
+
+// The end of a dump waits in pg_dump's output while the storage takes the part before it,
+// long after pg_dump itself has ended.
+func TestSlowUploadLosesNoEndOfTheDump(t *testing.T) {
+	t.Parallel()
+	maker, storage, _ := newMaker(t, testkit.ServerURL(), fake(t, "printf PGDMP; head -c 8420000 /dev/zero"))
+	storage.Before = func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Query().Get("partNumber") == "1" {
+			time.Sleep(1500 * time.Millisecond)
+		}
+		return false
+	}
+	b, err := maker.Make(t.Context(), backup.Daily)
+	if err != nil || b.Size < 8420000 {
+		t.Errorf("Make = %+v, %v; want all of the dump", b, err)
+	}
+}
+
+// pg_restore may end before it has read all, and the rest has to be right too.
+func TestRestoreReadsTheWholeFile(t *testing.T) {
+	t.Parallel()
+	maker, storage, key := newMaker(t, testkit.ServerURL(), fake(t, "printf PGDMP; head -c 3000000 /dev/zero"))
+	b, err := maker.Make(t.Context(), backup.Daily)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := storage.File(b.Name)
+	restore := func() error {
+		return backup.Restore(t.Context(), maker.Storage(), b.Name, []age.Identity{key}, exec.CommandContext(t.Context(), "head", "-c", "100"))
+	}
+	storage.Before = func(w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("Content-Length", strconv.Itoa(len(whole)))
+		_, _ = w.Write(whole[:70000])
+		w.(http.Flusher).Flush()
+		time.Sleep(1500 * time.Millisecond) // the network is slow
+		_, _ = w.Write(whole[70000:])
+		return true
+	}
+	if err := restore(); err != nil {
+		t.Errorf("Restore = %v, want no error", err)
+	}
+	storage.Before = nil
+	storage.Save(b.Name, whole[:len(whole)-1])
+	if err := restore(); err == nil || !strings.Contains(err.Error(), "is damaged") {
+		t.Errorf("Restore of a file without its end = %v, want that it is damaged", err)
 	}
 }

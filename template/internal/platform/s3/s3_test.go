@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"slices"
@@ -172,7 +173,7 @@ func TestBusyStorageIsAskedAgain(t *testing.T) {
 func TestListAndGet(t *testing.T) {
 	storage := testkit.NewStorage(t)
 	client := newClient(storage.Config)
-	for _, name := range []string{"a/1", "a/2", "a/3", "a/4", "a/5", "b/1"} {
+	for _, name := range []string{"a/1", "a/2", "a/3", "a/4", "a/5", "b/1", "b/1.more"} {
 		storage.Save(name, []byte(name))
 	}
 	list, err := client.List(t.Context(), "a/")
@@ -194,8 +195,8 @@ func TestListAndGet(t *testing.T) {
 	if got, err := io.ReadAll(r); string(got) != "b/1" || err != nil {
 		t.Errorf("Get = %q, %v", got, err)
 	}
-	if _, err := client.Size(t.Context(), "nope"); err == nil || !strings.Contains(err.Error(), "404 Not Found") {
-		t.Errorf("Size of nothing = %v, want 404", err)
+	if _, err := client.Size(t.Context(), "nope"); err == nil || !strings.Contains(err.Error(), "does not have nope") {
+		t.Errorf("Size of nothing = %v, want that it is not there", err)
 	}
 	if _, err := client.Get(t.Context(), "nope"); err == nil || !strings.Contains(err.Error(), "NoSuchKey") {
 		t.Errorf("Get of nothing = %v, want NoSuchKey", err)
@@ -225,12 +226,107 @@ func TestRules(t *testing.T) {
 	if rules, err := client.Rules(t.Context()); err != nil || rules != nil {
 		t.Errorf("Rules = %v, %v; want none", rules, err)
 	}
-	want := []s3.Rule{{ID: "x", Prefix: "x/", Days: 7}, {ID: "y", Prefix: "y/", Days: 70}}
+	want := []s3.Rule{{ID: "x", Prefix: "x/", Days: 7}, {ID: "y", Prefix: "y/", Days: 70, Replaced: 5}}
 	if err := client.SetRules(t.Context(), want); err != nil {
 		t.Fatal(err)
 	}
 	if rules, err := client.Rules(t.Context()); err != nil || !slices.Equal(rules, want) {
 		t.Errorf("Rules = %v, %v; want %v", rules, err, want)
+	}
+}
+
+// What an upload leaves that was cut off costs money, and no list shows it.
+func TestRulesRemoveUnfinishedUploads(t *testing.T) {
+	storage := testkit.NewStorage(t)
+	if err := newClient(storage.Config).SetRules(t.Context(), []s3.Rule{{ID: "x", Prefix: "x/", Days: 7}, {ID: "y", Prefix: "y/", Days: 7}}); err != nil {
+		t.Fatal(err)
+	}
+	const abort = "<AbortIncompleteMultipartUpload><DaysAfterInitiation>2</DaysAfterInitiation></AbortIncompleteMultipartUpload>"
+	if got := storage.Setting("lifecycle"); strings.Count(got, abort) != 2 || strings.Contains(got, "Noncurrent") {
+		t.Errorf("rules = %s, want %s in each", got, abort)
+	}
+}
+
+func TestKeepsVersions(t *testing.T) {
+	storage := testkit.NewStorage(t)
+	for content, want := range map[string]bool{
+		"<VersioningConfiguration/>": false,
+		"<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>": true,
+	} {
+		storage.SetSetting("versioning", content)
+		if got, err := newClient(storage.Config).KeepsVersions(t.Context()); err != nil || got != want {
+			t.Errorf("KeepsVersions = %t, %v for %s", got, err, content)
+		}
+	}
+}
+
+func TestFileWithTooManyParts(t *testing.T) {
+	storage := testkit.NewStorage(t)
+	client := newClient(storage.Config)
+	s3.LimitParts(client, 3)
+	if _, err := client.Put(t.Context(), "fits", bytes.NewReader(content(3*partSize))); err != nil {
+		t.Error(err)
+	}
+	_, err := client.Put(t.Context(), "file", bytes.NewReader(content(3*partSize+1)))
+	if err == nil || !strings.Contains(err.Error(), "larger than 3 parts") || len(storage.Files()) != 1 || storage.Unfinished() != 0 {
+		t.Errorf("Put = %v, and the storage has %q and %d uploads", err, storage.Files(), storage.Unfinished())
+	}
+}
+
+// The storage completes an upload, but its answer is lost, so it is asked again and
+// knows of no such upload.
+func TestAnswerToTheLastRequestIsLost(t *testing.T) {
+	storage := testkit.NewStorage(t)
+	storage.Before = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != "POST" || !matches(r, "uploadId") || storage.Files() != nil {
+			return false
+		}
+		before := storage.Before
+		storage.Before = nil
+		storage.ServeHTTP(httptest.NewRecorder(), r)
+		storage.Before = before
+		panic(http.ErrAbortHandler)
+	}
+	want := content(2*partSize + 1)
+	if n, err := newClient(storage.Config).Put(t.Context(), "file", bytes.NewReader(want)); err != nil || n != int64(len(want)) || !bytes.Equal(storage.File("file"), want) {
+		t.Errorf("Put = %d, %v; want no error, because the file is there", n, err)
+	}
+	// Without the file, it is one.
+	storage = testkit.NewStorage(t)
+	storage.Before = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == "POST" && matches(r, "uploadId") {
+			testkit.StorageError(w, http.StatusNotFound, "NoSuchUpload")
+			return true
+		}
+		return false
+	}
+	if _, err := newClient(storage.Config).Put(t.Context(), "file", bytes.NewReader(want)); err == nil || !strings.Contains(err.Error(), "NoSuchUpload") {
+		t.Errorf("Put = %v, want NoSuchUpload", err)
+	}
+}
+
+func TestGetGivesUpOnASilentStorage(t *testing.T) {
+	storage := testkit.NewStorage(t)
+	storage.Before = func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/half") {
+			_, _ = w.Write([]byte("half"))
+			w.(http.Flusher).Flush()
+		}
+		<-r.Context().Done()
+		return true
+	}
+	client := newClient(storage.Config)
+	if _, err := client.Get(t.Context(), "nothing"); err == nil || !strings.Contains(err.Error(), "sent nothing for") {
+		t.Errorf("Get = %v, want that nothing came", err)
+	}
+	r, err := client.Get(t.Context(), "half")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	time.Sleep(300 * time.Millisecond) // the reader may take its time
+	if got, err := io.ReadAll(r); string(got) != "half" || err == nil || !strings.Contains(err.Error(), "sent nothing for") {
+		t.Errorf("reading = %q, %v; want that no more came", got, err)
 	}
 }
 
@@ -248,7 +344,7 @@ func TestVirtualHostAddress(t *testing.T) {
 		c.Endpoint = endpoint
 		client := newClient(c)
 		s3.DialAlways(client, u.Host)
-		_, _ = client.Size(t.Context(), "a/b")
+		_, _ = client.Get(t.Context(), "a/b")
 	}
 	want := []string{"localhost.localhost:" + u.Port() + "/a/b", "127.0.0.1:" + u.Port() + "/localhost/a/b"}
 	if !slices.Equal(hosts, want) {
@@ -315,7 +411,7 @@ func TestRealServer(t *testing.T) {
 	if _, err := client.Size(t.Context(), "test/broken"); err == nil {
 		t.Error("a file that was cut off is there")
 	}
-	want := []s3.Rule{{ID: "x", Prefix: "x/", Days: 7}, {ID: "y", Prefix: "y/", Days: 70}}
+	want := []s3.Rule{{ID: "x", Prefix: "x/", Days: 7}, {ID: "y", Prefix: "y/", Days: 70, Replaced: 5}}
 	if err := client.SetRules(t.Context(), want); err != nil {
 		t.Fatal(err)
 	}

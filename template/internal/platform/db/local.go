@@ -102,69 +102,107 @@ func Describe(address string) string {
 // Recreate drops the local database at address, with everything in it, and
 // creates it again without tables. Clients that are connected to it are cut off.
 func Recreate(ctx context.Context, address string) error {
-	return onServerOf(ctx, address, func(name string) []string { return []string{dropDatabase + name + force, "CREATE DATABASE " + name} })
+	conn, local, err := connectToServer(ctx, address)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(context.WithoutCancel(ctx))
+	name := pgx.Identifier{local.Name}.Sanitize()
+	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
+		return err
+	}
+	_, err = conn.Exec(ctx, "CREATE DATABASE "+name)
+	return err
 }
 
-// Drop drops the local database at address, if it exists, with everything in it.
-func Drop(ctx context.Context, address string) error {
-	return onServerOf(ctx, address, func(name string) []string { return []string{dropDatabase + name + force} })
+// Drop drops the database name on the server of the local address, with everything in
+// it. That it does not exist is no error.
+func Drop(ctx context.Context, address, name string) error {
+	conn, _, err := connectToServer(ctx, address)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(context.WithoutCancel(ctx))
+	_, err = conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
+	return err
 }
 
-// Replace drops the local database at address, if it exists, and gives its name to the
-// database by of the same server.
-func Replace(ctx context.Context, address, by string) error {
-	by = pgx.Identifier{by}.Sanitize()
-	return onServerOf(ctx, address, func(name string) []string {
-		return []string{dropDatabase + name + force, "ALTER DATABASE " + by + " RENAME TO " + name}
-	})
-}
-
-const dropDatabase, force = "DROP DATABASE IF EXISTS ", " WITH (FORCE)"
-
-// Named returns the address of another database of the same server.
-func Named(address, name string) (string, error) {
-	if err := CheckAddress(address); err != nil {
+// CreateLimited creates the database name on the server of the local address, for
+// content that may have been made to do harm, and returns its address. The user in that
+// is no superuser, who could run programs on the server and read its files. It can
+// change nothing outside this database, and has the password of the user in address.
+func CreateLimited(ctx context.Context, address, name string) (limited string, err error) {
+	conn, local, err := connectToServer(ctx, address)
+	if err != nil {
 		return "", err
 	}
+	defer conn.Close(context.WithoutCancel(ctx))
+	isSuperuser := func(user string) (is bool, err error) {
+		err = conn.QueryRow(ctx, "SELECT rolsuper FROM pg_roles WHERE rolname = $1", user).Scan(&is)
+		return is, err
+	}
+
+	user := local.User
+	is, err := isSuperuser(user)
+	if err != nil {
+		return "", err
+	}
+	if is {
+		user = user[:min(len(user), 40)] + "_restored"
+		var create string // the server puts the values into quotes, which this statement cannot have as parameters
+		if err := conn.QueryRow(ctx, "SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', $1::text, $2::text)", user, local.Password).Scan(&create); err != nil {
+			return "", err
+		}
+		if _, err := conn.Exec(ctx, create); err != nil {
+			// It is there from the last time, or somebody else makes it right now.
+			if is, lookErr := isSuperuser(user); lookErr != nil {
+				return "", err
+			} else if is {
+				return "", fmt.Errorf("the database user %s is a superuser, but it is for content that is not to be trusted", user)
+			}
+		}
+	}
+	if _, err := conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER "+pgx.Identifier{user}.Sanitize()); err != nil {
+		return "", err
+	}
+	return replaceNames(address, user, local.Password, name)
+}
+
+// replaceNames returns the address with another user and database.
+func replaceNames(address, user, password, name string) (string, error) {
 	u, err := url.Parse(address)
 	if err != nil {
 		return "", errInvalidURL
 	}
 	options := slices.DeleteFunc(strings.Split(u.RawQuery, "&"), func(option string) bool {
-		return strings.HasPrefix(option, "dbname=") || strings.HasPrefix(option, "database=") // which win over the path
+		key, _, _ := strings.Cut(option, "=")
+		return slices.Contains([]string{"user", "dbname", "database"}, key) // which win over what comes before them
 	})
+	u.User = url.UserPassword(user, password)
 	u.Path, u.RawPath, u.RawQuery = "/"+name, "", strings.Join(options, "&")
 	return u.String(), nil
 }
 
-// onServerOf runs statements about the local database at address, whose name they
-// get in quotes.
-func onServerOf(ctx context.Context, address string, statements func(name string) []string) error {
+// connectToServer connects to the server of the local database at address, but not to
+// that database, which Postgres could not drop then.
+func connectToServer(ctx context.Context, address string) (*pgx.Conn, Local, error) {
 	local, err := ParseLocal(address)
 	if err != nil {
-		return err
+		return nil, local, err
 	}
-	// Postgres cannot drop the database one is connected to.
 	const maintenance = "postgres"
 	if local.Name == maintenance {
-		return errors.New("the database address must name the app's own database, not " + maintenance)
+		return nil, local, errors.New("the database address must name the app's own database, not " + maintenance)
 	}
 	config, err := pgx.ParseConfig(address)
 	if err != nil {
-		return errInvalidURL
+		return nil, local, errInvalidURL
 	}
 	config.Database = maintenance
 	config.ConnectTimeout = settings.DatabaseConnectTimeout
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
-		return fmt.Errorf("cannot reach the database: %w", err)
+		return nil, local, fmt.Errorf("cannot reach the database: %w", err)
 	}
-	defer conn.Close(context.WithoutCancel(ctx))
-
-	for _, sql := range statements(pgx.Identifier{local.Name}.Sanitize()) {
-		if _, err := conn.Exec(ctx, sql); err != nil {
-			return err
-		}
-	}
-	return nil
+	return conn, local, nil
 }

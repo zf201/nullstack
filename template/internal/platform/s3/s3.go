@@ -4,6 +4,7 @@ package s3
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -61,6 +62,7 @@ type Client struct {
 	base     string // the address of the bucket, without a / at the end
 	http     *http.Client
 	partSize int
+	maxParts int           // the protocol allows no more than 10,000
 	timeout  time.Duration // of one attempt at a request
 	pauses   []time.Duration
 }
@@ -72,7 +74,7 @@ func New(c Config) *Client {
 		base += "/" + c.Bucket
 	}
 	return &Client{
-		config: c, base: base, partSize: settings.StoragePartSize, timeout: settings.StorageTimeout,
+		config: c, base: base, partSize: settings.StoragePartSize, maxParts: 10_000, timeout: settings.StorageTimeout,
 		pauses: []time.Duration{time.Second, 5 * time.Second},
 		// The signature holds for one address only, so following would not work.
 		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
@@ -123,7 +125,11 @@ func (c *Client) Put(ctx context.Context, key string, r io.Reader) (size int64, 
 	id := url.Values{"uploadId": {upload.ID}}
 	defer func() {
 		if err != nil { // also when ctx has ended
-			end, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.StorageAbortTimeout)
+			limit := settings.StorageAbortTimeout
+			if errors.Is(ctx.Err(), context.Canceled) {
+				limit = settings.StorageStopTimeout
+			}
+			end, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 			defer cancel()
 			_, _, _ = c.call(end, "DELETE", key, id, nil) // or else the rules of the bucket remove the parts
 		}
@@ -139,8 +145,8 @@ func (c *Client) Put(ctx context.Context, key string, r io.Reader) (size int64, 
 	}
 	for {
 		number := len(parts.Part) + 1
-		if number > maxParts {
-			return 0, fmt.Errorf("the file is larger than %d parts of settings.StoragePartSize", maxParts)
+		if number > c.maxParts {
+			return 0, fmt.Errorf("the file is larger than %d parts of settings.StoragePartSize", c.maxParts)
 		}
 		query := url.Values{"uploadId": {upload.ID}, "partNumber": {strconv.Itoa(number)}}
 		_, header, err := c.call(ctx, "PUT", key, query, part[:n])
@@ -164,10 +170,14 @@ func (c *Client) Put(ctx context.Context, key string, r io.Reader) (size int64, 
 		return 0, err
 	}
 	_, _, err = c.call(ctx, "POST", key, id, list)
+	if e, ok := errors.AsType[*Error](err); ok && e.Code == "NoSuchUpload" {
+		// The attempt before this one did it, but its answer was lost.
+		if saved, sizeErr := c.Size(ctx, key); sizeErr == nil && saved == size {
+			return size, nil
+		}
+	}
 	return size, err
 }
-
-const maxParts = 10_000 // the protocol allows no more
 
 // fill reads until the part is full or r ends. Unlike io.ReadFull it does not take
 // an io.ErrUnexpectedEOF of r, whose source was cut off, for the end.
@@ -183,22 +193,57 @@ func fill(r io.Reader, part []byte) (n int, last bool, err error) {
 	return n, false, err
 }
 
-// Get opens the file under key. Its end is io.EOF only if all of it was read.
+// Get opens the file under key. Its end is io.EOF only if all of it was read. It may
+// take long, but reading fails if nothing comes for a while.
 func (c *Client) Get(ctx context.Context, key string) (io.ReadCloser, error) {
-	res, err := c.send(ctx, "GET", key, nil, nil)
+	ctx, cancel := context.WithCancelCause(ctx)
+	silence := time.AfterFunc(c.timeout, func() { cancel(fmt.Errorf("the storage sent nothing for %v", c.timeout)) })
+	res, err := c.send(ctx, "GET", key, nil, nil) //nolint:bodyclose // download.Close does
+	silence.Stop()
 	if err != nil {
+		err = cmp.Or(context.Cause(ctx), err)
+		cancel(nil)
 		return nil, err
 	}
-	return res.Body, nil
+	return &download{ctx, cancel, res.Body, silence, c.timeout}, nil
 }
 
-// Size returns the size of the file under key.
+type download struct {
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
+	body    io.ReadCloser
+	silence *time.Timer // runs only while Read waits: what the reader does may take long
+	timeout time.Duration
+}
+
+func (d *download) Read(p []byte) (int, error) {
+	d.silence.Reset(d.timeout)
+	n, err := d.body.Read(p)
+	d.silence.Stop()
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = cmp.Or(context.Cause(d.ctx), err)
+	}
+	return n, err
+}
+
+func (d *download) Close() error {
+	d.cancel(nil)
+	return d.body.Close()
+}
+
+// Size returns the size of the file under key. It asks for a list, because HEAD needs
+// the right to read the file, which the app does not have.
 func (c *Client) Size(ctx context.Context, key string) (int64, error) {
-	_, header, err := c.call(ctx, "HEAD", key, nil, nil)
+	found, err := c.List(ctx, key)
 	if err != nil {
 		return 0, err
 	}
-	return strconv.ParseInt(header.Get("Content-Length"), 10, 64)
+	for _, o := range found {
+		if o.Key == key {
+			return o.Size, nil
+		}
+	}
+	return 0, fmt.Errorf("the storage does not have %s", key)
 }
 
 // Object is a file in a list.

@@ -52,9 +52,18 @@ func Restore(ctx context.Context, storage *s3.Client, name string, keys []age.Id
 
 	source := &failingReader{r: plain}
 	said := &tail{}
-	cmd.Stdin, cmd.Stderr = source, said
+	cmd.Stderr = said
 	cmd.WaitDelay = time.Second
-	if err = cmd.Run(); err == nil {
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("pg_restore failed: %w", err)
+	}
+	_, _ = io.Copy(stdin, source) // ends early if pg_restore does; source keeps its own error
+	stdin.Close()
+	if err = cmd.Wait(); err == nil {
 		_, _ = io.Copy(io.Discard, source) // what pg_restore did not need has to be right too
 	}
 	switch {
@@ -71,9 +80,10 @@ func Restore(ctx context.Context, storage *s3.Client, name string, keys []age.Id
 	return nil
 }
 
-// RestoreCommand returns the command for Restore into the local database at url. It is
-// the pg_restore in PATH if that has the version of the server: a newer one can write
-// SQL that the server does not know. Otherwise it is the one in the server's container.
+// RestoreCommand returns the command for Restore into the local database at url: the
+// pg_restore in the server's container, where a file made to harm it can do the least.
+// Without a container it is the one in PATH, if that has the version of the server: a
+// newer one can write SQL that the server does not know.
 func RestoreCommand(ctx context.Context, url string) (*exec.Cmd, error) {
 	local, err := db.ParseLocal(url)
 	if err != nil {
@@ -84,6 +94,11 @@ func RestoreCommand(ctx context.Context, url string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	args := []string{"--single-transaction", "--no-owner", "--no-privileges", "--dbname=" + local.Name}
+	id, notFound := local.Container(ctx)
+	if notFound == nil {
+		args = append([]string{"exec", "--interactive", id, "pg_restore", "--username=" + local.User}, args...)
+		return exec.CommandContext(ctx, "docker", args...), nil
+	}
 	if path, err := exec.LookPath("pg_restore"); err == nil {
 		if version, err := ProgramVersion(ctx, path); err == nil && db.Major(version) == db.Major(server) {
 			cmd := exec.CommandContext(ctx, path, append(args, "--no-password")...)
@@ -91,12 +106,7 @@ func RestoreCommand(ctx context.Context, url string) (*exec.Cmd, error) {
 			return cmd, err
 		}
 	}
-	id, err := local.Container(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("restoring needs the pg_restore of Postgres %d in PATH, or a database in Docker: %w", db.Major(server), err)
-	}
-	args = append([]string{"exec", "--interactive", id, "pg_restore", "--username=" + local.User}, args...)
-	return exec.CommandContext(ctx, "docker", args...), nil
+	return nil, fmt.Errorf("restoring needs a database in Docker, or the pg_restore of Postgres %d in PATH: %w", db.Major(server), notFound)
 }
 
 // failingReader keeps the error of a source, which a program that reads it does not
@@ -112,6 +122,18 @@ func (f *failingReader) Read(p []byte) (int, error) {
 		f.err = err
 	}
 	return n, err
+}
+
+// DropJobs deletes the jobs in the restored database at url: those that were waiting when
+// the backup was made may be done long ago.
+func DropJobs(ctx context.Context, url string) error {
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	_, err = pool.Exec(ctx, "TRUNCATE river_job")
+	return err
 }
 
 // Table is one that a database has.

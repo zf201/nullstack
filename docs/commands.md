@@ -311,7 +311,7 @@ Lists the backups in the bucket, the newest first, with size and age. It fails i
 
 ### `null backup verify`
 
-Restores the newest backup, or the one that you name, into a database of its own on your computer, lists the tables with their rows, and deletes the database. It fails if the backup cannot be read, is not from this app, or has rows that should not be in it, and also if the newest is older than 48 hours.
+Restores the newest backup, or the one that you name, into a database of its own on your computer, lists the tables with their rows, and deletes the database. It fails if the backup cannot be read, is not from this app, or has rows that should not be in it, and also if the newest is older than 48 hours. It warns if the backup is less than half as large as the one before it, or if the bucket has backups of several servers.
 
 ```sh
 null backup verify
@@ -319,21 +319,21 @@ null backup verify
 
 ### `null backup restore`
 
-Loads a backup into the database of `DATABASE_URL`, which has to be on your computer.
+Loads a backup into a new database, next to the one of `DATABASE_URL`, which has to be on your computer and stays as it is. It prints the name of the new database, how to use it, and how to delete it.
 
 ```sh
-null backup restore daily/shop-20270131T030000Z-v1.4.0.dump.age --into look_inside
+null backup restore daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age
 ```
 
-If the database has tables, you have to type its name first, which only works at a terminal. It is replaced only after the backup is restored completely, so a wrong key or a damaged file changes nothing. Stop `null dev` before you replace its database.
+If anything fails, no database is left. The new one belongs to a user that is no superuser, because [a backup can hold SQL that does harm](backups.md#test-a-restore).
 
 | Flag | Meaning |
 |---|---|
-| `--into <database>` | another database of the same server; it is made if there is none |
+| `--keep-jobs` | keep the jobs that were waiting on the server, such as mails; without it they are deleted, so that an app on this database does not do them again |
 
 ### `null backup rules`
 
-Shows after how many days the bucket deletes backups. It fails if that is not what `internal/settings/settings.go` says.
+Shows after how many days the bucket deletes backups. It fails if that is not what `internal/settings/settings.go` says, or if the bucket keeps versions of its files and no rule removes the old ones.
 
 | Flag | Meaning |
 |---|---|
@@ -376,7 +376,8 @@ Makes a [backup](backups.md) now, into the folder `other/`, and prints its name.
 
 | Flag | Meaning |
 |---|---|
-| `--status` | only show the last good backup and its age; it fails if there is none, or if it is older than 48 hours |
+| `--status` | only show the last good backup of this app at this address, and its age; it fails if there is none, or if it is older than 48 hours |
+| `--test-alarm` | only send a test mail to [`ALERT_EMAIL`](settings.md#alert_email), as a failed backup would |
 
 ### `app job`
 

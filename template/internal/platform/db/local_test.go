@@ -161,3 +161,46 @@ func TestRecreate(t *testing.T) {
 		t.Errorf("the table is gone = %t, %v; want an empty database", gone, err)
 	}
 }
+
+func TestCreateLimited(t *testing.T) {
+	address := testkit.EmptyDatabase(t)
+	local, err := db.ParseLocal(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := local.Name + "_limited"
+	limited, err := db.CreateLimited(t.Context(), address+"&dbname="+local.Name+"&user="+local.User, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(t.Context(), limited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var is bool
+	var in string
+	err = pool.QueryRow(t.Context(), "SELECT rolsuper OR rolcreaterole OR rolcreatedb, current_database() FROM pg_roles WHERE rolname = session_user").Scan(&is, &in)
+	if err != nil || is || in != name {
+		t.Errorf("in %s, may do more than its owner = %t, %v; want %s and no more", in, is, err, name)
+	}
+	pool.Close()
+
+	if _, err := db.CreateLimited(t.Context(), address, name); err == nil {
+		t.Error("a database that is there was taken for a new one")
+	}
+	for range 2 { // the second time there is none
+		if err := db.Drop(t.Context(), address, name); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := db.Open(t.Context(), limited); err == nil {
+		t.Error("the database is still there")
+	}
+	const remote = "postgres://ana:s3cret@db.example.com:5432/shop"
+	if _, err := db.CreateLimited(t.Context(), remote, "x"); err == nil || !strings.Contains(err.Error(), "only works on a local database") {
+		t.Errorf("CreateLimited on another computer = %v, want a refusal", err)
+	}
+	if err := db.Drop(t.Context(), remote, "x"); err == nil || !strings.Contains(err.Error(), "only works on a local database") {
+		t.Errorf("Drop on another computer = %v, want a refusal", err)
+	}
+}

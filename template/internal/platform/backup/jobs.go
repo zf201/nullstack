@@ -20,9 +20,20 @@ import (
 // is too old. The first alone would not do: nothing fails if the app is killed at
 // each attempt, or if somebody empties the bucket.
 func RegisterJobs(j *jobs.Client, m *Maker, sender mail.Sender, l *slog.Logger) {
-	a := alarm{sender: sender, to: m.config.AlertEmail, log: l}
+	a := alarm{sender: sender, to: m.config.AlertEmail, host: m.config.Host, log: l}
 	jobs.Daily(j, settings.BackupTime, &dailyWorker{maker: m, alarm: a, log: l})
 	jobs.Daily(j, settings.BackupCheckTime, &checkWorker{maker: m, alarm: a})
+}
+
+// TestAlarm sends a mail as an alarm does, to try whether one arrives.
+func TestAlarm(ctx context.Context, c Config, sender mail.Sender) error {
+	return sender.Send(ctx, mail.Message{
+		To:      c.AlertEmail,
+		Subject: settings.BackupName + ": a test of the alarm",
+		Text: fmt.Sprintf(`This is only a test. The app %s at %s sends a mail
+like this one when its backups fail.
+`, settings.BackupName, c.Host),
+	})
 }
 
 type dailyJob struct{}
@@ -92,6 +103,7 @@ func (w *checkWorker) Work(ctx context.Context, job *river.Job[checkJob]) error 
 type alarm struct {
 	sender mail.Sender
 	to     string
+	host   string // of the app
 	log    *slog.Logger
 }
 
@@ -112,13 +124,13 @@ func (a alarm) raise(ctx context.Context, what string, reason error) error {
 	return a.sender.Send(ctx, mail.Message{
 		To:      a.to,
 		Subject: settings.BackupName + ": " + what,
-		Text: fmt.Sprintf(`The app %s has a problem with its backups: %s.
+		Text: fmt.Sprintf(`The app %s at %s has a problem with its backups: %s.
 
 %s
 
 Until this is repaired, newer data would be lost with the database. On the
 server, "app backup" makes a backup at once and says what is wrong, and
 "app backup --status" shows the last good one.
-`, settings.BackupName, what, log.MaskEmails(reason.Error())),
+`, settings.BackupName, a.host, what, log.MaskEmails(reason.Error())),
 	})
 }
