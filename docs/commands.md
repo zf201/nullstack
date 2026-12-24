@@ -79,6 +79,16 @@ It finds the `queries.sql` of every module by itself. The settings in `sqlc.yaml
 
 The first run builds the tools, which can take minutes.
 
+### `null make migration`
+
+Starts the next file in `db/migrations`, with the next number and the conventions of the project. It never changes a file that is there.
+
+```sh
+null make migration customer_phone
+```
+
+The new file is not valid SQL until you replace `<table>`, or everything in it. That is on purpose: `null dev` applies a migration as soon as it can, and only once.
+
 ### `null routes`
 
 Lists the operations of the API, and who may call them.
@@ -141,13 +151,26 @@ Starts the database in Docker, unless one already answers at `DATABASE_URL`. It 
 
 Applies the migrations that the database does not have yet. `null dev` does this too.
 
+A migration runs only once. If you edit one that your local database already has, you need [`null db reset`](#null-db-reset).
+
 ### `null db reset`
 
 Deletes the database, creates it again and applies all migrations. **All local data is lost.** It works only on a database on your computer, and says which one it deleted.
 
+Stop `null dev` first. While it runs in the same project, `null db reset` refuses.
+
 | Flag | Meaning |
 |---|---|
 | `--yes` | do not ask first; without a terminal it is required |
+
+If you edit a migration that your local database already has, nothing changes there, and the app may fail. `null db migrate`, `null dev` and `null check` then warn you:
+
+```text
+! migrations       00004_projects.sql changed after it was applied to the local database, which stays as it was
+                   fix: null db reset --yes (deletes all local data); if the migration has been released, undo the edit and add another one
+```
+
+Comments and indentation do not count. To notice an edit, these commands keep the table `null_dev_migrations` in your local database. The app itself never makes it, so there is none on a server.
 
 ### `null db shell`
 
@@ -155,6 +178,15 @@ Opens `psql`, or runs the SQL that it gets:
 
 ```sh
 echo 'SELECT count(*) FROM customers' | null db shell
+```
+
+### `null job run`
+
+Runs a job now, instead of waiting for what usually starts it. Without a kind it lists the kinds. It works only with a database on your computer.
+
+```sh
+null job run
+null job run customers.created
 ```
 
 ## The app itself

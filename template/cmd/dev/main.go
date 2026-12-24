@@ -21,6 +21,7 @@ type command struct {
 	name    string
 	summary string
 	flags   []string
+	takes   string // the one argument that is no flag, if it takes one
 	help    string // more about it, and an example
 	run     func(ctx context.Context, t *tool, args []string) error
 }
@@ -50,6 +51,10 @@ build the web app. It changes no file.
 Run it after changing a migration, a queries.sql or an operation of the API.
 
   null gen`},
+	{group: "Every day", name: "make migration", summary: "start the next file in db/migrations", takes: "<name>", run: makeMigration, help: `
+Gives it the next number, and never changes a file that is there.
+
+  null make migration customer_phone`},
 	{group: "Find out", name: "routes", summary: "list the operations of the API and who may call them", run: routes, help: `
 Prints method, path, operation and access. It needs no database.
 
@@ -74,6 +79,7 @@ Does nothing if a database already answers at DATABASE_URL.
   null db migrate`},
 	{group: "Database, only on this computer", name: "db reset", summary: "delete all data and migrate from the start", flags: []string{"--yes"}, run: dbReset, help: `
 Drops the database that DATABASE_URL names, creates it again and migrates it.
+Stop null dev first.
 
   --yes    do not ask first; required without a terminal
 
@@ -82,6 +88,11 @@ Drops the database that DATABASE_URL names, creates it again and migrates it.
 Uses the psql of the database container if none is installed.
 
   echo 'SELECT count(*) FROM customers' | null db shell`},
+	{group: "Database, only on this computer", name: "job run", summary: "run a job now, or list the kinds of jobs", takes: "<kind>", run: jobRun, help: `
+Without a kind it lists them.
+
+  null job run
+  null job run customers.created`},
 }
 
 // tool is what every command works with. The current folder is the project's root.
@@ -173,9 +184,10 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 	}
 
 	words := 1
-	if args[0] == "db" {
+	family := slices.DeleteFunc(slices.Clone(commands), func(c command) bool { return !strings.HasPrefix(c.name, args[0]+" ") })
+	if len(family) > 0 {
 		if len(args) == 1 {
-			overview(stderr, slices.DeleteFunc(slices.Clone(commands), func(c command) bool { return !strings.HasPrefix(c.name, "db ") }))
+			overview(stderr, family)
 			return 2
 		}
 		words = 2
@@ -188,11 +200,12 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 	}
 	c, args := commands[i], args[words:]
 	if wantsHelp {
-		fmt.Fprintf(stdout, "%s: %s\n%s\n", paint(stdout, bold, "null "+c.name), c.summary, c.help)
+		fmt.Fprintf(stdout, "%s: %s\n%s\n", paint(stdout, bold, strings.TrimSpace("null "+c.name+" "+c.takes)), c.summary, c.help)
 		return 0
 	}
-	for _, arg := range args {
-		if !slices.Contains(c.flags, arg) {
+	for i, arg := range args {
+		takes := c.takes != "" && i == 0 && !strings.HasPrefix(arg, "-")
+		if !takes && !slices.Contains(c.flags, arg) {
 			fmt.Fprintf(stderr, "null %s does not take %q, see: null %s --help\n", c.name, arg, c.name)
 			return 2
 		}
@@ -220,7 +233,7 @@ func overview(w io.Writer, commands []command) {
 			group = c.group
 			fmt.Fprintln(w, paint(w, bold, group))
 		}
-		fmt.Fprintf(w, "  %-11s %s\n", c.name, c.summary)
+		fmt.Fprintf(w, "  %-22s %s\n", strings.TrimSpace(c.name+" "+c.takes), c.summary)
 	}
 	fmt.Fprintln(w, "\nnull <command> --help says more. Without null: go run ./cmd/dev <command>")
 }

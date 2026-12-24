@@ -128,6 +128,6 @@ func sayEdited(ctx context.Context, out io.Writer, url string, files migrations)
 	finding{
 		warn, "migrations",
 		some(edited) + " changed after it was applied to the local database, which stays as it was",
-		"null db reset --yes deletes all local data and applies it again; if it has been released, undo the edit and add a new migration",
+		"null db reset --yes (deletes all local data); if the migration has been released, undo the edit and add another one",
 	}.write(out)
 }

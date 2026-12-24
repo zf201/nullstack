@@ -81,6 +81,7 @@ linters:
       excludes:
         - G104 # unchecked errors, which errcheck reports
         - G204 # a program with variable arguments, which cmd/dev is for
+        - G702 # the same, when an argument comes from the command line
         - G301 # folders others may read, which project files are
         - G306 # files others may read, which project files are
         - G304 # a file name from a variable, which is normal
