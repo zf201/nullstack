@@ -24,35 +24,13 @@ type CodeStepProps = {
 
 /** The second step: the code from the mail. */
 export function CodeStep({ email, note, sentAt, onSendAgain, onOtherAddress, onSignedIn }: CodeStepProps) {
-  const queryClient = useQueryClient();
-  const enterCode = useMutation(enterCodeMutation());
   const sendAgain = useMutation({ mutationFn: onSendAgain });
   const seconds = useSecondsUntil(sentAt + pause * 1000);
 
-  const form = useForm({
-    initial: { code: "" },
-    save: ({ code }) => enterCode.mutateAsync({ body: { code } }),
-    onSaved: (user) => {
-      onSignedIn();
-      setSession(queryClient, user);
-    },
-  });
-
   return (
     <AuthPage title={texts.signIn.codeTitle}>
-      <form {...form.props} class="grid gap-4">
-        {form.notice && <Notice tone={form.notice.tone}>{form.notice.text}</Notice>}
-        <Field label={texts.signIn.code} hint={[texts.signIn.sentTo(email), note].filter(Boolean).join(" ")} error={form.errors.code}>
-          <CodeInput {...form.field("code")} />
-        </Field>
-        {/* The focus is in the field already, so screen readers would not read its new error. */}
-        <p role="alert" class="sr-only">
-          {form.errors.code && `${texts.signIn.code} ${form.errors.code}`}
-        </p>
-        <Button type="submit" variant="primary" busy={form.isBusy}>
-          {texts.signIn.submit}
-        </Button>
-      </form>
+      {/* A new code gets a new form, without the last code and its error. */}
+      <CodeForm key={sentAt} hint={[texts.signIn.sentTo(email), note].filter(Boolean).join(" ")} onSignedIn={onSignedIn} />
       <div class="grid justify-items-start gap-2">
         <div class="flex flex-wrap gap-2">
           <Button disabled={seconds > 0} busy={sendAgain.isPending} onClick={() => sendAgain.mutate()}>
@@ -69,6 +47,35 @@ export function CodeStep({ email, note, sentAt, onSendAgain, onOtherAddress, onS
         {sendAgain.isError && <Notice tone="danger">{messageFor(sendAgain.error)}</Notice>}
       </div>
     </AuthPage>
+  );
+}
+
+function CodeForm({ hint, onSignedIn }: { hint: string; onSignedIn: () => void }) {
+  const queryClient = useQueryClient();
+  const enterCode = useMutation(enterCodeMutation());
+  const form = useForm({
+    initial: { code: "" },
+    save: ({ code }) => enterCode.mutateAsync({ body: { code } }),
+    onSaved: (user) => {
+      onSignedIn();
+      setSession(queryClient, user);
+    },
+  });
+
+  return (
+    <form {...form.props} class="grid gap-4">
+      {form.notice && <Notice tone={form.notice.tone}>{form.notice.text}</Notice>}
+      <Field label={texts.signIn.code} hint={hint} error={form.errors.code}>
+        <CodeInput {...form.field("code")} />
+      </Field>
+      {/* The focus is in the field already, so screen readers would not read its new error. */}
+      <p role="alert" class="sr-only">
+        {form.errors.code && `${texts.signIn.code} ${form.errors.code}`}
+      </p>
+      <Button type="submit" variant="primary" busy={form.isBusy}>
+        {texts.signIn.submit}
+      </Button>
+    </form>
   );
 }
 

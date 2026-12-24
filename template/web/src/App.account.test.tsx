@@ -122,9 +122,15 @@ test("sends a code again after a while", async () => {
   await click("Send again");
   await screen.findByText(/try again in 7 minutes/);
   answers = {};
+  answers["/api/sign-in/code"] = () => problem(409, "code_expired", "This code no longer works");
+  await userEvent.type(screen.getByLabelText("Code"), "aaaabbbb");
+  await screen.findByText("This code no longer works");
   await click("Send again");
   await screen.findByText(/A new code is on its way/);
   await screen.findByRole("button", { name: "Send again in 30 s" });
+  expect(screen.queryByText("This code no longer works")).toBeNull();
+  expect(screen.getByLabelText<HTMLInputElement>("Code").value).toBe("");
+  expect(document.activeElement).toBe(screen.getByLabelText("Code"));
 });
 
 test("a session that has ended leads to the sign-in at the next request", async () => {
