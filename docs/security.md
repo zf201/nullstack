@@ -34,6 +34,7 @@ So an app in production starts and shows its pages, but every operation that nee
 Attacks through npm usually sit in a release of the last few days, and are found quickly. So:
 
 - An npm package must be at least 7 days old, also one that another package brings along.
+- npm itself picks only versions of that age when you install or update a package (`min-release-age` in `web/.npmrc`). npm 11.10 and later knows this setting; an older one ignores it, some with a warning.
 - Install scripts of packages do not run (`web/.npmrc`).
 - Versions are exact, and lock files are committed.
 

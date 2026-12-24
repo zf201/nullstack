@@ -40,6 +40,8 @@ npm ci --prefix web
 
 `null new` also says which tools are missing or too old. If your code will be on GitHub, add its address: `null new shop --module github.com/you/shop`.
 
+`npm ci` may report vulnerabilities. They are in packages for development, which never reach a server or a browser: `npm audit --omit=dev --prefix web` looks at the others, and finds none.
+
 ## Run it
 
 Start Docker, then:
