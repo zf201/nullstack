@@ -9,7 +9,7 @@ If `null` is not installed, `go run ./cmd/dev check` is `null check`, and so on.
 
 | Command | When |
 |---|---|
-| `null dev` | to run the app; it reloads by itself |
+| `null dev` | to run the app; it reloads by itself, and ends with your shell unless started with `nohup` |
 | `null check --fast` | while working |
 | `null check` | before every commit; it must pass |
 | `null gen` | after changing a migration, a `queries.sql` or an API operation |

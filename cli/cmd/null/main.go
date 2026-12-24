@@ -21,6 +21,9 @@ import (
 // other command belongs to the project.
 var own = map[string]func(args []string, stdout, stderr io.Writer) int{}
 
+// afterBuild lets a test act between the build and the command taking over.
+var afterBuild = func() {}
+
 const help = `null runs the commands of a nullstack project, from any folder inside it.
 
   null          list the project's commands
@@ -97,6 +100,7 @@ func buildUnlessStopped(root string) (binary string, stopped os.Signal, err erro
 		}
 	}
 	binary, stopped, err = build(root, signals)
+	afterBuild()
 	// When Stop returns, a signal is either in the channel or has its usual
 	// effect, so none gets lost before the command takes over.
 	signal.Stop(signals)

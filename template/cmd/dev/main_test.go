@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // runIn runs a command as in the project's folder root, without a terminal.
@@ -142,4 +144,26 @@ func TestStopsWhenItsParentIsKilled(t *testing.T) {
 	parent.Process.Kill()
 	parent.Wait()
 	waitUntilGone(t, pid)
+}
+
+// nohup asks for a command that goes on when its shell has ended.
+func TestGoesOnWithoutItsParentUnderNohup(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	parent := exec.Command("sh", "-c", `trap "" HUP; "$0"; true`, os.Args[0])
+	parent.Env = append(os.Environ(), "RUN_UNTIL_STOPPED="+pidFile)
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := waitForPID(t, pidFile)
+	defer func() {
+		syscall.Kill(pid, syscall.SIGTERM)
+		waitUntilGone(t, pid)
+	}()
+	parent.Process.Kill()
+	parent.Wait()
+	// Without nohup, it sees within a second that the parent is gone.
+	time.Sleep(2500 * time.Millisecond)
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Errorf("it ended with its parent: %v", err)
+	}
 }
