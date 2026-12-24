@@ -10,6 +10,6 @@ test("the build leaves out what is only for development", async () => {
   const names = built.output.map(({ fileName }) => fileName);
   const code = built.output.map((file) => ("code" in file ? file.code : "")).join("");
   expect(names.filter((name) => name.endsWith(".js"))).toHaveLength(1);
-  expect(code).toContain("New customer");
+  expect(code).toContain("Page not found");
   for (const text of ["every state", "is running", "dev@example.com"]) expect(code, text).not.toContain(text);
 });

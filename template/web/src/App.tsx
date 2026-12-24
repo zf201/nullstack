@@ -30,9 +30,12 @@ export function App() {
   );
 }
 
-/** Leads to the first page, in production and until the app has a page of its own here. */
+/** Leads to the first page of the navigation, in production and until the app has a page of its own here. */
 function Home() {
   const { route } = useLocation();
-  useEffect(() => route("/customers", true), [route]);
-  return null;
+  const first = nav[0]?.href;
+  useEffect(() => {
+    if (first) route(first, true);
+  }, [route, first]);
+  return first ? null : <NotFoundPage />;
 }

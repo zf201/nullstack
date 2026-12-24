@@ -193,8 +193,12 @@ func TestCompareGeneratedChangesNothing(t *testing.T) {
 	}
 	t.Chdir(project)
 
-	const queries = "internal/modules/customers/queries.sql"
-	write(t, project, queries, read(t, project, queries)+"\n-- name: CountCustomers :one\nSELECT count(*) FROM customers;\n")
+	modules, err := filepath.Glob("internal/modules/*/queries.sql")
+	if err != nil || len(modules) == 0 {
+		t.Skip("the project has no SQL yet")
+	}
+	queries := modules[0]
+	write(t, project, queries, read(t, project, queries)+"\n-- name: CountDays :one\nSELECT 7::int;\n")
 	write(t, project, "api/openapi.json", "{}\n")
 	write(t, project, "web/src/api/old.gen.ts", clientFile)
 	if err := os.Remove(filepath.Join(project, "web/src/api/index.ts")); err != nil {
@@ -203,7 +207,7 @@ func TestCompareGeneratedChangesNothing(t *testing.T) {
 	before := snapshot(t, project)
 	stale, err := compareGenerated(t.Context())
 	want := []string{
-		"internal/modules/customers/internal/db/queries.sql.go is out of date",
+		filepath.Dir(queries) + "/internal/db/queries.sql.go is out of date",
 		"api/openapi.json is out of date",
 		"web/src/api/index.ts is missing",
 		"web/src/api/old.gen.ts should not exist",

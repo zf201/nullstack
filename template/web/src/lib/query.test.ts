@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { deleteCustomer } from "../api";
 import { client } from "../api/client.gen";
-import { getCustomerOptions } from "../api/@tanstack/preact-query.gen";
 import { problem, serve } from "../test/server";
 import { messageFor } from "./problem";
 import { createQueryClient } from "./query";
 
-const load = () => createQueryClient().fetchQuery({ ...getCustomerOptions({ path: { id: "1" } }), retryDelay: 0 });
+// As the generated queries do it.
+const load = () =>
+  createQueryClient().fetchQuery({
+    queryKey: ["thing"],
+    queryFn: async ({ signal }) => (await client.get({ url: "/api/things/1", signal, throwOnError: true })).data,
+    retryDelay: 0,
+  });
 
 test("does not repeat a request that the API refused", async () => {
   const requests = serve(() => problem(401, "unauthenticated", "Not signed in"));
@@ -54,7 +58,8 @@ describe("a server that does not answer", () => {
   test("has longer if the call says so, and any time for an upload", async () => {
     const timeout = limits();
     serve(() => new Response(null, { status: 204 }));
-    await deleteCustomer({ path: { id: "1" }, meta: { timeout: 120_000 } });
+    const slow = { url: "/api/things/1", meta: { timeout: 120_000 } }; // the types of the client leave meta out
+    await client.delete(slow);
     expect(timeout.mock.calls).toEqual([[120_000]]);
     const headers = { "Content-Type": "application/pdf" };
     await client.post({ url: "/files", body: new Uint8Array([1]), bodySerializer: null, headers });
