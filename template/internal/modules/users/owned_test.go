@@ -16,15 +16,15 @@ import (
 // httpx.CurrentUser.
 const (
 	notesTable = `
-		CREATE TABLE notes (
+		CREATE TABLE test_notes (
 		    id      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 		    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
 		    text    text NOT NULL
 		);
-		CREATE INDEX notes_user ON notes (user_id);`
-	createNote = `INSERT INTO notes (user_id, text) VALUES (@user_id, 'x') RETURNING id`
-	getNote    = `SELECT id FROM notes WHERE id = @id AND user_id = @user_id`
-	deleteNote = `DELETE FROM notes WHERE id = @id AND user_id = @user_id RETURNING id`
+		CREATE INDEX test_notes_user ON test_notes (user_id);`
+	createNote = `INSERT INTO test_notes (user_id, text) VALUES (@user_id, 'x') RETURNING id`
+	getNote    = `SELECT id FROM test_notes WHERE id = @id AND user_id = @user_id`
+	deleteNote = `DELETE FROM test_notes WHERE id = @id AND user_id = @user_id RETURNING id`
 )
 
 func TestRecordsThatBelongToAUser(t *testing.T) {
@@ -57,7 +57,7 @@ func TestRecordsThatBelongToAUser(t *testing.T) {
 		t.Errorf("own note: %v", err)
 	}
 	ana.Delete("/api/profile").Want(http.StatusNoContent)
-	if n := r.count(t, "SELECT count(*) FROM notes"); n != 0 {
+	if n := r.count(t, "SELECT count(*) FROM test_notes"); n != 0 {
 		t.Errorf("%d notes are left without their user", n)
 	}
 }

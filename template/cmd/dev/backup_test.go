@@ -43,7 +43,7 @@ func newBackupRig(t *testing.T) backupRig {
 	r.set(t, "BACKUP_SECRET_KEY", r.storage.Config.SecretKey)
 
 	server := testkit.Database(t)
-	testkit.Exec(t, server, "CREATE TABLE invoices AS SELECT i, 'č' || i AS title FROM generate_series(1, 42) AS i")
+	testkit.Exec(t, server, "CREATE TABLE test_invoices AS SELECT i, 'č' || i AS title FROM generate_series(1, 42) AS i")
 	testkit.Exec(t, server, "INSERT INTO cache_entries VALUES ('a', 'b', now())")
 	r.maker = backup.New(backup.Config{Storage: r.storage.Config, PublicKey: key[1], PGDump: testkit.PGDump(t)}, server.Config().ConnString(), "v1")
 	return r
@@ -102,7 +102,7 @@ func TestBackupCommands(t *testing.T) {
 		t.Errorf("list = %d, %q, %q; want the backup", code, stdout, stderr)
 	}
 	code, stdout, stderr := runIn(t, project, "backup", "verify")
-	if code != 0 || !regexp.MustCompile(`(?m)^ *42 +invoices$`).MatchString(stdout) || !regexp.MustCompile(`(?m)^ *0 +cache_entries$`).MatchString(stdout) ||
+	if code != 0 || !regexp.MustCompile(`(?m)^ *42 +test_invoices$`).MatchString(stdout) || !regexp.MustCompile(`(?m)^ *0 +cache_entries$`).MatchString(stdout) ||
 		!strings.Contains(stdout, "✓ restored") {
 		t.Errorf("verify = %d, %q, %q; want the tables and their rows", code, stdout, stderr)
 	}
@@ -181,7 +181,7 @@ func TestVerifyNoticesWhatIsOdd(t *testing.T) {
 	r := newBackupRig(t)
 	name := r.backup(t)
 	r.storage.Save("daily/shop-20200101T030000Z-v1.dump.age", r.storage.File(name))
-	if code, stdout, stderr := runIn(t, t.TempDir(), "backup", "verify", "daily/shop-20200101T030000Z-v1.dump.age"); code != 0 || !strings.Contains(stdout, "invoices") {
+	if code, stdout, stderr := runIn(t, t.TempDir(), "backup", "verify", "daily/shop-20200101T030000Z-v1.dump.age"); code != 0 || !strings.Contains(stdout, "test_invoices") {
 		t.Errorf("verify of an old one by name = %d, %q; want that it is fine", code, stderr)
 	}
 }

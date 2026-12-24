@@ -10,7 +10,8 @@ import (
 	"example.com/app/internal/platform/apperr"
 )
 
-// Exec runs SQL that prepares a test, and stops the test if it fails.
+// Exec runs SQL that prepares a test, and stops the test if it fails. Call a table that
+// a test makes test_…: a module of the project may have notes or invoices.
 func Exec(t testing.TB, pool *pgxpool.Pool, sql string, args ...any) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), sql, args...); err != nil {
