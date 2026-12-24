@@ -11,7 +11,7 @@ S3-compatible storage are one stream. The client for the storage is our own, in
 - The server has no key that opens a backup, and none that deletes one. Rules of the
   bucket remove old ones.
 - A backup needs seven kinds of requests. minio-go brings about 15 more modules and
-  3 MB for them; ours is about 400 lines, tested against the examples in the
+  3 MB for them; ours is under 500 lines, tested against the examples in the
   documentation of Amazon S3 and against a real server (`TEST_S3_URL`).
 
 **Consequences.**
