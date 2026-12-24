@@ -270,3 +270,66 @@ func TestStopDoesNotWaitForever(t *testing.T) {
 		t.Errorf("Stop took %v", took)
 	}
 }
+
+type tickArgs struct{}
+
+func (tickArgs) Kind() string { return "test.tick" }
+
+func TestPeriodicJobRunsAtStartAndAtEachInterval(t *testing.T) {
+	pool := testkit.Database(t)
+	var logged testkit.Buffer
+	registry := jobs.NewRegistry()
+	client, err := jobs.New(pool, registry, log.New(&logged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := make(chan bool, 100)
+	// Added after New, as the app does, and the only worker: Start must not skip it.
+	jobs.Every(registry, 2*time.Second, river.WorkFunc(func(context.Context, *river.Job[tickArgs]) error { ran <- true; return nil }))
+
+	var saved int
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM river_job").Scan(&saved); err != nil || saved != 0 {
+		t.Fatalf("%d jobs before Start, %v; want none", saved, err)
+	}
+	start(t, client)
+	begun := time.Now()
+	receive(t, ran)
+	receive(t, ran)
+	if took := time.Since(begun); took < time.Second {
+		t.Errorf("two runs within %v, want one per interval", took)
+	}
+	stop(t, client)
+	if logged.String() != "" {
+		t.Errorf("periodic jobs that went well logged %s", &logged)
+	}
+}
+
+// The next run does the work, so a failed one is not tried again.
+func TestPeriodicJobIsNotRetried(t *testing.T) {
+	pool := testkit.Database(t)
+	registry := jobs.NewRegistry()
+	client, err := jobs.New(pool, registry, log.New(&testkit.Buffer{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.Every(registry, time.Hour, river.WorkFunc(func(context.Context, *river.Job[tickArgs]) error { return errors.New("no luck") }))
+	start(t, client)
+	waitForFirstJob(t, pool)
+	testkit.WaitForJob(t, pool, 1, "discarded")
+}
+
+func waitForFirstJob(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var n int
+		if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM river_job").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no job was saved")
+		}
+	}
+}

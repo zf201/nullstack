@@ -107,6 +107,13 @@ A new module also needs a block in `sqlc.yaml` and lines in `cmd/app/app.go`:
   not work.
 - Tests answer requests with `serve` from `src/test/server.ts`.
 
+## Cache
+
+`cache.Remember(ctx, c, "offer:v1:"+id, ttl, load)` returns the stored value or
+loads it; `c.Forget` after the data changes. `c` is a `*cache.Cache`, which
+`newApp` passes to `NewService`. Cache only what can be computed again: sessions,
+sign-in codes and rate limits stay in database tables.
+
 ## Where values go
 
 - The same on every server, and worth tuning: a constant in
