@@ -268,6 +268,7 @@ How it behaves:
 | Command | Does |
 |---|---|
 | `null new <name>` | creates a project |
+| `null update`, `null version` | updates the installed command itself, through `go install`, so Go verifies the download. Never changes a project |
 | `null setup` | prepares or updates a server: folders, keys, server script, `.htaccess`. Uses the person's normal SSH access, can be run again safely |
 | `null env` | list setting names, set or remove a value. Normal SSH access. Values are never printed |
 | `null deploy` | test, build, upload, back up, migrate, try, switch, verify |
@@ -330,12 +331,12 @@ Not part of the first version. A workflow for push-to-deploy, off by default. It
 
 Each ends with something that runs and is reviewed.
 
-1. **Skeleton.** Template with one module end to end, generated types, test kit, basic mail and jobs, the `null` command with `dev`, `check`, `gen` and `db`, CI on Postgres 13 and current.
+1. **Skeleton.** Template with one module end to end, generated types, test kit, basic mail and jobs, the `null` command with `new`, `update`, `dev`, `check`, `gen` and `db`, CI on Postgres 13 and current.
 2. **Deploy.** The server commands of `null`, on cPanel. Daily encrypted backup to S3, migrations, rollback, restore. Tested with a failing migration and under traffic.
 3. **Frontend base.** Tokens, seed components, SearchPicker, layouts, generated index, lint rules, `/dev/ui`.
 4. **Sign-in and users.** Codes, sessions, invitations, roles, access tests, screens.
 5. **Services and example.** Files, audit log, mail templates in both languages, example feature. The example then becomes the pattern for `null make`.
-6. **Generators, skills and trial.** `null make`, `null new`, AGENTS.md, the skills. Then a trial: a fresh agent session builds a small feature in a new project.
+6. **Generators, skills and trial.** `null make`, AGENTS.md, the skills. Then a trial: a fresh agent session builds a small feature in a new project.
 7. **First real project.** nulldown is built from the starter. What it teaches goes back into the template.
 
 Until milestone 4 is done, deployed test versions show no data. If the hosting provider refuses, the VPS target takes cPanel's place in milestone 2.

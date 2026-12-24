@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A runnable project in `template/` with one feature from Postgres to screen, types generated from Go, and one command that checks everything.
+**Goal:** A runnable project in `template/` with one feature from Postgres to screen, types generated from Go, one command that checks everything, and `null new` to start a project from it.
 
 **Architecture:** One Go binary (`cmd/app`) serves a Huma API and the embedded Preact app, and runs River jobs. Business code lives in `internal/modules/<domain>`, shared technical code in `internal/platform`. `cmd/dev` holds the project's own commands; the installed `null` command forwards to it.
 
@@ -53,7 +53,7 @@ template/
   tools/go.mod                 sqlc, golangci-lint, govulncheck: kept out of the app's dependencies
   web/                         package.json, vite, eslint, src/, embed.go
   AGENTS.md  CLAUDE.md
-cli/                           installed `null` command
+cli/                           installed `null` command: forwards, new, version, update
 .github/workflows/ci.yml
 ```
 
@@ -300,8 +300,61 @@ Rules: `platform` may not import `modules`; `net/http` and huma only in `http.go
 - [ ] **Step 4:** Tests → PASS. `go install ./cli/cmd/null`, then `null check` from `template/web/src` passes. CI itself is confirmed at the first push, which needs the owner's go-ahead.
 - [ ] **Step 5:** Commit `Add null command and CI`.
 
+### Task 10: `null new`
+
+**Files:** Create `cli/internal/scaffold/{scaffold,source}.go`, tests. Modify `cli/cmd/null/main.go`, `.github/workflows/ci.yml`, `README.md`.
+
+**Interfaces:**
+- Consumes: `project.Find`, the finished `template/`.
+- Produces:
+```go
+package scaffold
+type Options struct { Name, Module, Dir string } // Module defaults to Name, Dir to ./Name
+func Create(ctx context.Context, src fs.FS, o Options) error
+func FromGitHub(ctx context.Context, version string) (fs.FS, error) // template/ from the tag cli/<version>
+```
+`null new <name> [--module path] [--from <template folder>]`. Names: `^[a-z][a-z0-9-]{1,38}[a-z0-9]$`.
+
+- [ ] **Step 1: Write failing tests**
+  - `TestCreateRenames`: no file contains `example.com/app` afterwards; `go.mod` has the new module; the database name in `.env`, `.env.example` and `compose.yaml` is the project name with `-` as `_`.
+  - `TestCreateRefusesExistingFolder`: a non-empty target is refused and unchanged.
+  - `TestCreateCleansUpOnFailure`: a source that fails halfway leaves no target folder.
+  - `TestBadNames`: `My App`, `../x`, `-x`, empty: refused, nothing written.
+  - `TestArchiveStaysInside`: an archive entry `../../evil` or a symbolic link is refused.
+  - `TestLocalFilesNotCopied`: `.env`, `node_modules`, `web/dist` content and `.git` in the source are left out.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3: Implement.** Create in a temporary folder next to the target, rename at the end. Then `git init` and a first commit; without a git identity, skip the commit and say so. A `dev` build of the CLI has no matching tag, so it requires `--from`. Finish by printing the next steps: `cd <name>`, `npm ci --prefix web`, `null dev`.
+- [ ] **Step 4:** Tests → PASS. Real run: `null new demo-app --from template` in a temporary folder, then `null check` inside it passes. CI does the same.
+- [ ] **Step 5:** Commit `Add null new`.
+
+### Task 11: `null version` and `null update`
+
+**Files:** Create `cli/internal/selfupdate/selfupdate.go`, tests. Modify `cli/cmd/null/main.go`, `README.md`.
+
+**Interfaces — Produces:**
+```go
+package selfupdate
+func Current() string // from debug.ReadBuildInfo; "dev" for local builds
+type Go interface { Latest(ctx context.Context) (string, error); Install(ctx context.Context, version string) error; BinDir(ctx context.Context) (string, error) }
+func Update(ctx context.Context, g Go, w io.Writer, current, running string, checkOnly bool) error
+```
+`null update` finds the newest release with `go list -m -versions`, shows `v0.1.0 → v0.2.0` and runs `go install github.com/zf201/nullstack/cli/cmd/null@<version>`. `null update --check` only reports.
+
+- [ ] **Step 1: Write failing tests** with a fake `Go`
+  - `TestUpToDate`: nothing installed, says so.
+  - `TestUpdates`: installs exactly the newest version, never `latest`.
+  - `TestIgnoresPreReleases`: `v0.3.0-rc.1` is not offered.
+  - `TestOtherLocation`: the running file is not in Go's bin folder: says which copy was updated and which one is running.
+  - `TestInstallFails`: the error is shown and the old version stays.
+  - `TestDevBuild`: a local build is not replaced; the message says why.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3: Implement.** Never set `GONOSUMDB`, `GONOSUMCHECK`, `GOFLAGS=-insecure` or `GOPRIVATE`: Go's checksum verification must stay on. Only the CLI updates itself; projects are never changed.
+- [ ] **Step 4:** Tests → PASS. A real update is confirmed after the first two releases, which need the owner's go-ahead.
+- [ ] **Step 5:** Commit `Add null version and null update`.
+
 ## Finished when
 
-- From a clean clone of `template/`: `null dev`, open `/customers`, add a customer, see the email in the console.
+- `null new demo-app` creates a project that passes `null check` untouched.
+- In that project: `null dev`, open `/customers`, add a customer, see the email in the console.
 - `null check` passes on Postgres 13 and the newest version, in under 60 seconds.
 - Changing a JSON field name in Go without `null gen` fails the check and says how to fix it.
