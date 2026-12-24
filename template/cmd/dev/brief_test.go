@@ -14,7 +14,6 @@ func briefIn(t *testing.T, text string) (short, whole string) {
 	t.Helper()
 	root := t.TempDir()
 	t.Chdir(root)
-	t.Setenv("TMPDIR", t.TempDir())
 	short = brief("web tests", strings.ReplaceAll(text, "/work/shop", root))
 	if strings.Contains(short, root) {
 		t.Errorf("shows the project's folder: %s", short)
@@ -41,6 +40,29 @@ func TestShortOutputStaysWhole(t *testing.T) {
 		if short, whole := briefIn(t, text); short != text || whole != "" {
 			t.Errorf("%q became %q, with a file: %t", text, short, whole != "")
 		}
+	}
+}
+
+func TestPassedPackagesAreNotMissed(t *testing.T) {
+	const failed = "--- FAIL: TestA (0.00s)\n    a_test.go:3: no\nFAIL\tshop/a\t0.1s\n"
+	if short, whole := briefIn(t, "ok  \tshop/b\t0.1s\n"+failed+"?   \tshop/c\t[no test files]\n"); short != failed || whole != "" {
+		t.Errorf("short = %q, with a file: %t; want only the failure", short, whole != "")
+	}
+}
+
+func TestWholeOutputHasOneFileForEachStep(t *testing.T) {
+	t.Chdir(t.TempDir())
+	last := func(name, line string) string {
+		short := brief(name, strings.Repeat(line+"\n", 100))
+		return short[strings.LastIndex(short, " ")+1:]
+	}
+	first, second, other := last("go test", "one"), last("go test", "two"), last("go lint", "three")
+	if first != second || first == other || !strings.Contains(read(t, "/", strings.TrimSpace(second)), "two") {
+		t.Errorf("files = %q, %q, %q; want the same for the same step, with the last output", first, second, other)
+	}
+	t.Chdir(t.TempDir())
+	if elsewhere := last("go test", "one"); elsewhere == first {
+		t.Errorf("another project uses the same file %s", elsewhere)
 	}
 }
 
@@ -78,6 +100,10 @@ shortened; all 16 lines: `
 }
 
 func TestLongOutputShowsTheFirstFailures(t *testing.T) {
+	source, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	page := strings.Repeat("  \x1b[36m<div>\x1b[39m\n", 100)
 	failure := func(test string, line int) string {
 		return fmt.Sprintf(` FAIL  src/App.test.tsx > %s
@@ -107,8 +133,59 @@ TestingLibraryElementError: Unable to find a button
 	})
 	t.Run("one mistake", func(t *testing.T) {
 		short, _ := briefIn(t, strings.Repeat("TypeError: no\n ❯ src/test/server.ts:10:27\n     10|     requests.push();\n\nThis can mean:\n- one\n- two\n", 46))
-		if n := strings.Count(short, "server.ts:10:27"); n != 1 {
-			t.Errorf("shows the same place %d times, want once: %s", n, short)
+		if n := strings.Count(short, "server.ts:10:27"); n > 2 {
+			t.Errorf("shows the same place %d times, want it once, and at the end: %s", n, short)
+		}
+	})
+	t.Run("two differences", func(t *testing.T) {
+		short, _ := briefIn(t, read(t, source, "testdata/vitest-equal.txt"))
+		for _, want := range []string{
+			"> lists the first page\n", `-       "email": "bob0@example.com"`, `+       "name": "ana 0"`, "page.test.ts:4:26\n",
+			"> lists the second page\n", `-       "email": "none"`, `+       "email": "ana2@example.com"`, "page.test.ts:8:15\n", "2 failed",
+		} {
+			if !strings.Contains(short, want) {
+				t.Errorf("lacks %q: %s", want, short)
+			}
+		}
+	})
+	t.Run("a long difference in Go", func(t *testing.T) {
+		text := "--- FAIL: TestA (0.00s)\n    a_test.go:3: differs:\n"
+		for i := range 40 {
+			text += fmt.Sprintf("        want %d\n", i)
+		}
+		short, _ := briefIn(t, text+strings.Repeat("        got\n", 60)+"FAIL\n")
+		if !strings.Contains(short, "want 39\n") {
+			t.Errorf("short = %s, want free lines to be used", short)
+		}
+	})
+	t.Run("a test that logs much", func(t *testing.T) {
+		text := "--- FAIL: TestA (0.00s)\n"
+		for i := range 100 {
+			text += fmt.Sprintf("    a_test.go:%d: x\n", i)
+		}
+		short, _ := briefIn(t, text+"--- FAIL: TestB (0.00s)\n    b_test.go:7: the cause\n"+strings.Repeat("log\n", 50)+"FAIL\n")
+		if !strings.Contains(short, "b_test.go:7: the cause") {
+			t.Errorf("short = %s, want the second test too", short)
+		}
+	})
+	t.Run("a data race", func(t *testing.T) {
+		frames := "  testing.tRunner()\n      /usr/local/go/src/testing/testing.go:2193 +0x164\n"
+		race := "==================\nWARNING: DATA RACE\nRead at 0x00c0000122c8 by goroutine 8:\n  shop/a.Count()\n      /work/shop/a/a.go:9 +0x30\n" + frames
+		short, _ := briefIn(t, strings.Repeat("log\n", 70)+"the disk is full\n"+race+strings.Repeat("log\n", 70)+"--- FAIL: TestA (0.00s)\n")
+		for _, want := range []string{"the disk is full", "WARNING: DATA RACE", "Read at", "      a/a.go:9 +0x30", "--- FAIL: TestA"} {
+			if !strings.Contains(short, want) {
+				t.Errorf("lacks %q: %s", want, short)
+			}
+		}
+		if strings.Contains(short, "testing.go") {
+			t.Errorf("shows the code of others: %s", short)
+		}
+	})
+	t.Run("an error among other lines", func(t *testing.T) {
+		for _, line := range []string{"error during build:", "Caused by: Error: no", "ERROR in x", "fatal: no", "npm error code 1", "Error [ERR_X]: no"} {
+			if short, _ := briefIn(t, strings.Repeat("what\n", 100)+line+"\n"+strings.Repeat("what\n", 100)); !strings.Contains(short, line) {
+				t.Errorf("lacks %q: %s", line, short)
+			}
 		}
 	})
 	t.Run("many findings", func(t *testing.T) {
@@ -117,13 +194,14 @@ TestingLibraryElementError: Unable to find a button
 			fmt.Fprintf(&text, "internal/a.go:%d:2: undefined: x\n", i+1)
 		}
 		short, _ := briefIn(t, text.String())
-		if !strings.HasPrefix(short, "internal/a.go:1:2:") || !strings.Contains(short, "a.go:60:2") {
-			t.Errorf("short = %s, want the first 60", short)
+		if !strings.HasPrefix(short, "internal/a.go:1:2:") || !strings.Contains(short, "a.go:40:2") {
+			t.Errorf("short = %s, want the first ones", short)
 		}
 	})
 	t.Run("nothing that is known", func(t *testing.T) {
-		if short, _ := briefIn(t, strings.Repeat("what\n", 100)); strings.Count(short, "what") != 60 {
-			t.Errorf("short = %s, want the first 60 lines", short)
+		short, _ := briefIn(t, "first\n"+strings.Repeat("what\n", 100)+"no space left on device\n"+strings.Repeat("bye\n", 9))
+		if !strings.HasPrefix(short, "first\nwhat\n") || !strings.Contains(short, "no space left on device") || strings.Count(short, "\n") < 50 {
+			t.Errorf("short = %s, want the start and the end", short)
 		}
 	})
 	t.Run("a line without end", func(t *testing.T) {

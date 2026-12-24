@@ -133,6 +133,7 @@ func TestMain(m *testing.M) {
 	if scripts, err = os.MkdirTemp("", "dev-test-"); err != nil {
 		panic(err)
 	}
+	os.Setenv("TMPDIR", scripts) // for all that the commands leave there
 	code := m.Run()
 	os.RemoveAll(scripts)
 	os.Exit(code)

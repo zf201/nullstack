@@ -1,117 +1,168 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 const (
-	briefLines = 60  // of the output of one program that failed
-	briefWidth = 400 // characters of one line
-	// briefAround is how many lines after a place or a heading are shown, enough
-	// for the code that Vitest prints there.
-	briefAround = 6
+	briefLines  = 60  // of the output of one program that failed
+	briefEnd    = 10  // of them for its last lines, where many programs say why
+	briefBefore = 3   // before a heading, where a cause may stand
+	briefWidth  = 400 // characters of one line
 )
 
 var (
 	terminalCodes = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-	// passedTests are the lines of go test about packages without a failure.
-	passedTests = regexp.MustCompile(`^(ok  |\?   )\t`)
+	// passedPackage is what go test says of a package without a failure.
+	passedPackage = regexp.MustCompile(`^(ok  |\?   )\t`)
 	// foreignFrame is a line of a JavaScript stack in code of others.
 	foreignFrame = regexp.MustCompile(`^\s*(❯|at) .*(node_modules/|node:)`)
 	// goFrame is the second line of a frame in a Go stack.
-	goFrame = regexp.MustCompile(`^\t(/.+\.(go|s)):\d+`)
+	goFrame = regexp.MustCompile(`^(?:\t|      )(/.+\.(go|s)):\d+`)
 	// place is a file and a line in it, or a file as the heading of its findings.
 	place = regexp.MustCompile(`[\w@./-]+\.(go|sql|mod|ya?ml|json|css|[cm]?[jt]sx?)(:\d+|\(\d+,\d+\)|$)`)
-	// heading starts what a program says of one failure.
-	heading = regexp.MustCompile(`^\s*(--- FAIL|FAIL|panic:|fatal error:|\w*Error:|# )`)
+	// failedTest is one of a list: Vitest names all tests that fail alike first.
+	failedTest = regexp.MustCompile(`^\s*(--- )?FAIL`)
+	// heading starts what a program says of one failure. A log in JSON is none.
+	heading = regexp.MustCompile(`^\s*((--- )?FAIL|panic:|WARNING:|Caused by:|# |\w*Error\b)|^(?i)(\s*(npm )?(error|fatal)\b|[^"{]*\berror: )`)
 )
 
 // brief shortens what a failed program said to what helps to repair it: the first
-// failures, each with its place. If that leaves anything out, the last line names
-// a file with all of it.
+// failures, each with its place, and the end. If that leaves anything out, the
+// last line names a file with all of it.
 func brief(name, text string) string {
 	if text == "" {
 		return ""
 	}
 	all := strings.Split(strings.TrimRight(terminalCodes.ReplaceAllString(text, ""), "\n"), "\n")
-	lines := withoutNoise(all)
+	failed := slices.DeleteFunc(slices.Clone(all), passedPackage.MatchString)
+	lines := withoutForeignFrames(failed)
+	cut := len(lines) < len(failed)
 	if len(lines) > briefLines {
-		lines = aroundFailures(lines)
+		lines, cut = usefulLines(lines), true
 	}
-	lines = lines[:min(len(lines), briefLines)]
-	cut := len(lines) < len(all)
 	for i, line := range lines {
 		if r := []rune(line); len(r) > briefWidth {
 			lines[i], cut = string(r[:briefWidth])+" …", true
 		}
 	}
-	short := strings.Join(lines, "\n") + "\n"
-	if root, err := os.Getwd(); err == nil {
-		short = strings.ReplaceAll(short, root+"/", "")
-	}
+	root, _ := os.Getwd()
+	short := strings.ReplaceAll(strings.Join(lines, "\n")+"\n", root+"/", "")
 	if !cut {
 		return short
 	}
-	file, err := os.CreateTemp("", "null-"+strings.ReplaceAll(name, " ", "-")+"-*.log")
+	file, err := keepOutput(root, name, strings.Join(all, "\n")+"\n")
 	if err != nil {
 		return text
 	}
-	defer file.Close()
-	if _, err := file.WriteString(strings.Join(all, "\n") + "\n"); err != nil {
-		return text
-	}
-	return short + fmt.Sprintf("shortened; all %d lines: %s\n", len(all), file.Name())
+	return short + fmt.Sprintf("shortened; all %d lines: %s\n", len(all), file)
 }
 
-// withoutNoise leaves out what passed, and the code of others in stacks.
-func withoutNoise(lines []string) (kept []string) {
+// keepOutput saves the output in place of the last one of the same step. Others
+// may write to the folder too, so it never writes to a file that is there.
+func keepOutput(root, name, text string) (path string, err error) {
+	file, err := os.CreateTemp("", "null-")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(file.Name()) // unless it was renamed
+	_, err = file.WriteString(text)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(root))
+	path = filepath.Join(os.TempDir(), fmt.Sprintf("null-%s-%x-%s.log", filepath.Base(root), sum[:4], strings.ReplaceAll(name, " ", "-")))
+	return path, os.Rename(file.Name(), path)
+}
+
+func withoutForeignFrames(lines []string) (kept []string) {
 	root, _ := os.Getwd()
 	for i := 0; i < len(lines); i++ {
 		if i+1 < len(lines) {
 			frame := goFrame.FindStringSubmatch(lines[i+1])
-			if frame != nil && !strings.HasPrefix(frame[1], root+string(filepath.Separator)) {
+			if frame != nil && !strings.HasPrefix(frame[1], root+"/") {
 				i++
 				continue
 			}
 		}
-		if !passedTests.MatchString(lines[i]) && !foreignFrame.MatchString(lines[i]) {
+		if !foreignFrame.MatchString(lines[i]) {
 			kept = append(kept, lines[i])
 		}
 	}
 	return kept
 }
 
-// aroundFailures keeps places and headings with the lines after them, each only
-// once: one mistake often fails many tests in the same place.
-func aroundFailures(lines []string) (kept []string) {
-	const mostHeadings = 5 // in a row, as Vitest lists tests that fail alike
+// usefulLines keeps the end, and the headings and places with what follows them.
+// Each counts once: one mistake often fails many tests in the same place.
+func usefulLines(lines []string) (useful []string) {
+	lines = slices.DeleteFunc(lines, func(line string) bool { return strings.TrimSpace(line) == "" })
+	kept := make([]bool, len(lines)+2) // from 1, so that each line has neighbours
+	free := briefLines
+	keep := func(i int) {
+		if i < 0 || i >= len(lines) || free <= 0 || kept[i+1] {
+			return
+		}
+		kept[i+1] = true
+		free--
+		switch before, after := kept[i], kept[i+2]; {
+		case !before && !after:
+			free-- // for the mark of the gap
+		case before && after:
+			free++
+		}
+	}
+
+	var starts []int
 	seen := map[string]bool{}
-	left, headings := 0, 0
-	for _, line := range lines {
-		isHeading := heading.MatchString(line)
-		headings++
-		if !isHeading {
-			headings = 0
+	for i, line := range lines {
+		listed := failedTest.MatchString(line) && i+1 < len(lines) && failedTest.MatchString(lines[i+1])
+		first := place.MatchString(line) && (i == 0 || !place.MatchString(lines[i-1])) // the others follow it
+		if !heading.MatchString(line) && !first || listed {
+			continue
 		}
-		if isHeading || place.MatchString(line) {
-			if left = briefAround; seen[line] || headings > mostHeadings {
-				left = 0
+		// Many failures start with the same words, and differ until their place.
+		end := i
+		for end < len(lines)-1 && !place.MatchString(lines[end]) && !heading.MatchString(lines[end+1]) {
+			end++
+		}
+		if failure := strings.Join(lines[i:end+1], "\n"); !seen[failure] {
+			seen[failure] = true
+			starts = append(starts, i)
+		}
+	}
+	for i := range lines[max(0, len(lines)-briefEnd):] {
+		keep(len(lines) - 1 - i)
+	}
+	// First a little of each failure, then more while lines are free.
+	for _, more := range []int{6, 12, 24, briefLines} {
+		for _, start := range append(starts, 0) {
+			if more == 6 && heading.MatchString(lines[start]) {
+				for i := start - briefBefore; i < start; i++ {
+					keep(i)
+				}
 			}
-			seen[line] = true
+			keep(start)
+			for i := start + 1; i <= start+more && i < len(lines) && !heading.MatchString(lines[i]); i++ {
+				keep(i)
+			}
 		}
-		if left > 0 {
-			kept = append(kept, line)
-		} else if len(kept) > 0 && kept[len(kept)-1] != "…" {
-			kept = append(kept, "…")
+	}
+
+	for i, line := range lines {
+		if kept[i+1] {
+			useful = append(useful, line)
+		} else if i == 0 || kept[i] {
+			useful = append(useful, "…")
 		}
-		left--
 	}
-	if len(seen) == 0 {
-		return lines
-	}
-	return kept
+	return useful
 }
