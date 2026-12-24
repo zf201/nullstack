@@ -1,6 +1,7 @@
 package selfupdate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -47,8 +48,8 @@ func (t Toolchain) Latest(ctx context.Context) (string, error) {
 func (t Toolchain) Install(ctx context.Context, version, dir string) error {
 	// GONOSUMDB is GOPRIVATE if it is not set itself. If this fails, the
 	// install says what is wrong.
-	out, _ := t.run(ctx, io.Discard, nil, "env", "GOSUMDB", "GONOSUMDB", "GOTMPDIR")
-	settings := append(strings.Split(out, "\n"), "", "", "")
+	out, _ := t.run(ctx, io.Discard, nil, "env", "GOSUMDB", "GONOSUMDB", "GOTMPDIR", "GOHOSTOS", "GOHOSTARCH")
+	settings := append(strings.Split(out, "\n"), "", "", "", "", "")
 	if off := unverified(settings[0], settings[1]); off != "" {
 		fmt.Fprintf(t.Stderr, "note: your Go settings (%s) switch off checksum verification for null, so Go installs it unverified.\n", off)
 	}
@@ -59,8 +60,10 @@ func (t Toolchain) Install(ctx context.Context, version, dir string) error {
 		return err
 	}
 	defer os.RemoveAll(work)
-	// null is for this machine, whatever the user builds for.
-	env := []string{"GOBIN=" + dir, "GOOS=" + runtime.GOOS, "GOARCH=" + runtime.GOARCH, "GOTMPDIR=" + work}
+	// null is for this machine, whatever the user builds for, and whatever the
+	// running null was built for.
+	goos, goarch := cmp.Or(settings[3], runtime.GOOS), cmp.Or(settings[4], runtime.GOARCH)
+	env := []string{"GOBIN=" + dir, "GOOS=" + goos, "GOARCH=" + goarch, "GOTMPDIR=" + work}
 	_, err = t.run(ctx, t.Stderr, env, "install", "-mod=readonly", command+"@"+version)
 	if err != nil && !errors.Is(err, ErrNoGo) {
 		return fmt.Errorf("go install: %w", err)

@@ -385,7 +385,7 @@ func TestToolchainWithoutGo(t *testing.T) {
 	}
 }
 
-// content fails the test unless the file holds the program of that version, and
+// onlyNull fails the test unless the file holds the program of that version, and
 // is the only thing in its folder.
 func onlyNull(t *testing.T, path, version string) {
 	t.Helper()
@@ -518,20 +518,29 @@ func TestLooksAtTheOtherCopy(t *testing.T) {
 }
 
 // What the user builds for does not matter: null is updated for this machine.
+// Go says what this machine is. null itself may have been built for another one,
+// such as amd64 on a Mac that translates it.
 func TestInstallIsForThisMachine(t *testing.T) {
-	t.Setenv("GOOS", "plan9")
-	t.Setenv("GOARCH", "386")
-	t.Setenv("GOBIN", "/elsewhere")
-	seen := filepath.Join(t.TempDir(), "seen")
-	fakeGo(t, `[ "$1" = install ] && echo "$GOOS $GOARCH $GOBIN $*" > `+seen+"\nexit 0\n")
-	dir := t.TempDir()
-	if err := (Toolchain{Stderr: io.Discard}).Install(context.Background(), "v0.2.0", dir); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(seen)
-	want := runtime.GOOS + " " + runtime.GOARCH + " " + dir + " install -mod=readonly github.com/zf201/nullstack/cli/cmd/null@v0.2.0\n"
-	if err != nil || string(got) != want {
-		t.Errorf("go got %q, %v; want %q", got, err, want)
+	for _, test := range []struct{ env, want string }{
+		{`printf '\n\n\nhostos\nhostarch\n'`, "hostos hostarch"},
+		{`exit 1`, runtime.GOOS + " " + runtime.GOARCH}, // the install then says what is wrong
+	} {
+		t.Setenv("GOOS", "plan9")
+		t.Setenv("GOARCH", "386")
+		t.Setenv("GOBIN", "/elsewhere")
+		seen := filepath.Join(t.TempDir(), "seen")
+		calls := fakeGo(t, `[ "$1" = env ] && { `+test.env+`; exit; }
+echo "$GOOS $GOARCH $GOBIN $*" > `+seen+"\n")
+		dir := t.TempDir()
+		if err := (Toolchain{Stderr: io.Discard}).Install(context.Background(), "v0.2.0", dir); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(seen)
+		want := test.want + " " + dir + " install -mod=readonly github.com/zf201/nullstack/cli/cmd/null@v0.2.0\n"
+		if err != nil || string(got) != want {
+			t.Errorf("go got %q, %v; want %q", got, err, want)
+		}
+		wants(t, calls(), "|env GOSUMDB GONOSUMDB GOTMPDIR GOHOSTOS GOHOSTARCH|")
 	}
 }
 
