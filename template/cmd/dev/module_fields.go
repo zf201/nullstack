@@ -79,14 +79,14 @@ var fieldKinds = map[string]fieldKind{
 		one: `"ana@example.com"`, other: `"eva@example.com"`, badInput: `"ana"`, badSQL: []string{"$col = repeat('a', 255)"},
 	},
 	"int": {
-		sql: "integer NOT NULL", goType: "int32", control: `<Input {...form.field("$json")} type="number" step={1} />`,
+		sql: "integer NOT NULL", goType: "int32", tag: `minimum:"-1000000000" maximum:"1000000000"`, control: `<Input {...form.field("$json")} type="number" step={1} />`,
 		formType: "string", toForm: "String($json)", toAPI: "Number(values.$json)", column: `, align: "end", hideBelow: "md", width: "w-24"`,
-		one: "5", other: "7", jsonOne: "5.0", jsonOther: "7.0", sqlOne: "5", typed: "5", badJSON: `"many"`,
+		one: "5", other: "7", jsonOne: "5.0", jsonOther: "7.0", sqlOne: "5", typed: "5", badJSON: "1000000001",
 	},
 	"int?": {
-		sql: "integer", goType: "*int32", control: `<Input {...form.field("$json")} type="number" step={1} />`,
+		sql: "integer", goType: "*int32", tag: `minimum:"-1000000000" maximum:"1000000000"`, control: `<Input {...form.field("$json")} type="number" step={1} />`,
 		formType: "string", toForm: `String($json ?? "")`, toAPI: `values.$json === "" ? null : Number(values.$json)`, column: `, align: "end", hideBelow: "md", width: "w-24"`,
-		one: "new(int32(5))", other: "nil", jsonOne: "5.0", tsOne: "5", badJSON: `"many"`,
+		one: "new(int32(5))", other: "nil", jsonOne: "5.0", tsOne: "5", badJSON: "1000000001",
 	},
 	"bool": {
 		sql: "boolean NOT NULL", goType: "bool", control: `<Checkbox label="$label" error={form.errors.$json} {...form.field("$json")} />`, blank: "false",
@@ -121,11 +121,15 @@ var fieldKinds = map[string]fieldKind{
 
 // choiceKind is the kind of open|active|done.
 func choiceKind(values []string) fieldKind {
+	width := "w-24"
+	if slices.ContainsFunc(values, func(s string) bool { return len(s) > 8 }) {
+		width = "w-32"
+	}
 	return fieldKind{
 		sql:    "text NOT NULL CHECK ($col IN ('" + strings.Join(values, "', '") + "'))",
 		goType: "$Go", tag: `enum:"` + strings.Join(values, ",") + `"`, clean: "", fromRow: "$Go(row.$Go)",
 		control: `<Select {...form.field("$json")} options={$jsonOptions} />`, blank: `"` + values[0] + `"`,
-		show: "<$GoBadge $json={$it.$json} />", column: `, hideBelow: "sm", width: "w-32"`,
+		show: "<$GoBadge $json={$it.$json} />", column: `, width: "` + width + `"`,
 		one: "$pkg.$Go" + pascal(words(values[0])), other: "$pkg.$Go" + pascal(words(values[1])),
 		jsonOne: `"` + values[0] + `"`, jsonOther: `"` + values[1] + `"`, sqlOne: "'" + values[0] + "'", tsOne: `"` + values[0] + `"`,
 		badJSON: `"?"`, badSQL: []string{"$col = '?'"},
@@ -159,7 +163,7 @@ func parseFields(pkg, text string) (fields []field, err error) {
 		}
 		w := words(name)
 		f := field{Kind: kindName, Column: strings.Join(w, "_"), JSON: camel(w), Go: pascal(w), Label: sentence(w)}
-		if isReserved(f.Column) || isReserved(f.JSON) || slices.Contains(ownColumns, f.Column) {
+		if isReserved(f.Column) || isReserved(f.JSON) || slices.Contains(reservedInSQL, f.Column) || slices.Contains(ownColumns, f.Column) {
 			return nil, fmt.Errorf("a field cannot be named %s, which SQL, Go, TypeScript or every module uses itself; choose another name", name)
 		}
 		if slices.ContainsFunc(fields, func(other field) bool { return other.Go == f.Go }) {
@@ -204,17 +208,24 @@ func parseChoices(f field, text string) (choices []choice, err error) {
 // ownColumns are in every table, or are parameters of every list.
 var ownColumns = []string{"id", "version", "created_at", "after", "search", "pattern", "max_rows", "after_id", "after_created_at"}
 
-// reserved are the words that Postgres and TypeScript keep for themselves.
-var reserved = strings.Fields(`all analyse analyze and any array as asc asymmetric authorization await binary both case cast catch check
-	class collate collation column concurrently const constraint create cross current_catalog current_date current_role
-	current_schema current_time current_timestamp current_user debugger default deferrable delete desc distinct do else end enum
-	except export extends false fetch finally for foreign freeze from full function grant group having ilike implements import in
-	initially inner instanceof intersect into is isnull join lateral leading left let like limit localtime localtimestamp
-	natural new not notnull null offset on only or order outer overlaps placing primary private protected public references
-	returning right select session_user similar some static super symmetric table tablesample then this throw to trailing true
-	try typeof union unique user using variadic verbose void when where while window with yield`)
+// These words cannot be names: of a variable, and of a column. Go's own are not listed.
+var (
+	reservedInCode = strings.Fields(`await case catch class const debugger default delete do else enum export extends false finally for function if
+	implements import in instanceof interface let new null package private protected public return static super
+	switch this throw true try typeof var void while with yield`)
+	reservedInSQL = strings.Fields(`all analyse analyze and any array as asc asymmetric authorization binary both cast check collate collation
+	column concurrently constraint create cross current_catalog current_date current_role current_schema
+	current_time current_timestamp current_user deferrable desc distinct end except fetch foreign freeze from full
+	grant group having ilike initially inner intersect into is isnull join lateral leading left like limit
+	localtime localtimestamp natural not notnull offset on only or order outer overlaps placing primary references
+	returning right select session_user similar some symmetric table tablesample then to trailing union unique
+	user using variadic verbose when where window`)
+)
 
-func isReserved(word string) bool { return token.IsKeyword(word) || slices.Contains(reserved, word) }
+// isReserved says whether Go or TypeScript keep a word for themselves.
+func isReserved(word string) bool {
+	return token.IsKeyword(word) || slices.Contains(reservedInCode, word)
+}
 
 // words splits dueOn, due_on and due-on.
 func words(name string) []string {
@@ -304,14 +315,18 @@ func (f field) Show(record string) string {
 	return strings.ReplaceAll(f.names.Replace(or(f.show, "$it.$json")), "$it", record)
 }
 
-// Children is Show between two tags.
-func (f field) IsElement() bool { return strings.HasPrefix(f.show, "<") }
+// Cell is Show in a list, where a click anywhere opens the record.
+func (f field) Cell(record string) string {
+	if strings.HasPrefix(f.Kind, "email") {
+		return record + "." + f.JSON
+	}
+	return f.Show(record)
+}
 
 func (f field) One() string       { return f.names.Replace(f.one) }
 func (f field) Other() string     { return f.names.Replace(f.other) }
 func (f field) JSONOne() string   { return or(f.jsonOne, f.one) }
 func (f field) JSONOther() string { return or(f.jsonOther, f.other) }
-func (f field) SQLOne() string    { return f.sqlOne }
 func (f field) TSOne() string     { return or(f.tsOne, f.one) }
 func (f field) Typed() string     { return f.typed }
 func (f field) BadInput() string  { return f.badInput }

@@ -9,9 +9,6 @@ import { useList } from "../../lib/list";
 import { formatMoney } from "../../lib/money";
 [[- end]]
 import { Button } from "../../ui/Button";
-[[- if .InList "email"]]
-import { Link } from "../../ui/Link";
-[[- end]]
 import { Time } from "../../ui/Time";
 import { [[.Type]]Form } from "./[[.Type]]Form";
 [[- range .ChoiceFields]]
@@ -62,7 +59,7 @@ export function [[.Type]]List() {
           { header: "[[.Label]]", cell: ([[$.Var]]) => [[$.Var]].[[.NameJSON]], muted: true, hideBelow: "sm" },
 [[- end]]
 [[- range .Shown]]
-          { header: "[[.Label]]", cell: ([[$.Var]]) => [[.Show $.Var]][[.InColumn]] },
+          { header: "[[.Label]]", cell: ([[$.Var]]) => [[.Cell $.Var]][[.InColumn]] },
 [[- end]]
           { header: "Added", cell: ([[.Var]]) => <Time value={[[.Var]].createdAt} />, muted: true, hideBelow: "md", width: "sm:w-37" },
         ]}

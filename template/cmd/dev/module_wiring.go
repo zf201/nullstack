@@ -51,7 +51,7 @@ func findParent(name string) (*parent, error) {
 		return nil, fmt.Errorf("--belongs-to %s: %w", name, err)
 	}
 	unlike := func(what string) error {
-		return fmt.Errorf("--belongs-to %s: %s; make the module without --belongs-to, and connect it as nullstack's docs/structure.md says", name, what)
+		return fmt.Errorf("--belongs-to %s: %s; make the module without --belongs-to, and connect it by hand, see AGENTS.md", name, what)
 	}
 	if found, err := tableExists(p.Table); err != nil || !found {
 		return nil, errors.Join(err, unlike("no migration makes the table "+p.Table))
@@ -297,7 +297,7 @@ func migrationText() (string, error) {
 
 func tableExists(table string) (bool, error) {
 	all, err := migrationText()
-	return regexp.MustCompile(`(?i)CREATE\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?` + table + `\b`).MatchString(all), err
+	return regexp.MustCompile(`(?i)CREATE\s+(UNLOGGED\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?` + table + `\b`).MatchString(all), err
 }
 
 // referenced returns the table to which a column such as customer_id refers.

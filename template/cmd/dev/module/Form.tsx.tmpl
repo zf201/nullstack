@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/preact-query";
 import { useLocation } from "preact-iso";
-import { [[if .Parent]]list[[.Parent.Types]], [[end]]type [[.Type]], type [[.Type]]Edit } from "../../api";
+[[if .Parent]]import { list[[.Parent.Types]], type [[.Type]], type [[.Type]]Edit } from "../../api";[[else]]import type { [[.Type]], [[.Type]]Edit } from "../../api";[[end]]
 import {
   create[[.Type]]Mutation,
   get[[.Type]]Options,
@@ -44,7 +44,7 @@ type Values = Omit<[[.Type]]Edit, [[.ConvertedNames]]> & {
 };
 [[end]]
 const blank: [[.Values]] = { [[with .Parent]][[.JSON]]: null, [[end]][[range .Fields]][[.JSON]]: [[.Blank]], [[end]]version: 0 };
-const editOf = ({ [[with .Parent]][[.JSON]], [[.NameJSON]], [[end]][[range .Fields]][[.JSON]], [[end]]version }: [[.Type]]): [[.Values]] => ({
+const editOf = ({ [[with .Parent]][[.JSON]], [[.NameJSON]], [[end]][[range .Fields]][[.JSON]], [[end]]version }: [[.Type]]): [[.Values]] => ([[if not .Converts]]{ [[range .Fields]][[.JSON]], [[end]]version }[[else]]{
 [[- with .Parent]]
   [[.JSON]]: { id: [[.JSON]], name: [[.NameJSON]] },
 [[- end]]
@@ -52,7 +52,7 @@ const editOf = ({ [[with .Parent]][[.JSON]], [[.NameJSON]], [[end]][[range .Fiel
   [[.JSON]][[if ne .ToForm .JSON]]: [[.ToForm]][[end]],
 [[- end]]
   version,
-});
+}[[end]]);
 [[with .Parent]]
 async function search[[.Types]](search: string, signal: AbortSignal) {
   const { data } = await list[[.Types]]({ query: search ? { search } : {}, signal, throwOnError: true });

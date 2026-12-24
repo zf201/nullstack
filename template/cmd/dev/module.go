@@ -141,7 +141,7 @@ func newModule(name, singular, fields string) (*module, error) {
 		return nil, fmt.Errorf("%s would be the name of one and of many: give another one with --singular", name)
 	}
 	for _, word := range []string{m.Package, m.Table, m.Var} {
-		if isReserved(word) || slices.Contains(takenPackages, word) {
+		if isReserved(word) || word == m.Table && slices.Contains(reservedInSQL, word) || slices.Contains(takenPackages, word) {
 			return nil, fmt.Errorf("%s cannot be used as a name here, because Go, SQL, TypeScript or a package of the project uses it", word)
 		}
 	}
@@ -161,7 +161,7 @@ func newModule(name, singular, fields string) (*module, error) {
 var takenPackages = strings.Fields(`apperr cmp context data db day errors http httpx huma id jobs list pgx pgxpool
 	platformdb search settings text time uuid values`)
 
-var irregular = map[string]string{"people": "person", "children": "child", "men": "man", "women": "woman", "statuses": "status", "movies": "movie"}
+var irregular = map[string]string{"people": "person", "children": "child", "men": "man", "women": "woman", "statuses": "status", "movies": "movie", "news": "", "series": ""}
 
 // singularOf returns "" for what does not look like a plural.
 func singularOf(word string) string {
@@ -170,6 +170,9 @@ func singularOf(word string) string {
 	}
 	if len(word) > 4 && strings.HasSuffix(word, "ies") {
 		return strings.TrimSuffix(word, "ies") + "y"
+	}
+	if strings.HasSuffix(word, "us") || strings.HasSuffix(word, "is") {
+		return "" // such as status
 	}
 	for _, end := range []string{"sses", "xes", "ches", "shes", "zes"} {
 		if strings.HasSuffix(word, end) {
@@ -422,6 +425,9 @@ func writeAll(changes []change) (err error) {
 		for _, c := range changes[:done] {
 			if c.old == nil {
 				err = errors.Join(err, os.Remove(c.path))
+				for dir := filepath.Dir(c.path); os.Remove(dir) == nil; dir = filepath.Dir(dir) {
+					// removes the folders made for it, and none that holds something
+				}
 			} else {
 				err = errors.Join(err, writeFile(c.path, c.old))
 			}
