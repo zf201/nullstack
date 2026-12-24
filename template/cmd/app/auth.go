@@ -8,7 +8,8 @@ import (
 	"example.com/app/internal/platform/httpx"
 )
 
-// authenticator decides who is signed in. Only development gets a user for free.
+// authenticator decides who is signed in. Only development gets a user for free,
+// and config.Load allows it only with a BASE_URL on this computer.
 func authenticator(env string) httpx.Authenticator {
 	if env == "development" {
 		return devAuth{}

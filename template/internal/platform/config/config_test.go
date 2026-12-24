@@ -11,7 +11,7 @@ func valid(overrides map[string]string) func(string) string {
 	env := map[string]string{
 		"ENV":          "development",
 		"DATABASE_URL": "postgres://app:app@127.0.0.1:5432/app",
-		"BASE_URL":     "https://app.example.com",
+		"BASE_URL":     "http://127.0.0.1:8080",
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "smtp://mail.example.com:587",
 	}
@@ -36,7 +36,7 @@ func TestLoadDefaults(t *testing.T) {
 	want := Config{
 		Env:         "development",
 		DatabaseURL: "postgres://app:app@127.0.0.1:5432/app",
-		BaseURL:     "https://app.example.com",
+		BaseURL:     "http://127.0.0.1:8080",
 		SMTPURL:     "smtp://mail.example.com:587",
 		MailFrom:    "app@example.com",
 		Port:        8080,
@@ -59,8 +59,41 @@ func TestLoadProductionNeedsHTTPS(t *testing.T) {
 	wantError(t, err, "BASE_URL must start with https://")
 }
 
+// Development signs everyone in, so a server must not start with it.
+func TestLoadAllowsDevelopmentOnlyOnThisComputer(t *testing.T) {
+	for _, address := range []string{
+		"http://localhost:8080", "https://LocalHost", "http://shop.localhost:8080", "http://a.b.localhost",
+		"http://127.0.0.1:8080", "http://127.1.2.3", "http://[::1]:8080",
+	} {
+		if _, err := Load(valid(map[string]string{"BASE_URL": address})); err != nil {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+	for _, address := range []string{
+		"https://app.example.com", "http://localhost.example.com", "http://notlocalhost", "http://.localhost.example.com",
+		"http://localhost@app.example.com", "http://app.example.com/localhost", "http://10.0.0.5:8080", "http://0.0.0.0:8080",
+		"http://[2001:db8::1]", "http://[fe80::1]", "localhost:8080", "localhost", "http://", "http://s3cret\x7f",
+	} {
+		_, err := Load(valid(map[string]string{"BASE_URL": address, "PORT": "x"}))
+		wantError(t, err, "ENV=development signs everyone in")
+		wantError(t, err, "PORT") // listed with the others
+		if err != nil && strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("error shows the value: %v", err)
+		}
+	}
+	for _, env := range []string{"test", "production"} {
+		if _, err := Load(valid(map[string]string{"ENV": env, "BASE_URL": "https://app.example.com"})); err != nil {
+			t.Errorf("%s: %v", env, err)
+		}
+	}
+	_, err := Load(valid(map[string]string{"BASE_URL": ""}))
+	if err == nil || strings.Contains(err.Error(), "signs everyone in") {
+		t.Errorf("error = %v, want only that BASE_URL is required", err)
+	}
+}
+
 func TestLoadNeedsSMTPOnlyInProduction(t *testing.T) {
-	_, err := Load(valid(map[string]string{"ENV": "production", "SMTP_URL": ""}))
+	_, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": "https://app.example.com", "SMTP_URL": ""}))
 	wantError(t, err, "SMTP_URL")
 
 	if _, err := Load(valid(map[string]string{"ENV": "test", "SMTP_URL": ""})); err != nil {
@@ -125,7 +158,7 @@ func TestLoadRejectsInexactOrigins(t *testing.T) {
 }
 
 func TestLoadAllowsHTTPOriginsOnlyOutsideProduction(t *testing.T) {
-	_, err := Load(valid(map[string]string{"ENV": "production", "ALLOWED_ORIGINS": "https://a.example.com,http://b.example.com"}))
+	_, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": "https://app.example.com", "ALLOWED_ORIGINS": "https://a.example.com,http://b.example.com"}))
 	wantError(t, err, "ALLOWED_ORIGINS: entry 2 must start with https:// in production")
 	if _, err := Load(valid(map[string]string{"ENV": "test", "ALLOWED_ORIGINS": "http://b.example.com"})); err != nil {
 		t.Errorf("http outside production: %v", err)

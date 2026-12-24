@@ -27,11 +27,11 @@ On your computer the settings are in `.env`. `null new` makes it from `.env.exam
 
 ### `ENV`
 
-`development`, `test` or `production`. There is no default, because in `development` everyone is signed in.
+`development`, `test` or `production`. There is no default, because in `development` everyone is signed in. For the same reason, `development` only works with a [`BASE_URL`](#base_url) on your own computer.
 
 ### `BASE_URL`
 
-The public address of the app. In production it must start with `https://`. Today the app only uses it in the names of its cache entries, so that two apps can share one Redis.
+The public address of the app. In production it must start with `https://`. In development its host must be `localhost`, a name under `.localhost`, or a loopback address such as `127.0.0.1`. Today the app only uses it in the names of its cache entries, so that two apps can share one Redis.
 
 ### `DATABASE_URL`
 

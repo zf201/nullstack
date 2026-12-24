@@ -5,7 +5,9 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net"
 	"net/mail"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -53,7 +55,12 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	switch c.Env {
-	case "development", "test":
+	case "development":
+		if c.BaseURL != "" && !onThisComputer(c.BaseURL) {
+			problem("ENV=development signs everyone in without a password, so BASE_URL must be on this computer, " +
+				"such as http://127.0.0.1:8080; a server needs ENV=production")
+		}
+	case "test":
 	case "production":
 		required("SMTP_URL")
 		if c.BaseURL != "" && !strings.HasPrefix(c.BaseURL, "https://") {
@@ -102,6 +109,17 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, errors.Join(problems...)
 	}
 	return c, nil
+}
+
+// onThisComputer reports whether only this computer itself can be reached at
+// address.
+func onThisComputer(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || net.ParseIP(host).IsLoopback()
 }
 
 // originPattern holds a scheme, a host name or IPv6 address, and maybe a port.
