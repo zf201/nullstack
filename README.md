@@ -12,19 +12,20 @@ With [Go](https://go.dev/dl), [Node.js](https://nodejs.org/en/download) and [Doc
 ```sh
 go install github.com/zf201/nullstack/cli/cmd/null@latest
 null new shop
-cd shop && npm ci --prefix web
+cd shop
 null dev
 ```
 
 The last one prints, shortened:
 
 ```text
-starting the database; the first time downloads it
-api │ 00001_base.sql
-api │ 00002_customers.sql
-api │ built in 1.3 s
+✓ Database         shop on 127.0.0.1:23594                          0.0 s
+✓ Migrations       4 of the app, 8 of the job queue                 0.5 s
+✓ Sample data      added from db/seed.sql
+✓ API              built                                            1.3 s
+✓ Web              ready                                            1.3 s
 
-  open http://127.0.0.1:5173
+➜ Open   http://127.0.0.1:5173
 ```
 
 If your shell does not find `null`, see [Getting started](docs/getting-started.md#install-null).

@@ -35,12 +35,11 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 ```sh
 null new shop
 cd shop
-npm ci --prefix web
 ```
 
 `null new` also says which tools are missing or too old. If your code will be on GitHub, add its address: `null new shop --module github.com/you/shop`.
 
-`npm ci` may report vulnerabilities. They are in packages for development, which never reach a server or a browser: `npm audit --omit=dev --prefix web` looks at the others, and finds none.
+It also installs the packages of the web app. If that fails, for example without a network, it prints the command to repeat later.
 
 ## Run it
 
@@ -50,7 +49,7 @@ Start Docker, then:
 null dev
 ```
 
-The first time, this downloads the database and the Go packages. Then it prints an address. Open it, and add a customer.
+The first time, this downloads the database and the Go packages. Then it prints an address. Open it: a new project has a few sample customers. Add one of your own.
 
 Now look at the terminal. The app has "sent" a mail about the new customer. In development, mail is only printed.
 
