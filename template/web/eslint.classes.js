@@ -27,6 +27,9 @@ const ownColour = new RegExp(`#[\\da-f]{3,8}\\b|(^|[\\s_,:(])(rgb|hsl|hwb|lab|lc
 const property = "(bg|text|border(-[trblxyse])?|divide|outline|ring(-offset)?|inset-ring|fill|stroke|from|via|to|decoration|accent|caret|placeholder)";
 const looksLikeColour = new RegExp(`^${property}-[a-z]+(-\\d+)?(/\\d+)?$`);
 const looksLikeSize = /^(text-(\d*x[sl]|sm|base|md|lg)|(rounded|shadow)(-[\w-]+)?)$/;
+// Stricter, for all other texts: "text-only" and "to-do" are words.
+const isSurelyColour = new RegExp(`^${property}-((black|white)|[a-z]+-(50|[1-9]00|950))(/\\d+)?$`);
+const isSurelySize = /^(text|rounded|shadow)-(\d*x[sl]|sm|md|lg)$/;
 
 const messages = {
   dark: "A colour of src/styles.css has a value for each theme already, so leave dark: out.",
@@ -39,13 +42,13 @@ const messages = {
 /** Says what is wrong with one class. Outside of class="…" only what is certainly meant as a class counts. */
 function problemOf(name, isClass) {
   const bare = name.replace(/^(.*:)?(?![^[]*\])/, "").replace(/^!|!$/g, "");
-  if (/(^|:)(max-|not-)?dark:[^\s]/.test(name)) return "dark";
+  if (/(^|:)(max-|not-)?dark:[a-z[]/.test(name) && (isClass || exists(name))) return "dark";
   const inBrackets = /\[(.*)\]/.exec(name.replace(/^\[[^\]]*\]:/, ""))?.[1] ?? "";
   if ((isClass || exists(name)) && ownColour.test(inBrackets.replace(/var\([^)]*\)/g, ""))) return "ownColour";
-  if (/^(text|rounded(-\w+)?)-\[[\d.]/.test(bare)) return "size";
+  if ((isClass || exists(name)) && /^(text|rounded(-\w+)?)-\[[\d.]/.test(bare)) return "size";
   if (exists(name)) return;
-  if (looksLikeSize.test(bare) && (isClass || bare.includes("-"))) return "size";
-  if (looksLikeColour.test(bare)) return "colour";
+  if ((isClass ? looksLikeSize : isSurelySize).test(bare)) return "size";
+  if ((isClass ? looksLikeColour : isSurelyColour).test(bare)) return "colour";
   return isClass ? "unknown" : undefined;
 }
 

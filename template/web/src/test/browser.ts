@@ -55,6 +55,11 @@ document.addEventListener("click", (event) => {
   else popover.showPopover();
 });
 
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 Element.prototype.getAnimations = () => [];
 Element.prototype.scrollIntoView = () => {};
 window.scrollTo = () => {};

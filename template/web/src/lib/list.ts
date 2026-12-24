@@ -51,7 +51,8 @@ export function useList<Row, Key extends QueryKey, After>(options: { queryKey: K
 
 /**
  * Puts a record that was just saved into every loaded list, so that the next edit
- * starts from it, and loads the lists again.
+ * starts from it, and loads the lists again. If a row of the list has more than the
+ * API answers after saving, such as a count, that is missing until the list is loaded.
  */
 export function saveRow<Row extends { id: string }>(queryClient: QueryClient, queryKey: QueryKey, saved: Row) {
   queryClient.setQueriesData<InfiniteData<Page<Row>>>(

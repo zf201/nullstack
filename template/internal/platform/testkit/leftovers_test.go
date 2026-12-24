@@ -1,9 +1,9 @@
 package testkit
 
 import (
-	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDropLeftoversKeepsDatabasesInUse(t *testing.T) {
@@ -20,12 +20,15 @@ func TestDropLeftoversKeepsDatabasesInUse(t *testing.T) {
 	used := url[strings.LastIndex(url, "/")+1:]
 	used, _, _ = strings.Cut(used, "?")
 
-	dropped, err := DropLeftovers(t.Context(), ServerURL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(dropped, left) {
-		t.Errorf("dropped = %q, want %s among them", dropped, left)
+	// More than once, because a test of "null db up" may be dropping it right now.
+	for range 50 {
+		if _, err := DropLeftovers(t.Context(), ServerURL()); err != nil {
+			t.Fatal(err)
+		}
+		if !exists(t, conn, left) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	for name, want := range map[string]bool{left: false, used: true, template: true, foreign: true} {
 		if got := exists(t, conn, name); got != want {

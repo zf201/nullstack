@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { useBack } from "../lib/back";
 import type { FormState } from "../lib/form";
+import { useAskToLeave } from "../lib/leave";
 import { texts } from "../lib/texts";
 import { Button } from "../ui/Button";
 import { confirm } from "../ui/Confirm";
@@ -46,6 +47,15 @@ export function FormDialog({ title, description, submitLabel, form, onClose, siz
     const { title, text, confirm: confirmLabel, cancel: cancelLabel } = texts.discard;
     return confirm({ title, text, confirmLabel, cancelLabel, danger: true });
   };
+
+  useAskToLeave({
+    isUnsaved: () => latest.current.isBusy || latest.current.isChanged,
+    ask: async () => {
+      if (!(await canClose())) return false;
+      onClose();
+      return true;
+    },
+  });
 
   return (
     <Dialog

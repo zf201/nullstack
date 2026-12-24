@@ -1,4 +1,6 @@
-import { expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { deleteCustomer } from "../api";
+import { client } from "../api/client.gen";
 import { getCustomerOptions } from "../api/@tanstack/preact-query.gen";
 import { problem, serve } from "../test/server";
 import { messageFor } from "./problem";
@@ -24,4 +26,38 @@ test.each([
     (reason: unknown) => reason,
   );
   expect(messageFor(error)).toContain("unexpected answer");
+});
+
+describe("a server that does not answer", () => {
+  const limits = () => {
+    const own = AbortSignal.timeout.bind(AbortSignal);
+    return vi.spyOn(AbortSignal, "timeout").mockImplementation(() => own(1));
+  };
+  const never = () =>
+    serve(
+      (request) =>
+        new Promise((_, reject) => {
+          request.signal.addEventListener("abort", () => reject(request.signal.reason as Error));
+        }),
+    );
+  afterEach(() => void vi.restoreAllMocks());
+
+  test("is given up after 30 seconds, and not asked again", async () => {
+    const timeout = limits();
+    const requests = never();
+    const error = await load().catch((reason: unknown) => reason);
+    expect(messageFor(error)).toContain("did not answer in time");
+    expect(timeout.mock.calls).toEqual([[30_000]]);
+    expect(requests).toHaveLength(1);
+  });
+
+  test("has longer if the call says so, and any time for an upload", async () => {
+    const timeout = limits();
+    serve(() => new Response(null, { status: 204 }));
+    await deleteCustomer({ path: { id: "1" }, meta: { timeout: 120_000 } });
+    expect(timeout.mock.calls).toEqual([[120_000]]);
+    const headers = { "Content-Type": "application/pdf" };
+    await client.post({ url: "/files", body: new Uint8Array([1]), bodySerializer: null, headers });
+    expect(timeout).toHaveBeenCalledTimes(1);
+  });
 });

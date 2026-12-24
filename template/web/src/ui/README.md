@@ -387,6 +387,14 @@ toast(messageFor(error), { tone: "error" });
 
 ## Hooks and helpers
 
+### goToSite
+
+`src/lib/leave`: Goes to another site, such as a payment or a sign-in, also right after a form was saved, where location.href can fail. Takes only complete http and https addresses.
+
+```tsx
+onSaved: (order) => goToSite(order.paymentUrl),
+```
+
 ### useFilters
 
 `src/lib/filters`: Keeps the search and the filters of a list in the address, so that reload, Back and a copied link show the same list.

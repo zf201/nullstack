@@ -39,7 +39,7 @@ function People() {
 
 function open(address = "/people") {
   history.replaceState(null, "", address);
-  renderWithQueries(
+  return renderWithQueries(
     <LocationProvider>
       <People />
     </LocationProvider>,
@@ -146,6 +146,27 @@ test("keeps the rows while it searches, and one entry in the history", async () 
   expect(location.search).toBe("?search=ev");
   expect(history.length).toBe(entries); // Back leaves the page, not one letter
   expect(load).toHaveBeenCalledTimes(1);
+});
+
+test("does not load more while the list is refreshed, which would cut that short", async () => {
+  answer({ items: [ana], next: "2" });
+  const { queryClient } = open();
+  const more = await screen.findByRole("button", { name: "Load more" });
+  const finish = answerLater();
+  void queryClient.invalidateQueries();
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  await userEvent.click(more);
+  await act(() => finish({ items: [ana, eva], next: "3" }));
+  await screen.findByText("Eva");
+  expect(load.mock.calls).toEqual([["", {}]]);
+});
+
+test("Escape clears the search", async () => {
+  answer({ items: [ana] });
+  open("/people?search=a");
+  await userEvent.type(input(), "b{Escape}");
+  expect(input().value).toBe("");
+  await waitFor(() => expect(location.search).toBe(""));
 });
 
 describe("the search field", () => {

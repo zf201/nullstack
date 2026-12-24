@@ -1,8 +1,10 @@
 import { type ComponentChildren, Fragment } from "preact";
-import { useLocation } from "preact-iso";
-import { useEffect, useErrorBoundary, useRef, useState } from "preact/hooks";
+import { LocationProvider, useLocation } from "preact-iso";
+import { useEffect, useErrorBoundary, useMemo, useRef, useState } from "preact/hooks";
 import { appName } from "../lib/app";
+import { afterGoingBack, isBackEntry, isGoingBack } from "../lib/back";
 import { cx } from "../lib/cx";
+import { askToLeave, isOtherPage, losesUnsaved } from "../lib/leave";
 import { useShortcut } from "../lib/shortcuts";
 import { remember, remembered } from "../lib/storage";
 import { texts } from "../lib/texts";
@@ -39,7 +41,8 @@ type AppShellProps = { nav: readonly NavItem[]; user?: User; children: Component
  * <AppShell nav={nav} user={user}><Router>…</Router></AppShell>
  */
 export function AppShell({ nav, user, children }: AppShellProps) {
-  const { path } = useLocation();
+  const location = useSafeLocation();
+  const { path } = location;
   const [isRail, toggleRail] = useRail();
   const [open, setOpen] = useState<"drawer" | "goTo" | null>(null);
   const main = useRef<HTMLElement>(null);
@@ -57,7 +60,7 @@ export function AppShell({ nav, user, children }: AppShellProps) {
 
   const goTo = () => setOpen("goTo");
   return (
-    <>
+    <LocationProvider.ctx.Provider value={location}>
       <a
         href="#content"
         class="fixed top-2 left-2 z-50 -translate-y-20 rounded-md border border-line bg-raised px-3 py-1.5 font-medium shadow-pop focus:translate-y-0"
@@ -97,22 +100,62 @@ export function AppShell({ nav, user, children }: AppShellProps) {
       {open === "goTo" && <GoTo nav={nav} onClose={() => setOpen(null)} />}
       <Toaster />
       <Confirmer />
-    </>
+    </LocationProvider.ctx.Provider>
   );
 }
 
 /** Keeps the navigation when a page breaks, until the next page or another try. */
 function Boundary({ path, children }: { path: string; children: ComponentChildren }) {
-  const [error, reset] = useErrorBoundary((reason: unknown) => console.error(reason)) as [unknown, () => void];
-  const latest = useRef(reset);
-  latest.current = reset;
-  useEffect(() => latest.current(), [path]);
-  if (!error) return <>{children}</>;
+  const [brokenPath, setBrokenPath] = useState<string>();
+  useErrorBoundary((reason: unknown) => {
+    console.error(reason);
+    setBrokenPath(path);
+  });
+  if (brokenPath !== undefined && brokenPath !== path) setBrokenPath(undefined); // the page may work next time
+  if (brokenPath !== path) return <>{children}</>;
   return (
-    <Notice tone="danger" title={texts.pageBroke} action={{ label: texts.tryAgain, icon: "rotate-cw", onClick: reset }}>
+    <Notice tone="danger" title={texts.pageBroke} action={{ label: texts.tryAgain, icon: "rotate-cw", onClick: () => setBrokenPath(undefined) }}>
       {texts.problem.again}
     </Notice>
   );
+}
+
+/** The way to other pages, which asks first if a form has text that is not saved. */
+function useSafeLocation() {
+  const location = useLocation();
+  const safe = useMemo(() => {
+    const route = (url: string, replace?: boolean) => {
+      const go = () =>
+        afterGoingBack(() => {
+          // The entry that useBack added for a form gives way to the next page, which
+          // starts at its top. The router sees to that only for a new entry.
+          const isInstead = !replace && isBackEntry();
+          const startsAtTop = isInstead && isOtherPage(url);
+          location.route(url, replace || isInstead);
+          if (startsAtTop) window.scrollTo(0, 0);
+        });
+      if (!losesUnsaved(url)) return go();
+      void askToLeave().then((yes) => yes && go());
+    };
+    return { ...location, route };
+  }, [location]);
+
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>("a[href]");
+      const isElsewhere = event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey; // such as a new tab
+      if (!link || isElsewhere || link.target || link.download || link.origin !== window.location.origin) return;
+      if (link.getAttribute("href")?.startsWith("#")) return; // a place on this page
+      // Everything else is for the router, which knows nothing of forms and their entries.
+      if (!losesUnsaved(link.href) && !isGoingBack() && !(isBackEntry() && isOtherPage(link.href))) return;
+      event.preventDefault();
+      event.stopPropagation(); // the router listens on the window
+      safe.route(link.pathname + link.search + link.hash);
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, [safe]);
+  return safe;
 }
 
 /** Whether the sidebar shows only icons: by choice, or else because the window is narrow. */

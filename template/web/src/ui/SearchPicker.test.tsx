@@ -63,8 +63,12 @@ test("searches once typing pauses, and stops the search before", async () => {
   await userEvent.clear(field());
   await userEvent.type(field(), "ev");
   expect(search.mock.calls[2]?.[1].aborted).toBe(true);
-  await act(() => finish([ana])); // too late
   await waitFor(() => expect(options()).toEqual(["Eva"]));
+  await act(async () => {
+    finish([ana]); // too late
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(options()).toEqual(["Eva"]);
 });
 
 test("closes on Escape, and a second Escape brings the value back", async () => {

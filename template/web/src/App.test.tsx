@@ -108,13 +108,37 @@ test("says that nobody is signed in, without another try", async () => {
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
-test("keeps the navigation when a page breaks", async () => {
+test("keeps the navigation when a page breaks, later or at once", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  serve(() => json({ items: [{ ...ana, status: null, name: { not: "text" } }, null] }));
+  serve(() => json({ items: [null] }));
   open("/customers");
   await screen.findByText("This page could not be shown");
-  serve(() => json({ items: [ana] }));
   await userEvent.click(screen.getByRole("link", { name: "Components" }));
   await screen.findByRole("heading", { name: "Components" });
+  await userEvent.click(screen.getByRole("link", { name: "Customers" })); // breaks at once, from the cache
+  await screen.findByText("This page could not be shown");
   log.mockRestore();
+});
+
+test("asks before a link or a toast drops what was typed", async () => {
+  serve((request) => (request.method === "GET" && !request.url.endsWith("/1") ? json({ items: [] }) : json(ana, request.method === "GET" ? 200 : 201)));
+  open("/customers");
+  await screen.findByRole("heading", { name: "No customers yet" });
+  await userEvent.keyboard("n");
+  await userEvent.type(await screen.findByLabelText("Name"), "Ana");
+  await userEvent.type(screen.getByLabelText("Email"), "ana@example.com");
+  await userEvent.click(screen.getByRole("button", { name: "Add customer" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await userEvent.keyboard("n");
+  await userEvent.type(await screen.findByLabelText("Name"), "Eva");
+
+  await userEvent.click(screen.getByRole("link", { name: "Components" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect([location.pathname, screen.getByLabelText<HTMLInputElement>("Name").value]).toEqual(["/customers", "Eva"]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Open" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Discard" }));
+  await screen.findByRole("heading", { name: "Ana" });
+  expect(location.pathname).toBe("/customers/1");
 });

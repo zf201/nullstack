@@ -1,10 +1,10 @@
 import type { ComponentChildren } from "preact";
-import { useId, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { cx } from "../lib/cx";
-import { anchor } from "./anchor";
 import { Icon } from "./Icon";
 import type { IconName } from "./icons";
 import { Kbd } from "./Kbd";
+import { keepPlaced } from "./place";
 
 export type MenuItem =
   | { label: string; icon?: IconName; onSelect?: () => void; href?: string; danger?: boolean; disabled?: boolean; shortcut?: string }
@@ -45,6 +45,11 @@ export function Menu({ label, items, side = "bottom", align = "end", children }:
   const [isOpen, setIsOpen] = useState(false);
   const [wasOpen, setWasOpen] = useState(false); // a table has many menus, and few are opened
   const startAtEnd = useRef(false);
+
+  useLayoutEffect(() => {
+    const button = document.querySelector<HTMLElement>(`[popovertarget="${id}"]`);
+    if (isOpen && list.current && button) return keepPlaced(list.current, button, { side, align });
+  }, [isOpen, id, side, align]);
 
   const all = () => [...(list.current?.querySelectorAll<HTMLElement>("[role^=menuitem]:not([aria-disabled=true])") ?? [])];
   const close = () => list.current?.hidePopover(); // gives the focus back to the button
@@ -129,7 +134,7 @@ export function Menu({ label, items, side = "bottom", align = "end", children }:
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           event.preventDefault();
           startAtEnd.current = event.key === "ArrowUp";
-          list.current?.showPopover({ source: event.currentTarget as HTMLElement });
+          list.current?.showPopover();
         },
       })}
       <div
@@ -139,25 +144,19 @@ export function Menu({ label, items, side = "bottom", align = "end", children }:
         role="menu"
         tabIndex={-1}
         aria-label={label}
-        data-side={side}
-        data-align={align}
         onKeyDown={onKeyDown}
         onBeforeToggle={(event) => {
-          if (event.newState !== "open") return;
-          const button = document.querySelector<HTMLElement>(`[popovertarget="${id}"]`);
-          if (button) anchor(event.currentTarget, button);
-          setWasOpen(true);
+          setIsOpen(event.newState === "open");
+          if (event.newState === "open") setWasOpen(true);
         }}
         onToggle={(event) => {
-          const isOpenNow = event.newState === "open";
-          setIsOpen(isOpenNow);
-          if (isOpenNow)
+          if (event.newState === "open")
             all()
               .at(startAtEnd.current ? -1 : 0)
               ?.focus();
           startAtEnd.current = false;
         }}
-        class="popup max-w-80 min-w-46 rounded-lg border border-line bg-raised p-1 text-left text-ink shadow-pop"
+        class="popup max-w-[min(20rem,calc(100vw-16px))] min-w-46 rounded-lg border border-line bg-raised p-1 text-left text-ink shadow-pop"
       >
         {wasOpen &&
           items.map((item, i) => {

@@ -2,12 +2,12 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { cx } from "../lib/cx";
 import { isComposing } from "../lib/shortcuts";
 import { texts } from "../lib/texts";
-import { anchor } from "./anchor";
 import { Button } from "./Button";
 import { labelIdOf, useField } from "./Field";
 import { Icon } from "./Icon";
 import { Input } from "./Input";
 import { Option, useListbox } from "./listbox";
+import { keepPlaced } from "./place";
 
 const pickerDelay = 200; // milliseconds without typing
 
@@ -78,11 +78,14 @@ export function SearchPicker<Item extends Value, Value extends { id: string }>(p
     if (!isOpen) return;
     const popup = list.current;
     if (!popup || !field.current) return;
-    anchor(popup, field.current);
-    popup.showPopover({ source: field.current });
+    popup.showPopover();
+    const stop = keepPlaced(popup, field.current, { align: "fill" });
     // The keyboard of a phone covers the lower half of the screen.
     if (matchMedia("(pointer: coarse)").matches) popup.parentElement?.scrollIntoView({ block: "start", behavior: "smooth" });
-    return () => popup.hidePopover();
+    return () => {
+      stop();
+      popup.hidePopover();
+    };
   }, [isOpen]);
 
   const open = () => !disabled && setIsOpen(true);
@@ -157,11 +160,9 @@ export function SearchPicker<Item extends Value, Value extends { id: string }>(p
       {/* eslint-disable-next-line jsx-a11y-x/no-static-element-interactions */}
       <div
         ref={list}
-        id={`${listId}-popup`}
         popover="manual"
-        data-align="fill"
         onMouseDown={(event) => event.preventDefault()}
-        class="popup max-h-60 overflow-y-auto rounded-lg border border-line bg-raised p-1 text-ink shadow-pop"
+        class="popup max-h-60 rounded-lg border border-line bg-raised p-1 text-ink shadow-pop"
       >
         {status && (
           <p aria-hidden="true" class="p-2 text-ink-2">

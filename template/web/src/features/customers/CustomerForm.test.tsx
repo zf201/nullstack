@@ -6,7 +6,7 @@ import { renderWithQueries } from "../../test/render";
 import { json, problem, serve } from "../../test/server";
 import { CustomerForm } from "./CustomerForm";
 
-// What every form does is tested in layouts/FormDialog.test.tsx and ui/Modal.test.tsx.
+// What every form does is tested in layouts/FormDialog.test.tsx.
 
 const ana: Customer = { id: "1", name: "Ana", email: "ana@example.com", status: "active", notes: "", version: 3, createdAt: "2026-01-01T00:00:00Z" };
 
