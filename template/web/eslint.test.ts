@@ -34,6 +34,12 @@ export function Button({ children }: { children: ComponentChildren }) {
   return <button type="button" title={total.name}>{children}</button>;
 }
 `,
+  "src/ui/Input.tsx": `type Props = { id: string; value: string; onValue: (value: string) => void };
+
+export function Input({ id, value, onValue }: Props) {
+  return <input id={id} value={value} onInput={(event) => onValue(event.currentTarget.value)} />;
+}
+`,
   "src/layouts/Frame.tsx": `import type { ComponentChildren } from "preact";
 import { total } from "../lib/money";
 import { Button } from "../ui/Button";
@@ -55,6 +61,7 @@ import type { Order } from "../../api";
 import { Frame } from "../../layouts/Frame";
 import { total } from "../../lib/money";
 import { Button } from "../../ui/Button";
+import { Input } from "../../ui/Input";
 import { Row } from "./Row";
 
 export function OrderList({ order }: { order: Order }) {
@@ -63,7 +70,7 @@ export function OrderList({ order }: { order: Order }) {
   return (
     <Frame>
       <label for={id}>Total</label>
-      <input id={id} value={text} onInput={(event) => setText(event.currentTarget.value)} />
+      <Input id={id} value={text} onValue={setText} />
       <ul>
         <Row />
       </ul>
@@ -185,6 +192,30 @@ export const used: unknown[] = [useState, render, forwardRef];
 `,
   "src/components/lazy.ts": `export const card = 1; // want no-restricted-syntax pages, features/<name>, layouts, ui or lib
 export const later = () => import("react-dom/client"); // want no-restricted-syntax preact/hooks
+`,
+
+  // The look of the app.
+  "src/features/orders/Raw.tsx": `export const raw = [
+  <button type="button">Save</button>, // want no-restricted-syntax ui/Button
+  <input aria-label="Name" />, // want no-restricted-syntax ui/Input
+  <textarea aria-label="Note" />, // want no-restricted-syntax ui/Textarea
+  <select aria-label="Status" />, // want no-restricted-syntax ui/Select
+  <dialog aria-label="Order" />, // want no-restricted-syntax ui/Dialog
+  <table />, // want no-restricted-syntax ui/Table
+  <p class="flex text-ink-2 hover:bg-hover">text</p>,
+];
+`,
+  "src/ui/Look.tsx": `const isOpen = true;
+export const look = [
+  <p class="p-2 dark:bg-page" />, // want no-restricted-syntax leave dark: out
+  <p class="p-2 hover:bg-blue-700" />, // want no-restricted-syntax does not exist here
+  <p class={isOpen ? "text-white" : "text-ink"} />, // want no-restricted-syntax does not exist here
+  <p class={\`border-gray-200/50 \${isOpen}\`} />, // want no-restricted-syntax does not exist here
+  <p class="bg-[#ff0000]" />, // want no-restricted-syntax only in src/styles.css
+  <p class="text-2xl" />, // want no-restricted-syntax sizes of texts
+  <p style={{ color: "red" }} />, // want no-restricted-syntax Use classes
+  <p class="max-w-[44ch] border-line-strong text-xl shadow-pop">A text about dark: colours and white-space</p>,
+];
 `,
 
   // Bugs.
