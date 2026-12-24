@@ -79,6 +79,16 @@ POST   /api/customers        create-customer   signed in
 GET    /api/customers/{id}   get-customer      signed in
 ```
 
+### `null about`
+
+Shows what this project is: its module, the version of nullstack it was made from, the versions of Go, Node.js, Postgres and the libraries, the environment, pending migrations, and how many operations and modules it has. Of the settings it only says which are set, never the values. It changes nothing.
+
+| Flag | Meaning |
+|---|---|
+| `--json` | for programs: the names stay the same, and what is not known is `null` |
+
+If the database does not answer, `database.problem` in the JSON says why. The version of nullstack is `unknown` if the project was made from a folder that is no clone of it.
+
 ### `null doctor`
 
 Checks your computer and the project, and says for each problem how to repair it. Run it when something does not work, or after a `git clone`. It changes nothing and uses no network.

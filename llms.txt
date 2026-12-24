@@ -11,7 +11,7 @@ cd shop && npm ci --prefix web
 nohup null dev &
 ```
 
-`null` is installed into `$(go env GOPATH)/bin`, which must be in `PATH`. `null dev` prints the address of the app; without `nohup` it ends with the shell that started it. If something does not work, `null doctor` says how to repair it.
+`null` is installed into `$(go env GOPATH)/bin`, which must be in `PATH`. `null dev` prints the address of the app; without `nohup` it ends with the shell that started it. If something does not work, `null doctor` says how to repair it; `null about --json` describes the project.
 
 Working inside a project? Read the `AGENTS.md` in its main folder first. It holds the rules, and it is the version that fits that project. The pages below describe the newest nullstack. A project was made by the version in its `.nullstack-version`, and does not change with nullstack.
 

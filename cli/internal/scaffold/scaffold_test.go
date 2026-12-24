@@ -156,6 +156,8 @@ var ofNullstack = map[string][]string{
 	"cmd/dev/packages.go":      {`"User-Agent", "nullstack"`},
 	"cmd/dev/packages_test.go": {`User-Agent`},
 	"README.md":                {`github.com/zf201/nullstack/`},
+	"cmd/dev/about.go":         {`"` + versionFile + `"`, `json:"nullstack"`, `row("nullstack", `},
+	"cmd/dev/about_test.go":    {`"` + versionFile + `"`, `"nullstack"`},
 }
 
 func TestNothingOfTheTemplateIsLeft(t *testing.T) {

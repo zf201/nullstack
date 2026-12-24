@@ -17,6 +17,7 @@ If `null` is not installed, `go run ./cmd/dev check` is `null check`, and so on.
 | `null db reset --yes` | to start over; deletes all local data |
 | `null db shell` | to look into the database: `echo 'SELECT 1' \| null db shell` |
 | `null routes` | to see the API |
+| `null about --json` | to see versions, settings that are set, and pending migrations |
 | `null doctor` | when something does not work here; it says how to repair it |
 
 The linters in `null check` guard the layers below. Each finding says what to do.

@@ -52,6 +52,12 @@ Run it after changing a migration, a queries.sql or an operation of the API.
 Prints method, path, operation and access. It needs no database.
 
   null routes`},
+	{group: "Find out", name: "about", summary: "show versions, settings, migrations and size of the project", flags: []string{"--json"}, run: about, help: `
+Changes nothing. Of the settings it only says which are set, never the values.
+
+  --json   for programs; what is not known is null
+
+  null about --json`},
 	{group: "Find out", name: "doctor", summary: "check this computer and the project, and say how to repair them", run: doctor, help: `
 Changes nothing and uses no network. It ends with exit code 1 if there is a
 problem (✗). A warning (!) is no reason to stop: null dev repairs it by itself,
