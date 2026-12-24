@@ -104,7 +104,7 @@ Who gets a mail when a backup fails for good, or when the last good one is older
 
 ### `PORT`
 
-The port of the API. Default: `8080`.
+The port of the API. `null new` chooses one for each project. Default: `8080`.
 
 ### `ALLOWED_ORIGINS`
 
@@ -122,7 +122,7 @@ The file for the log, such as `/home/you/logs/app.log`. Default: the terminal. S
 
 ### `WEB_PORT`
 
-The port of the web app under `null dev`. Default: `5173`. The built app does not use it.
+The port of the web app under `null dev`. `null new` chooses one for each project. If you change it, change it in `BASE_URL` too. Default: `5173`. The built app does not use it.
 
 ## For tests
 

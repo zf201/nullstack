@@ -16,7 +16,7 @@ import (
 )
 
 // firstCommit makes the project in dir a git repository with one commit, as the
-// user would: with their settings and hooks. The project works without, so the
+// user would: with their settings and hooks, but always on the branch main. The project works without, so the
 // notes only say what is left to do. files are what belongs in the commit, and
 // parent is where the project will be.
 func firstCommit(ctx context.Context, dir, parent string, files []string, o Options) (id string, notes []string) {
@@ -32,9 +32,9 @@ func firstCommit(ctx context.Context, dir, parent string, files []string, o Opti
 		return "", []string{fmt.Sprintf("It is inside the git repository %s, so it has none of its own, and is not committed yet. Then: %s && %s -- .", repository, add, commit)}
 	}
 	if _, err := exec.LookPath("git"); err != nil {
-		return "", []string{"There is no first commit, because git is not installed: https://git-scm.com/downloads. Then: git init " + o.Name + " && " + add + " && " + commit}
+		return "", []string{"There is no first commit, because git is not installed: https://git-scm.com/downloads. Then: git init -b main " + o.Name + " && " + add + " && " + commit}
 	}
-	if _, err := git(ctx, dir, "init", "--quiet"); err != nil {
+	if _, err := git(ctx, dir, "-c", "init.defaultBranch=main", "init", "--quiet"); err != nil {
 		return "", []string{fmt.Sprintf("There is no git repository: %v", err)}
 	}
 	paths := strings.NewReader(strings.Join(files, "\x00"))
