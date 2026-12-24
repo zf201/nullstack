@@ -122,6 +122,21 @@ export const later = () => import("../orders/OrderList"); // want boundaries/dep
 
 export const used = Row;
 `,
+  "src/features/orders/orders.css": `.row { color: red; }
+`,
+  "src/features/orders/icon.svg": `<svg xmlns="http://www.w3.org/2000/svg" />
+`,
+  "src/features/orders/assets.ts": `import "./orders.css";
+import icon from "./icon.svg";
+
+export const own = icon;
+`,
+  "src/features/billing/assets.ts": `import "../orders/orders.css"; // want boundaries/dependencies another feature
+import icon from "../orders/icon.svg"; // want boundaries/dependencies another feature
+import address from "../orders/icon.svg?url"; // want boundaries/dependencies another feature
+
+export const foreign = [icon, address];
+`,
   "src/features/billing/alias.ts": `import { Row } from "@/features/orders/Row"; // want boundaries/dependencies another feature
 
 export const used = Row;

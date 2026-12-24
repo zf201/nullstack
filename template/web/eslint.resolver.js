@@ -20,5 +20,11 @@ function options(tsconfig) {
 
 export function resolve(source, file, { tsconfig }) {
   const { resolvedModule } = ts.resolveModuleName(source, file, options(tsconfig), ts.sys);
-  return resolvedModule ? { found: true, path: resolvedModule.resolvedFileName } : { found: false };
+  if (resolvedModule) return { found: true, path: resolvedModule.resolvedFileName };
+  // TypeScript does not look for styles and images. Vite allows "?url" after them.
+  if (source.startsWith(".")) {
+    const asset = path.resolve(path.dirname(file), source.replace(/\?.*$/, ""));
+    if (ts.sys.fileExists(asset)) return { found: true, path: asset };
+  }
+  return { found: false };
 }
