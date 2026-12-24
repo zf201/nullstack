@@ -59,7 +59,13 @@ Compares the generated files with their sources, then runs the linters and all t
 
 | Flag | Meaning |
 |---|---|
-| `--fast` | test only the Go packages that your uncommitted changes can affect, and skip the web app if nothing in `web/` or `api/` changed |
+| `--fast` | test only the Go packages that the changes of your branch can affect, and skip the web app if nothing in `web/` or `api/` changed |
+
+`--fast` counts everything since your branch left the main branch: commits, and what is not committed yet. On the main branch itself it counts what is not pushed. If there is nothing of that, it takes the last commit. Its first line says what it compared with:
+
+```text
+changes since 3f2a1b4, the last commit shared with origin/main
+```
 
 If `web/package-lock.json` is not the one of the main branch, it also checks [the age of the packages](security.md#packages).
 

@@ -51,6 +51,7 @@ func check(ctx context.Context, t *tool, args []string) error {
 		if affected, err = findChanges(ctx); err != nil {
 			return err
 		}
+		fmt.Fprintln(t.out, affected.since)
 		scope = affected.String()
 	}
 	if err := prerequisites(ctx, len(affected.packages) > 0); err != nil {

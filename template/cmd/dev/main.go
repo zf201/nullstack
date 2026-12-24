@@ -40,8 +40,10 @@ running then, use nohup.
 Compares the generated files, then runs the linters and all tests, and tries to
 build the web app. It changes no file.
 
-  --fast   only test the Go packages that uncommitted changes can affect, and
-           skip the web app if nothing in web/ or api/ changed
+  --fast   only test the Go packages that the changes of your branch can affect,
+           and skip the web app if nothing in web/ or api/ changed. It compares
+           with the last commit shared with the main branch; if there is
+           nothing newer, it takes the last commit
 
   null check --fast`},
 	{group: "Every day", name: "gen", summary: "generate the database code, api/openapi.json and the web client", run: gen, help: `

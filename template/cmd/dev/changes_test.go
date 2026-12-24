@@ -49,6 +49,12 @@ func TestFastRunsWhatAChangeCanBreak(t *testing.T) {
 	}
 	git(t, project, "add", "-A")
 	git(t, project, "commit", "-q", "-m", "one")
+	if got, err := findChanges(t.Context()); err != nil || !slices.Equal(got.packages, []string{"./..."}) || !got.web {
+		t.Errorf("after the first commit = %+v, %v; want everything, which it brought", got, err)
+	}
+	write(t, project, "NOTES.md", "")
+	git(t, project, "add", "-A")
+	git(t, project, "commit", "-q", "-m", "two")
 
 	for _, c := range []struct {
 		name, file, content string
@@ -88,6 +94,63 @@ func TestFastRunsWhatAChangeCanBreak(t *testing.T) {
 	git(t, project, "rm", "-q", "-r", "above")
 	if got, err := findChanges(t.Context()); err != nil || !slices.Equal(got.packages, []string{"./..."}) {
 		t.Errorf("a removed package = %+v, %v; want everything", got, err)
+	}
+}
+
+// A clean tree with commits must not pass without a test.
+func TestFastComparesWithTheMainBranch(t *testing.T) {
+	project := repository(t, "app")
+	commit := func(name, content string) {
+		t.Helper()
+		write(t, project, name, content)
+		git(t, project, "add", "-A")
+		git(t, project, "commit", "-q", "-m", name)
+	}
+	want := func(state, packages, since string) {
+		t.Helper()
+		got, err := findChanges(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got.packages)
+		if strings.Join(got.packages, " ") != packages || !strings.Contains(got.since, since) {
+			t.Errorf("%s: %q, compared with %q; want %q and %q", state, got.packages, got.since, packages, since)
+		}
+	}
+	commit("one.md", "")
+	commit("above/above.go", "package above\n")
+	want("a clean main branch without a server", "x/above", "of the last commit")
+	write(t, project, "top/top.go", "package top\n")
+	want("a change on it", "x/top", "since the last commit")
+	git(t, project, "checkout", "-q", "top/top.go")
+
+	git(t, project, "checkout", "-q", "-b", "feature")
+	want("a new branch", "x/above", "of the last commit")
+	commit("files/files.go", "package files\n")
+	commit("two.md", "")
+	want("a clean branch with commits", "x/files", "shared with main")
+	write(t, project, "top/new.go", "package top\n")
+	write(t, project, "above/staged.go", "package above\n")
+	git(t, project, "add", "above")
+	want("commits, a staged and a new file", "x/above x/files x/top", "shared with main")
+	git(t, project, "stash", "-q", "-u")
+
+	// What others did on the main branch meanwhile is not a change of this one.
+	git(t, project, "checkout", "-q", "main")
+	commit("tested/tested.go", "package tested\n\nvar X int\n")
+	git(t, project, "checkout", "-q", "feature")
+	want("a main branch that went on", "x/files", "shared with main")
+
+	git(t, project, "checkout", "-q", "main")
+	git(t, project, "update-ref", "refs/remotes/origin/main", "main~1")
+	commit("three.md", "")
+	want("a main branch that is not pushed", "x/tested", "shared with origin/main")
+	commit("top/top.go", "package top\n\nvar X int\n")
+	git(t, project, "update-ref", "refs/remotes/origin/main", "main")
+	want("a main branch that is pushed", "x/top", "of the last commit")
+	git(t, project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	if got := mainBranch(t.Context()); got != "origin/main" {
+		t.Errorf("main branch = %q, want the name that people know", got)
 	}
 }
 
