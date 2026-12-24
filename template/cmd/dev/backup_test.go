@@ -82,7 +82,7 @@ func databases(t *testing.T, url string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, _ := pool.Query(t.Context(), "SELECT datname FROM pg_database WHERE starts_with(datname, $1) AND datname <> $1", local.Name[:min(len(local.Name), 40)])
+	rows, _ := pool.Query(t.Context(), "SELECT datname FROM pg_database WHERE starts_with(datname, $1) AND datname <> $2", local.Name[:min(len(local.Name), 40)], local.Name)
 	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		t.Fatal(err)
