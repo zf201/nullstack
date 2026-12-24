@@ -154,6 +154,20 @@ jobs:
         working-directory: ${{ runner.temp }}/demo-app
         env:
           TEST_DATABASE_URL: postgres://demo_app:demo_app@127.0.0.1:5432/demo_app?sslmode=disable
+      - name: Modules that null makes are like the example
+        run: |
+          cp -R "$RUNNER_TEMP/demo-app" "$RUNNER_TEMP/compared"
+          .github/compare-example.sh "$RUNNER_TEMP/compared"
+      # One with every kind of field and one that belongs to it, both as they are written.
+      - name: They pass null check as they are
+        run: |
+          null make module orders --belongs-to customers --fields "number:string label:string? details:text notes:text? contact:email copy_to:email?
+            quantity:int priority:int? is_paid:bool ordered_on:date due_on:date? total:money discount:money? status:open|in_progress|done"
+          null make module order-lines --belongs-to orders --fields "title:string price:money"
+          null check
+        working-directory: ${{ runner.temp }}/demo-app
+        env:
+          TEST_DATABASE_URL: postgres://demo_app:demo_app@127.0.0.1:5432/demo_app?sslmode=disable
       - name: It finds nothing to repair
         run: null doctor && null about --json
         working-directory: ${{ runner.temp }}/demo-app
