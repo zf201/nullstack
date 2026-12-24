@@ -69,6 +69,13 @@ func main() {
 	switch os.Args[1] {
 	case "fail":
 		os.Exit(3)
+	case "pid":
+		fmt.Println(os.Getpid())
+	case "sleep": // handles no signal itself
+		fmt.Println("ready")
+		time.Sleep(time.Minute)
+	case "ignored":
+		fmt.Println(signal.Ignored(os.Interrupt), signal.Ignored(syscall.SIGHUP))
 	case "crash":
 		syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		time.Sleep(time.Minute)
@@ -189,8 +196,10 @@ func TestExitCodePassedOn(t *testing.T) {
 	if code, _, stderr := finish(t, null(t, root, "fail")); code != 3 || stderr != "" {
 		t.Errorf("exit code = %d, %q; want 3 and no message", code, stderr)
 	}
-	if code, _, _ := finish(t, null(t, root, "crash")); code != 128+int(syscall.SIGKILL) {
-		t.Errorf("exit code = %d for a killed command, want %d", code, 128+int(syscall.SIGKILL))
+	cmd := null(t, root, "crash")
+	finish(t, cmd)
+	if got := endedBy(cmd); got != syscall.SIGKILL {
+		t.Errorf("a killed command ended by %v, want %v", got, syscall.SIGKILL)
 	}
 }
 
@@ -254,13 +263,8 @@ func TestBuildFailure(t *testing.T) {
 
 func TestKilledBuild(t *testing.T) {
 	root := newProject(t, fakeDev)
-	tools := t.TempDir()
-	write(t, tools, "go", "#!/bin/sh\nkill -9 $$\n")
-	if err := os.Chmod(filepath.Join(tools, "go"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	cmd := null(t, root, "check")
-	cmd.Env = append(cmd.Env, "PATH="+tools+":/bin:/usr/bin")
+	cmd.Env = append(cmd.Env, fakeGo(t, "kill -9 $$\n"))
 	if code, _, stderr := finish(t, cmd); code != 1 || !strings.Contains(stderr, "killed") {
 		t.Errorf("null = %d, %q; want 1 and what happened to Go", code, stderr)
 	}
@@ -276,61 +280,146 @@ func TestWithoutGo(t *testing.T) {
 	}
 }
 
-// builds returns what null keeps in the cache for all projects.
-func builds(t *testing.T) []string {
+// endedBy returns the signal that ended cmd, or 0.
+func endedBy(cmd *exec.Cmd) syscall.Signal {
+	if status := cmd.ProcessState.Sys().(syscall.WaitStatus); status.Signaled() {
+		return status.Signal()
+	}
+	return 0
+}
+
+// cached returns what null keeps for all projects under the name.
+func cached(t *testing.T, name string) []string {
 	t.Helper()
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := filepath.Glob(filepath.Join(cache, "nullstack", "dev", "*", "*"))
+	found, err := filepath.Glob(filepath.Join(cache, "nullstack", "dev", "*", name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return found
 }
 
-// newBuild returns the file that the call added to the cache.
+// newBuild returns the binary that the call added to the cache.
 func newBuild(t *testing.T, call func()) string {
 	t.Helper()
-	before := builds(t)
+	before := cached(t, "dev")
 	call()
-	added := slices.DeleteFunc(builds(t), func(path string) bool { return slices.Contains(before, path) })
+	added := slices.DeleteFunc(cached(t, "dev"), func(path string) bool { return slices.Contains(before, path) })
 	if len(added) != 1 {
-		t.Fatalf("new files in the cache = %v, want one build", added)
+		t.Fatalf("new builds in the cache = %v, want one", added)
 	}
 	return added[0]
 }
 
+func version(t *testing.T, root, want string) {
+	t.Helper()
+	if code, stdout, stderr := finish(t, null(t, root, "version")); code != 0 || stdout != want+"\n" {
+		t.Fatalf("null = %d, %q, %q; want %s", code, stdout, stderr, want)
+	}
+}
+
 func TestBuildsOnlyWhatChanged(t *testing.T) {
 	root := newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1))
-	version := func(want string) {
-		t.Helper()
-		if code, stdout, stderr := finish(t, null(t, root, "version")); code != 0 || stdout != want+"\n" {
-			t.Fatalf("null = %d, %q, %q; want %s", code, stdout, stderr, want)
-		}
-	}
-	binary := newBuild(t, func() { version("one") })
+	binary := newBuild(t, func() { version(t, root, "one") })
 	first, err := os.Stat(binary)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// macOS checks a new file when it first runs, which takes a while.
-	version("one")
+	version(t, root, "one")
 	if again, err := os.Stat(binary); err != nil || !os.SameFile(first, again) {
 		t.Errorf("the same sources gave a new file, %v", err)
 	}
 
 	write(t, root, "cmd/dev/main.go", strings.Replace(fakeDev, "VERSION", "two", 1))
-	version("two")
+	version(t, root, "two")
+}
+
+// A new build takes the place of the old one in one step: calls at the same time
+// find a whole binary, and what runs the old one keeps its file.
+func TestReplacesTheBinaryAtOnce(t *testing.T) {
+	root := newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1))
+	var running *exec.Cmd
+	var rest func() string
+	binary := newBuild(t, func() {
+		running = null(t, root, "signals")
+		rest = startReady(t, running)
+	})
+	old, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.Stat(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	write(t, root, "cmd/dev/main.go", strings.Replace(fakeDev, "VERSION", "two", 1))
+	// Everything a call could have found at the path, from before the build until
+	// after it.
+	watching, done, seen := make(chan struct{}), make(chan struct{}), make(chan [][]byte)
+	go func() {
+		var found [][]byte
+		for last := false; ; {
+			content, _ := os.ReadFile(binary) // empty if the file is missing
+			if len(found) == 0 {
+				close(watching)
+			}
+			if len(found) == 0 || !bytes.Equal(found[len(found)-1], content) {
+				found = append(found, content)
+			}
+			if last {
+				seen <- found
+				return
+			}
+			select {
+			case <-done:
+				last = true
+			default:
+			}
+		}
+	}()
+	<-watching
+	version(t, root, "two")
+	close(done)
+	found := <-seen
+
+	if len(found) != 2 || !bytes.Equal(found[0], old) {
+		t.Errorf("the path held %d different contents, want the old build and then the new one", len(found))
+	}
+	if now, err := os.Stat(binary); err != nil || os.SameFile(first, now) {
+		t.Errorf("the old file was written over, %v", err)
+	}
+	running.Process.Signal(syscall.SIGTERM)
+	if out := rest(); !strings.Contains(out, "cleaned up") {
+		t.Errorf("the call that was running before gave %q", out)
+	}
+}
+
+func TestForgetsRemovedProjects(t *testing.T) {
+	kept := newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1))
+	stays := newBuild(t, func() { version(t, kept, "one") })
+	removed := newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1))
+	goes := newBuild(t, func() { version(t, removed, "one") })
+	if err := os.RemoveAll(removed); err != nil {
+		t.Fatal(err)
+	}
+
+	// Any call cleans up, here one of a third project.
+	version(t, newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1)), "one")
+	if _, err := os.Stat(filepath.Dir(goes)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the build of a removed project is still there: %v", err)
+	}
+	if _, err := os.Stat(stays); err != nil {
+		t.Errorf("the build of a project that exists is gone: %v", err)
+	}
 }
 
 func TestCallsAtTheSameTime(t *testing.T) {
 	root := newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1))
-	running := null(t, root, "signals")
-	rest := startReady(t, running)
-
-	write(t, root, "cmd/dev/main.go", strings.Replace(fakeDev, "VERSION", "two", 1))
 	results := make(chan string)
 	for range 6 {
 		cmd := null(t, root, "version")
@@ -340,97 +429,132 @@ func TestCallsAtTheSameTime(t *testing.T) {
 		}()
 	}
 	for range 6 {
-		if got := <-results; got != "two\ntrue" {
+		if got := <-results; got != "one\ntrue" {
 			t.Errorf("a call at the same time gave %q", got)
 		}
 	}
+}
 
-	running.Process.Signal(syscall.SIGTERM)
-	if out := rest(); !strings.Contains(out, "cleaned up") {
-		t.Errorf("the call that was running before gave %q", out)
+// null does not stay between the caller and the command, so signals, job control
+// and exit codes are those of the command itself.
+func TestBecomesTheCommand(t *testing.T) {
+	root := newProject(t, fakeDev)
+	cmd := null(t, root, "pid")
+	code, stdout, stderr := finish(t, cmd)
+	if want := strconv.Itoa(cmd.Process.Pid) + "\n"; code != 0 || stdout != want {
+		t.Errorf("null = %d, %q, %q; want the command to be the same process, %q", code, stdout, stderr, want)
 	}
 }
 
-// Whether the signal is sent to null alone, or to all of its process group as
-// Ctrl+C in a terminal is, the project's command gets it once.
 func TestSignals(t *testing.T) {
 	root := newProject(t, fakeDev)
-	for _, c := range []struct {
-		name  string
-		send  syscall.Signal
-		group bool
-	}{
-		{"interrupt to null", syscall.SIGINT, false},
-		{"term to null", syscall.SIGTERM, false},
-		{"hangup to null", syscall.SIGHUP, false},
-		{"interrupt to the group", syscall.SIGINT, true},
-		{"term to the group", syscall.SIGTERM, true},
-		{"hangup to the group", syscall.SIGHUP, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			cmd := null(t, root, "signals")
-			rest := startReady(t, cmd)
-			pid := cmd.Process.Pid
-			if c.group {
-				pid = -pid
+	for _, s := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(s.String(), func(t *testing.T) {
+			handled := null(t, root, "signals")
+			rest := startReady(t, handled)
+			syscall.Kill(-handled.Process.Pid, s) // as Ctrl+C in a terminal does
+			want := "got " + s.String() + "\ncleaned up\n"
+			if out, code := rest(), handled.ProcessState.ExitCode(); out != want || code != 7 {
+				t.Errorf("the command printed %q and ended with %d; want %q and 7", out, code, want)
 			}
-			if err := syscall.Kill(pid, c.send); err != nil {
-				t.Fatal(err)
-			}
-			want := "got " + c.send.String() + "\ncleaned up\n"
-			if out, code := rest(), cmd.ProcessState.ExitCode(); out != want || code != 7 {
-				t.Errorf("the command printed %q and null ended with %d; want %q and 7", out, code, want)
+
+			// A command without a handler of its own must have the default again.
+			plain := null(t, root, "sleep")
+			rest = startReady(t, plain)
+			plain.Process.Signal(s)
+			rest()
+			if got := endedBy(plain); got != s {
+				t.Errorf("the command ended by %v, want %v", got, s)
 			}
 		})
 	}
 }
 
-// cmd/dev stops when the program that started it is gone, so null has to be that
-// program.
-func TestKilledNullLeavesAnOrphan(t *testing.T) {
+// As nohup, and a shell for what it runs in the background, ask for.
+func TestIgnoredSignalsStayIgnored(t *testing.T) {
+	root := newProject(t, fakeDev)
+	cmd := null(t, root)
+	cmd.Path, cmd.Args = "/bin/sh", []string{"sh", "-c", `trap "" INT HUP; exec "$0" ignored`, os.Args[0]}
+	if code, stdout, stderr := finish(t, cmd); code != 0 || stdout != "true true\n" {
+		t.Errorf("null = %d, %q, %q; want both signals still ignored", code, stdout, stderr)
+	}
+}
+
+// cmd/dev stops when the program that started it is gone. After null has become
+// cmd/dev, that is the caller of null.
+func TestSeesThatTheCallerIsGone(t *testing.T) {
 	root := newProject(t, fakeDev)
 	gone := filepath.Join(t.TempDir(), "gone")
-	cmd := null(t, root, "orphan", gone)
+	cmd := null(t, root)
+	cmd.Path, cmd.Args = "/bin/sh", []string{"sh", "-c", `"$0" orphan "$1"; true`, os.Args[0], gone}
 	rest := startReady(t, cmd)
 	cmd.Process.Kill()
 	rest() // ends once every process that holds the output is gone
 	if _, err := os.Stat(gone); err != nil {
-		t.Errorf("the command did not see that null is gone: %v", err)
+		t.Errorf("the command did not see that its caller is gone: %v", err)
 	}
+}
+
+// fakeGo puts a shell script in the place of go. It returns the PATH for it.
+func fakeGo(t *testing.T, script string) string {
+	t.Helper()
+	tools := t.TempDir()
+	write(t, tools, "go", "#!/bin/sh\n"+script)
+	if err := os.Chmod(filepath.Join(tools, "go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return "PATH=" + tools + ":/bin:/usr/bin"
 }
 
 func TestStoppedWhileBuilding(t *testing.T) {
 	root := newProject(t, fakeDev)
-	tools := t.TempDir()
-	write(t, tools, "go", "#!/bin/sh\necho ready\nexec sleep 60\n")
-	if err := os.Chmod(filepath.Join(tools, "go"), 0o755); err != nil {
-		t.Fatal(err)
+	path := fakeGo(t, "echo ready\nexec sleep 60\n")
+	for _, s := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		cmd := null(t, root, "check")
+		cmd.Env = append(cmd.Env, path)
+		// Go's messages, and with them what this fake prints, go to standard error.
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+		lines := bufio.NewReader(stderr)
+		if line, err := lines.ReadString('\n'); line != "ready\n" {
+			t.Fatalf("first line = %q, %v", line, err)
+		}
+		begin := time.Now()
+		cmd.Process.Signal(s)
+		io.Copy(io.Discard, lines)
+		cmd.Wait()
+		if code := cmd.ProcessState.ExitCode(); code != 128+int(s) || time.Since(begin) > 10*time.Second {
+			t.Errorf("null ended with %d after %s; want %d at once", code, time.Since(begin), 128+int(s))
+		}
+		if left := cached(t, "build-*"); len(left) != 0 {
+			t.Errorf("left behind: %v", left)
+		}
 	}
-	cmd := null(t, root, "check")
-	cmd.Env = append(cmd.Env, "PATH="+tools+":/bin:/usr/bin")
-	// Go's messages, and with them what this fake prints, go to standard error.
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
-	lines := bufio.NewReader(stderr)
-	if line, err := lines.ReadString('\n'); line != "ready\n" {
-		t.Fatalf("first line = %q, %v", line, err)
-	}
-	begin := time.Now()
-	cmd.Process.Signal(syscall.SIGTERM)
-	io.Copy(io.Discard, lines)
-	cmd.Wait()
-	if code := cmd.ProcessState.ExitCode(); code != 128+int(syscall.SIGTERM) || time.Since(begin) > 10*time.Second {
-		t.Errorf("null ended with %d after %s; want %d at once", code, time.Since(begin), 128+int(syscall.SIGTERM))
-	}
-	for _, path := range builds(t) {
-		if strings.HasPrefix(filepath.Base(path), "build-") {
-			t.Errorf("left behind: %s", path)
+}
+
+// A signal that arrives after Go has ended, and before the command takes over,
+// still ends null, and the command does not run on.
+func TestSignalAfterTheBuild(t *testing.T) {
+	root := newProject(t, fakeDev)
+	// The fourth argument of go is where the build goes. This one is large, so
+	// that null is still reading it when the signal arrives.
+	path := fakeGo(t, `printf '#!/bin/sh\nsleep 5\necho ran\nexit 0\n' > "$4"
+dd if=/dev/zero bs=1048576 count=64 >> "$4" 2>/dev/null
+chmod +x "$4"
+(sleep 0.01; kill -TERM $PPID) > /dev/null 2>&1 &
+`)
+	for range 5 {
+		cmd := null(t, root, "check")
+		cmd.Env = append(cmd.Env, path)
+		code, stdout, stderr := finish(t, cmd)
+		if code != 128+int(syscall.SIGTERM) && endedBy(cmd) != syscall.SIGTERM || stdout != "" {
+			t.Fatalf("null = %d, %q, %q; want it stopped by the signal", code, stdout, stderr)
 		}
 	}
 }

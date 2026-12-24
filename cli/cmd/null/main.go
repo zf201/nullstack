@@ -1,5 +1,5 @@
 // Command null runs the commands of the nullstack project it is called in:
-// "null check" builds the project's cmd/dev and runs it with "check". So each
+// "null check" builds the project's cmd/dev and becomes it, with "check". So each
 // project keeps the version of the commands it was made with.
 package main
 
@@ -30,19 +30,16 @@ There is no project here: a project has a go.mod and a cmd/dev folder.
 `
 
 func main() {
-	if os.Getenv(witnessVariable) != "" {
-		witness()
-		return
-	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run executes one call of null and returns the exit code.
+// run executes one call of null and returns the exit code. It does not return if
+// the call is one of the project's commands, which null becomes.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && own[args[0]] != nil {
 		return own[args[0]](args[1:], stdout, stderr)
 	}
-	code, err := forward(args)
+	code, err := become(args)
 	switch {
 	case errors.Is(err, project.ErrOutside):
 		if len(args) == 0 || len(args) == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
@@ -61,8 +58,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
-// forward runs args as a command of the project around the current folder.
-func forward(args []string) (code int, err error) {
+// become replaces this process with the command args of the project around the
+// current folder. Input, output, terminal, signals and the exit code are then
+// those of the command. It only returns if that did not happen.
+func become(args []string) (code int, err error) {
 	wd, err := os.Getwd()
 	if err != nil {
 		return 0, err
@@ -72,23 +71,42 @@ func forward(args []string) (code int, err error) {
 		return 0, err
 	}
 
-	// From now on a signal stops null only through what it runs.
-	signals := make(chan os.Signal, 8)
-	for _, s := range stopSignals {
+	binary, stopped, err := buildUnlessStopped(root)
+	switch {
+	case stopped != nil:
+		return 128 + int(stopped.(syscall.Signal)), nil // as a shell reports it
+	case err != nil:
+		return 0, err
+	}
+
+	dir := folder(wd, root)
+	if err := errors.Join(os.Chdir(dir), os.Setenv("PWD", dir)); err != nil {
+		return 0, err
+	}
+	return 0, syscall.Exec(binary, append([]string{binary}, args...), os.Environ())
+}
+
+// buildUnlessStopped builds, and returns the signal that asked null to stop
+// meanwhile. Afterwards signals act as they did before: those caught here by
+// ending the process, those that were ignored not at all.
+func buildUnlessStopped(root string) (binary string, stopped os.Signal, err error) {
+	signals := make(chan os.Signal, 1)
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
 		if !signal.Ignored(s) { // as nohup does with SIGHUP
 			signal.Notify(signals, s)
 		}
 	}
-	defer signal.Stop(signals)
-
-	binary, stopped, err := build(root, signals)
-	if stopped != nil {
-		return signalled(stopped.(syscall.Signal)), nil
+	binary, stopped, err = build(root, signals)
+	// When Stop returns, a signal is either in the channel or has its usual
+	// effect, so none gets lost before the command takes over.
+	signal.Stop(signals)
+	if stopped == nil {
+		select {
+		case stopped = <-signals:
+		default:
+		}
 	}
-	if err != nil {
-		return 0, err
-	}
-	return execute(binary, folder(wd, root), args, signals)
+	return binary, stopped, err
 }
 
 // folder is the current folder, by the name under which it is inside root:
@@ -100,6 +118,3 @@ func folder(wd, root string) string {
 	}
 	return wd
 }
-
-// signalled is the exit code of what a signal ended, as a shell reports it.
-func signalled(s syscall.Signal) int { return 128 + int(s) }

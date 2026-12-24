@@ -14,8 +14,8 @@ import (
 )
 
 // build builds the project's cmd/dev into the cache folder and returns the
-// binary. Unlike "go run", running that binary keeps the exit code, and gets the
-// signals that are sent to it. If a signal arrives, build stops and returns it.
+// binary. "go run" would not do: it keeps neither the exit code nor the signals
+// sent to it. If a signal arrives, build stops Go and returns it.
 func build(root string, signals <-chan os.Signal) (binary string, stopped os.Signal, err error) {
 	if _, err := exec.LookPath("go"); err != nil {
 		return "", nil, goMissing(root)
@@ -25,8 +25,10 @@ func build(root string, signals <-chan os.Signal) (binary string, stopped os.Sig
 		return "", nil, err
 	}
 	// One folder for each project, named so that a person can tell which is which.
+	all := filepath.Join(cache, "nullstack", "dev")
 	sum := sha256.Sum256([]byte(root))
-	dir := filepath.Join(cache, "nullstack", "dev", fmt.Sprintf("%s-%x", filepath.Base(root), sum[:8]))
+	dir := filepath.Join(all, fmt.Sprintf("%s-%x", filepath.Base(root), sum[:8]))
+	forgetRemoved(all)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", nil, err
 	}
@@ -37,6 +39,9 @@ func build(root string, signals <-chan os.Signal) (binary string, stopped os.Sig
 		return "", nil, err
 	}
 	defer os.RemoveAll(work)
+	if err := remember(dir, work, root); err != nil {
+		return "", nil, err
+	}
 
 	binary, next := filepath.Join(dir, "dev"), filepath.Join(work, "dev")
 	// Go leaves a file alone that is already what it would build, so starting
@@ -90,6 +95,33 @@ func build(root string, signals <-chan os.Signal) (binary string, stopped os.Sig
 		return binary, nil, nil
 	}
 	return binary, nil, os.Rename(next, binary)
+}
+
+// projectFile says in a cache folder which project it belongs to.
+const projectFile = "project"
+
+func remember(dir, work, root string) error {
+	// Complete at once, because other calls read it.
+	next := filepath.Join(work, projectFile)
+	if err := os.WriteFile(next, []byte(root), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(next, filepath.Join(dir, projectFile))
+}
+
+// forgetRemoved removes the builds of projects whose folder no longer exists.
+// Nothing depends on it, so errors are left for the next call.
+func forgetRemoved(all string) {
+	files, _ := filepath.Glob(filepath.Join(all, "*", projectFile))
+	for _, file := range files {
+		root, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(string(root)); errors.Is(err, os.ErrNotExist) {
+			os.RemoveAll(filepath.Dir(file))
+		}
+	}
 }
 
 // goMissing names the version of Go that the project needs.
