@@ -709,17 +709,27 @@ func TestRedisConnectionsAreFew(t *testing.T) {
 	// Shorter than the client's own limit, after which it would dial again.
 	ctx, cancel := context.WithTimeout(t.Context(), settings.CacheTimeout*3/5)
 	defer cancel()
+	// Until then all calls surely wait. Later, connections that failed are
+	// replaced, and so more are accepted in all.
+	end := time.Now().Add(settings.CacheTimeout / 5)
 	var all sync.WaitGroup
 	for range 50 {
 		all.Go(func() { s.Get(ctx, "k") })
 	}
-	// Counted while all calls still wait. Later, connections that failed are
-	// replaced, and so more are accepted in all.
-	time.Sleep(settings.CacheTimeout / 5)
-	n := accepted.Load()
+	var most int32
+	for ; time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if n := accepted.Load(); time.Now().Before(end) {
+			most = n
+		}
+	}
+	if most > settings.CacheRedisConns {
+		t.Errorf("%d connections open for 50 calls at once, want at most %d", most, settings.CacheRedisConns)
+	}
 	all.Wait()
-	if n < 1 || n > settings.CacheRedisConns {
-		t.Errorf("%d connections open for 50 calls at once, want at most %d", n, settings.CacheRedisConns)
+	for deadline := time.Now().Add(5 * time.Second); accepted.Load() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no connection, so the test says nothing")
+		}
 	}
 }
 
@@ -834,6 +844,35 @@ func TestCleanupKeepsItsProgress(t *testing.T) {
 	var left int
 	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM cache_entries").Scan(&left); err != nil || left != settings.CacheCleanBatch+1 {
 		t.Errorf("%d rows left, %v; want the first batch gone and %d left", left, err, settings.CacheCleanBatch+1)
+	}
+}
+
+func TestCleanupStopsAfterTheLastRows(t *testing.T) {
+	pool := testkit.Database(t)
+	insertExpired(t, pool, settings.CacheCleanBatch+1)
+	_, err := pool.Exec(t.Context(), `CREATE SEQUENCE deletes;
+		CREATE FUNCTION counted() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('deletes'); RETURN NULL; END $$;
+		CREATE TRIGGER counted AFTER DELETE ON cache_entries FOR EACH STATEMENT EXECUTE FUNCTION counted()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startCleanup(t, pool)
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var done bool
+		var statements int
+		err := pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM river_job WHERE state = 'completed'), (SELECT last_value FROM deletes)").Scan(&done, &statements)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done {
+			if statements != 2 {
+				t.Errorf("%d statements for two batches, the second with one row; want 2", statements)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the cleanup did not finish")
+		}
 	}
 }
 
