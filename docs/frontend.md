@@ -2,7 +2,7 @@
 
 This page shows what the web app has ready, how to make a page and a form with it, and how to give a project its own look.
 
-It is Preact with Tailwind CSS, without a component library: the components are files of your project. The index of all of them, with an example of each, is `web/src/ui/README.md`. Read it before you write interface code. While `null dev` runs, `/dev/ui` shows every component in every state. That page is not in the production build.
+It is Preact with Tailwind CSS, without a component library: the components are files of your project. The index of all of them, with an example of each, is `web/src/ui/README.md`. Read it before you write interface code. While `null dev` runs, `/dev/ui` shows every component in every state. That page is not in the production build, and neither is the one that "/" shows during development.
 
 ## What is there
 
@@ -57,6 +57,8 @@ Then connect it:
 
 ## Make a form
 
+`web/src/pages/dev/OrderForm.tsx` is a complete form to copy, with a record, a day and a number, for new and changed orders. The index shows it, and `/dev/ui` runs it. `web/src/features/customers/CustomerForm.tsx` shows the same with the API.
+
 `useForm` holds the values and sends them. `FormDialog` shows the form, its buttons and what went wrong:
 
 ```tsx
@@ -83,14 +85,22 @@ export function OrderForm({ onClose }: { onClose: () => void }) {
 }
 ```
 
-The server decides what is valid. Its message appears at the field with the same name, and the focus moves there. Everything else appears at the top of the form. So name each value as the API does, and give each a `Field`. A form is sent once, however often somebody clicks, and asks before it drops text that is not saved.
+The server decides what is valid. Its message appears at the field with the same name, and the focus moves there. Everything else appears at the top of the form. So name each value as the API does, and give each a `Field`. A form is sent once, however often somebody clicks, and asks before it drops text that is not saved, also when somebody goes back.
+
+If two people change the same record, the second one gets a 409 whose code ends with `_changed`. With `reload`, the form then offers to load the newer version. It keeps what was typed, and says at the field what the other person wrote.
 
 Show the form while it is needed: `{isAdding && <OrderForm onClose={() => setIsAdding(false)} />}`. It starts fresh each time.
 
-- **A record from the API**, such as the customer of an order: `SearchPicker`. Its value is the whole record. Name it like the field of the API, and send its ID: `save: ({ customerId, ...values }) => create.mutateAsync({ body: { ...values, customerId: customerId?.id ?? "" } })`.
+- **A record from the API**, such as the customer of an order: `SearchPicker`. Its value is the record, or only its ID and name. Name it like the field of the API, and send its ID.
 - **A few fixed values:** `Select`.
-- **A day:** `<Input type="date" />`. Its value is text such as `2026-12-24`, as in the API.
-- **Before deleting:** `confirm`, as in `useDeleteCustomer.ts`.
+- **A day:** `<Input type="date" />`. Its value is text such as `2026-12-24`, as in the API. The form refuses half a date.
+- **A number:** `<Input type="number" />`. Its value is text, because a field can be empty. Send `Number(quantity)`. The form refuses an empty one, unless the `Field` is `optional`: then send `quantity === "" ? null : Number(quantity)`.
+- **A file:** `FileInput`.
+- **Before deleting:** `useDelete`, as in `useDeleteCustomer.ts`. For other questions, `confirm`.
+
+## Show links from data
+
+Use `Link` for an address or an email address that somebody typed. It makes a link only of http, https and mailto, because an address such as `javascript:…` would run as part of your page. In a text without a component, `safeHref` does the same.
 
 ## Change the look
 
@@ -113,8 +123,18 @@ Icons are in `web/src/ui/icons.tsx`. The first lines say how to add one.
 `null check` fails on these, and the message names what to use instead:
 
 - a raw `<button>`, `<input>`, `<select>`, `<textarea>`, `<dialog>` or `<table>` outside `web/src/ui`
-- a colour that is not in `styles.css`, such as `bg-blue-600`, and sizes that do not exist, such as `text-lg`
+- a class that Tailwind does not know with your `styles.css`, such as `bg-blue-600` or `text-lg`, and a colour in brackets, such as `bg-[red]`
 - `dark:`, because each colour has a value for both themes already
-- `style`
+- `style` and `dangerouslySetInnerHTML`
 
 If a component lacks something, extend it in `web/src/ui`, and show the new state in `web/src/pages/dev/ComponentsPage.tsx`. After changing the comment above a component, run `npm run gen:ui --prefix web`, which writes the index again.
+
+## Browsers
+
+| Browser | Oldest version |
+|---|---|
+| Chrome and Edge | 123 |
+| Safari, also on the iPhone | 17.5 |
+| Firefox | 128 |
+
+In an older one, colours are missing, so the app cannot be used well. In these, everything works, with one difference: a browser that cannot place a menu at its button (Chrome before 129, Safari before 26, Firefox before 147) shows it at the bottom of the screen.
