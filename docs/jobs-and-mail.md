@@ -35,9 +35,13 @@ func (w *createdWorker) Work(ctx context.Context, job *river.Job[createdJob]) er
 }
 ```
 
-`RegisterJobs` adds the worker with `jobs.Add`, and `newApp` in `cmd/app/app.go` calls `RegisterJobs`.
+`RegisterJobs` adds the worker with `jobs.Add`, and `addModules` in `cmd/app/app.go` calls `RegisterJobs`.
 
-The service saves the job inside its transaction, with `InsertTx`. In the example it does so through the `Notifier` interface, so that tests of the service need no jobs.
+The service saves the job in the transaction that saves the customer:
+
+```go
+return s.jobs.InsertTx(ctx, tx, createdJob{CustomerID: row.ID})
+```
 
 Two rules:
 
@@ -58,17 +62,49 @@ One attempt may take a minute, and two jobs run at a time. Both are [constants](
 
 ## Run a job at regular times
 
-Register it with `jobs.Every` instead of `jobs.Add`. It runs when the app starts, and then at each interval:
+Such a job needs no arguments: `type reminderJob struct{}`. In `RegisterJobs`, use one of these instead of `jobs.Add`:
 
 ```go
-jobs.Every(r, time.Hour, &cleanupWorker{service: s})
+jobs.Daily(j, "07:00", &reminderWorker{service: s, sender: sender})
+jobs.Every(j, time.Hour, &cleanupWorker{service: s})
 ```
 
-If several copies of the app run, only one of them plans the job, so it still runs once per interval. After a restart, it can run sooner than the interval says, so it must do no harm when it runs more often. A failed run is not repeated, because the next one does the work.
+| | `jobs.Daily` | `jobs.Every` |
+|---|---|---|
+| runs | each day at this time, also when the clocks change | once in each interval: each full hour, or for `7*24*time.Hour` on Mondays at 00:00 UTC |
+| after a failure | tries again, for about four hours | waits for the next time |
+
+The time zone is `TimeZone` in `internal/settings/settings.go`. It is `Europe/Ljubljana` until you change it.
+
+Each time gives one job, also if several copies of the app run or if the app is started again. If no app ran at that time, the job runs at the next start, once. So a new job, or one whose `Kind` you changed, also runs once at its first start, whatever the hour. Changing only its time does not run it twice on one day.
+
+For a job on some days only, use `jobs.Daily` and leave early on the others:
+
+```go
+if day.Today().Day() != 1 { // or Weekday() != time.Monday
+	return nil
+}
+```
+
+If no app runs on that whole day, the job is not made up for.
+
+What day it is depends on the time zone too. `day.Today()` in `internal/platform/day` gives the right one, for example to find what is overdue.
+
+## Run a job now
+
+While you develop, do not wait until 7:00:
+
+```sh
+go run ./cmd/app job run customers.created
+```
+
+It runs the job at once and prints its mail and its error in this terminal. A job that is saved with data, such as this one, runs again with the data of the newest one. It works only in development.
+
+In a test, `testkit.RunJob(t, client, "customers.created")` does the same.
 
 ## Send mail
 
-Send mail from a job, not from a request, so that a slow mail server does not make the user wait. Use the `mail.Sender` that `newApp` passes on:
+Send mail from a job, not from a request, so that a slow mail server does not make the user wait. Use the `mail.Sender` that `addModules` passes on:
 
 ```go
 err := sender.Send(ctx, mail.Message{

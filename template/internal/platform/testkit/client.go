@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"example.com/app/internal/platform/httpx"
 )
@@ -30,6 +33,13 @@ type APIClient struct {
 	user    *httpx.User
 }
 
+// API returns a client for the operations that register adds, signed in as some user.
+func API(t testing.TB, register func(*httpx.API)) *APIClient {
+	mux := http.NewServeMux()
+	register(httpx.NewAPI(mux, "test", nil, Authenticator{}, slog.New(slog.DiscardHandler)))
+	return Client(t, mux).As(&httpx.User{ID: uuid.New(), Email: "user@example.com"})
+}
+
 // Client returns a client that is not signed in. For As to work, h must be built
 // with Authenticator.
 func Client(t testing.TB, h http.Handler) *APIClient {
@@ -49,6 +59,16 @@ func (c *APIClient) Get(path string) *Response {
 func (c *APIClient) Post(path string, body any) *Response {
 	c.t.Helper()
 	return c.Do("POST", path, body)
+}
+
+func (c *APIClient) Put(path string, body any) *Response {
+	c.t.Helper()
+	return c.Do("PUT", path, body)
+}
+
+func (c *APIClient) Delete(path string) *Response {
+	c.t.Helper()
+	return c.Do("DELETE", path, nil)
 }
 
 // Do sends body as JSON, or no body if it is nil.
@@ -111,4 +131,13 @@ func (r *Response) Problem(status int) httpx.Problem {
 		r.t.Fatalf("status in the body = %d, want %d", p.Status, status)
 	}
 	return p
+}
+
+// WantInvalid checks that the input was refused, because of this field alone.
+func (r *Response) WantInvalid(field string) {
+	r.t.Helper()
+	p := r.Problem(http.StatusUnprocessableEntity)
+	if p.Code != "invalid" || len(p.Errors) != 1 || p.Errors[0].Field != field {
+		r.t.Errorf("problem = %+v, want one about %q", p, field)
+	}
 }

@@ -2,11 +2,19 @@
 package customers
 
 import (
-	"context"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
+)
+
+// Status says how far the business with a customer is. The API accepts only what the
+// enum tags list, and the table only what its CHECK does.
+type Status string
+
+const (
+	StatusLead   Status = "lead"
+	StatusActive Status = "active"
+	StatusFormer Status = "former"
 )
 
 // Customer is a saved customer.
@@ -14,13 +22,34 @@ type Customer struct {
 	ID        uuid.UUID `json:"id" format:"uuid"`
 	Name      string    `json:"name"`
 	Email     string    `json:"email"`
+	Status    Status    `json:"status" enum:"lead,active,former"`
+	Notes     string    `json:"notes"`
+	Version   int32     `json:"version" doc:"Counts the changes; an edit sends back the one it started from"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// NewCustomer is what it takes to create a customer.
+// NewCustomer is what it takes to create a customer, who is then a lead.
 type NewCustomer struct {
 	Name  string `json:"name" minLength:"1" maxLength:"200"`
 	Email string `json:"email" format:"email" maxLength:"254"`
+	Notes string `json:"notes,omitempty" maxLength:"2000"`
+}
+
+// CustomerEdit replaces everything that can be changed in a customer. Every field is
+// required, so that a client that does not know one of them cannot erase it. Version
+// is the one that the user saw.
+type CustomerEdit struct {
+	Name    string `json:"name" minLength:"1" maxLength:"200"`
+	Email   string `json:"email" format:"email" maxLength:"254"`
+	Status  Status `json:"status" enum:"lead,active,former"`
+	Notes   string `json:"notes" maxLength:"2000"`
+	Version int32  `json:"version"`
+}
+
+// CustomerFilter says which customers a list has. The zero value means all.
+type CustomerFilter struct {
+	Search string `query:"search" maxLength:"254" doc:"Part of a name or email, in any letter case"`
+	Status Status `query:"status" enum:"lead,active,former"`
 }
 
 // CustomerPage is one part of the list. Next is the position to continue after,
@@ -29,10 +58,4 @@ type NewCustomer struct {
 type CustomerPage struct {
 	Items []Customer `json:"items" nullable:"false"`
 	Next  string     `json:"next,omitempty"`
-}
-
-// Notifier learns about new customers. It works in the transaction that creates
-// the customer, so an error undoes the creation.
-type Notifier interface {
-	CustomerCreated(ctx context.Context, tx pgx.Tx, id uuid.UUID) error
 }

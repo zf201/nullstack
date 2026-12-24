@@ -81,8 +81,8 @@ func (w *removeExpiredWorker) Work(ctx context.Context, _ *river.Job[removeExpir
 }
 
 // RegisterJobs adds the job that removes expired entries. Only Postgres needs it.
-func RegisterJobs(r *jobs.Registry, c *Cache) {
+func RegisterJobs(j *jobs.Client, c *Cache) {
 	if s, ok := c.store.(*postgresStore); ok {
-		jobs.Every(r, settings.CacheCleanInterval, &removeExpiredWorker{pool: s.pool})
+		jobs.Every(j, settings.CacheCleanInterval, &removeExpiredWorker{pool: s.pool})
 	}
 }

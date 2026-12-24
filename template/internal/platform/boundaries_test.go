@@ -1,15 +1,20 @@
-// The one layer rule that .golangci.yml cannot express: the others are there.
-// This test reads the files itself and imports none of them, so null check --fast
-// runs it after every change of Go code.
+// The rules about modules that .golangci.yml cannot express: the others are there.
+// These tests read the files themselves and import none of them, so null check
+// --fast runs them after every change of Go code.
 package platform_test
 
 import (
+	"errors"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,7 +37,7 @@ func TestModulesUseOnlyEachOthersRootPackage(t *testing.T) {
 
 func TestReachingIntoAnotherModuleIsReported(t *testing.T) {
 	root := t.TempDir()
-	for name, content := range map[string]string{
+	writeProject(t, root, map[string]string{
 		"go.mod":                              "module example.com/shop\n",
 		"internal/modules/billing/billing.go": "package billing\n",
 		"internal/modules/orders/orders.go": `package orders
@@ -50,15 +55,7 @@ import _ "example.com/shop/internal/modules/billing/rates"
 
 import _ "example.com/shop/internal/modules/billing/billingtest"
 `,
-	} {
-		path := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	})
 	_, problems, err := moduleImports(root)
 	if err != nil {
 		t.Fatal(err)
@@ -73,18 +70,278 @@ import _ "example.com/shop/internal/modules/billing/billingtest"
 	}
 }
 
+func TestEveryModuleIsConnected(t *testing.T) {
+	problems, err := unconnected("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+}
+
+func TestForgottenModuleIsReported(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"go.mod": "module example.com/shop\n",
+		"internal/modules/billing/http.go": `package billing
+
+func RegisterHTTP() {}
+`,
+		"internal/modules/orders/orders.go": `package orders
+
+func RegisterHTTP() {}
+func RegisterJobs() {}
+func Registered() {}
+
+type Registry struct{}
+
+func (Registry) RegisterMore() {}
+`,
+		"cmd/app/app.go": `package main
+
+import orderbook "example.com/shop/internal/modules/orders"
+
+func main() {
+	billing.RegisterHTTP() // of another package, as billing is not imported
+	orderbook.RegisterHTTP()
+}
+`,
+		"cmd/app/app_test.go": `package main
+
+import "example.com/shop/internal/modules/orders"
+
+func init() { orders.RegisterJobs() }
+`,
+	})
+	problems, err := unconnected(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"internal/modules/billing has RegisterHTTP, but the app never calls it: add billing.RegisterHTTP to addModules in cmd/app/app.go",
+		"internal/modules/orders has RegisterJobs, but the app never calls it: add orders.RegisterJobs to addModules in cmd/app/app.go",
+	}
+	if !slices.Equal(problems, want) {
+		t.Errorf("problems = %q, want %q", problems, want)
+	}
+}
+
+func TestJobsHoldNoText(t *testing.T) {
+	problems, err := jobsWithText("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+}
+
+func TestJobWithTextIsReported(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"internal/modules/orders/jobs.go": `package orders
+
+type paidJob struct {
+	OrderID, UserID uuid.UUID
+	Lines           []uuid.UUID
+	Attempt         int
+	At              time.Time
+}
+
+func (paidJob) Kind() string { return "orders.paid" }
+
+func (*sentJob) Kind() string { return "orders.sent" }
+
+type notAJob struct{ Name string }
+`,
+		"internal/modules/orders/orders.go": `package orders
+
+type sentJob struct {
+	OrderID uuid.UUID
+	Email   string
+	Order
+}
+
+type Order struct{ Name string }
+`,
+	})
+	problems, err := jobsWithText(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const advice = ", but a job may hold only IDs, numbers and times, because it stays in the database and its backups: read the rest when it runs"
+	want := []string{
+		"internal/modules/orders: sentJob holds Email string" + advice,
+		"internal/modules/orders: sentJob holds Order" + advice,
+	}
+	if !slices.Equal(problems, want) {
+		t.Errorf("problems = %q, want %q", problems, want)
+	}
+}
+
+func writeProject(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// unconnected returns the RegisterHTTP and RegisterJobs of modules below root that
+// cmd/app does not call.
+func unconnected(root string) (problems []string, err error) {
+	module, err := modulePath(root)
+	if err != nil {
+		return nil, err
+	}
+	called := map[string]bool{} // such as example.com/app/internal/modules/customers.RegisterHTTP
+	err = parseGo(filepath.Join(root, "cmd", "app"), func(file *ast.File) {
+		imports := map[string]string{}
+		for _, spec := range file.Imports {
+			imported, _ := strconv.Unquote(spec.Path.Value) // the parser has accepted it
+			name := path.Base(imported)
+			if spec.Name != nil {
+				name = spec.Name.Name
+			}
+			imports[name] = imported
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			if used, ok := n.(*ast.SelectorExpr); ok {
+				if of, ok := used.X.(*ast.Ident); ok {
+					called[imports[of.Name]+"."+used.Sel.Name] = true
+				}
+			}
+			return true
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	modules, err := os.ReadDir(filepath.Join(root, "internal", "modules"))
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range modules {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		err := parseGo(filepath.Join(root, "internal", "modules", name), func(file *ast.File) {
+			for _, declaration := range file.Decls {
+				f, ok := declaration.(*ast.FuncDecl)
+				if !ok || f.Recv != nil || f.Name.Name != "RegisterHTTP" && f.Name.Name != "RegisterJobs" {
+					continue
+				}
+				if !called[module+"/internal/modules/"+name+"."+f.Name.Name] {
+					problems = append(problems, fmt.Sprintf("internal/modules/%s has %s, but the app never calls it: add %s.%[2]s to addModules in cmd/app/app.go",
+						name, f.Name.Name, file.Name.Name))
+				}
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return problems, nil
+}
+
+// harmless are the types of the fields that a job may have.
+var harmless = regexp.MustCompile(`^(\[\]|\*)?(uuid\.UUID|time\.Time|bool|u?int(8|16|32|64)?)$`)
+
+// jobsWithText returns the fields of jobs, which are the structs with a method Kind,
+// that could hold personal data.
+func jobsWithText(root string) (problems []string, err error) {
+	dirs, err := filepath.Glob(filepath.Join(root, "internal", "modules", "*"))
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range dirs {
+		var jobs []string
+		structs := map[string]*ast.StructType{}
+		err := parseGo(dir, func(file *ast.File) {
+			ast.Inspect(file, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.FuncDecl:
+					if n.Recv != nil && n.Name.Name == "Kind" {
+						jobs = append(jobs, strings.TrimPrefix(types.ExprString(n.Recv.List[0].Type), "*"))
+					}
+				case *ast.TypeSpec:
+					if s, ok := n.Type.(*ast.StructType); ok {
+						structs[n.Name.Name] = s
+					}
+				}
+				return true
+			})
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, job := range jobs {
+			if structs[job] == nil {
+				continue
+			}
+			for _, field := range structs[job].Fields.List {
+				kind := types.ExprString(field.Type)
+				if harmless.MatchString(kind) {
+					continue
+				}
+				names := []string{}
+				for _, name := range field.Names {
+					names = append(names, name.Name+" ")
+				}
+				problems = append(problems, fmt.Sprintf("internal/modules/%s: %s holds %s%s, but a job may hold only IDs, numbers and times, because it stays in the database and its backups: read the rest when it runs",
+					filepath.Base(dir), job, strings.Join(names, ""), kind))
+			}
+		}
+	}
+	return problems, nil
+}
+
+// parseGo reads the Go files of one folder, without its tests.
+func parseGo(dir string, use func(*ast.File)) error {
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return err
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			return err
+		}
+		use(file)
+	}
+	return nil
+}
+
+func modulePath(root string) (string, error) {
+	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(string(gomod)) {
+		if name, ok := strings.CutPrefix(line, "module "); ok {
+			return strings.TrimSpace(name), nil
+		}
+	}
+	return "", errors.New("go.mod names no module")
+}
+
 // moduleImports reads every Go file of the modules below root, and returns how
 // many there are and which of their imports reach into another module.
 func moduleImports(root string) (files int, problems []string, err error) {
-	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	module, err := modulePath(root)
 	if err != nil {
 		return 0, nil, err
-	}
-	module := ""
-	for line := range strings.Lines(string(gomod)) {
-		if name, ok := strings.CutPrefix(line, "module "); ok {
-			module = strings.TrimSpace(name)
-		}
 	}
 	modules := module + "/internal/modules/"
 

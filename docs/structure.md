@@ -54,17 +54,21 @@ The full map of folders is in the project's [AGENTS.md](../template/AGENTS.md#ma
 
 ## What a module need not write itself
 
-These are in `internal/platform`, and customers uses all of them:
+These are in `internal/platform`:
 
 | For | Use |
 |---|---|
-| text that people type | `text.Readable`, `text.SingleLine`, `text.EmailAddress` |
+| text that people type | `text.Line`, `text.Lines` for several lines, `text.Email` |
+| a calendar day | `day.Parse`, `day.Today` |
+| a row that is not there | `db.OrNotFound(err, "customer")` |
 | a value that is already taken | `db.IsDuplicate(err, "customers_email_key")`, with the name of the unique index |
+| rows that refer to each other | `db.IsMissing` and `db.IsInUse`, see [below](#use-the-data-of-another-module) |
 | a search with `LIKE` | `db.EscapeLike(search)` |
-| a long list, page by page | `db.Cursor` and `db.ParseCursor` |
+| a long list, page by page | `db.After` before the query, `db.Page` after it |
 | several changes that belong together | `db.InTx` |
 | errors for the caller | `apperr.NotFound`, `apperr.Conflict`, `apperr.Invalid` |
-| tests | `testkit.Database`, `testkit.Exec`, `testkit.WantError`, `testkit.Client` |
+| the ID in a path, and an answer without content | `httpx.ByID`, `httpx.NoContent` |
+| tests | the package `testkit`; `newRig` in the tests of customers uses most of it |
 
 The database code generated for a module is also called `db`, so its service imports the shared one as `platformdb`.
 
@@ -74,11 +78,91 @@ The database code generated for a module is also called `db`, so its service imp
 - **Linters.** `null check` fails if a service imports HTTP, if SQL is outside `queries.sql`, or if one web feature imports another. The message says where the code belongs.
 - **Generated files.** `null check` fails if they do not match their source.
 
-One rule has no check yet: **a module does not write SQL for the tables of another module.** Its `queries.sql` could, because it sees the whole database. Use the other module's service instead, such as `customers.Service`, so that its rules always apply.
+One rule has no check yet: **a module does not write SQL for the tables of another module.** Its `queries.sql` could, because it sees the whole database. Use the other module's service instead, as [below](#use-the-data-of-another-module), so that its rules always apply.
 
 ## Add a module
 
 1. Copy the layout of `internal/modules/customers`.
 2. Add a block for its `queries.sql` to `sqlc.yaml`.
-3. In `cmd/app/app.go`, make its service and add its jobs in `newApp`, add the service to the `services` struct, and add its operations in `registerHTTP`.
+3. In `cmd/app/app.go`, in `addModules`, make its service and add its jobs and its operations. A test fails if you forget it.
 4. Run `null gen`.
+
+## Use the data of another module
+
+A project belongs to a customer, and a list of projects shows the customer's name. The module `projects` stores the ID, and asks the service of customers for the name.
+
+**The table** refers to the other one. The index makes it quick to find the projects of a customer, also when Postgres looks for them before a delete:
+
+```sql
+CREATE TABLE projects (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    customer_id uuid NOT NULL REFERENCES customers,
+    title       text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX projects_customer ON projects (customer_id);
+```
+
+**Customers** gives out names, for many IDs at once, so that a page of projects takes one query and not fifty. In its `queries.sql`:
+
+```sql
+-- name: ListCustomerNames :many
+SELECT id, name FROM customers WHERE id = ANY(@ids::uuid[]);
+```
+
+And in its `service.go`:
+
+```go
+// Names returns the names of the customers with these IDs. An unknown one has none.
+func (s *Service) Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := db.New(s.pool).ListCustomerNames(ctx, ids)
+	names := make(map[uuid.UUID]string, len(rows))
+	for _, row := range rows {
+		names[row.ID] = row.Name
+	}
+	return names, err
+}
+```
+
+**Projects** gets that service. In `addModules`:
+
+```go
+projectService := projects.NewService(p.pool, customerService)
+```
+
+In `service.go` of projects, turn all rows of a page into projects together. `Get` and `Update` do the same with one row:
+
+```go
+func (s *Service) withNames(ctx context.Context, rows []db.Project) ([]Project, error) {
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.CustomerID)
+	}
+	names, err := s.customers.Names(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]Project, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, fromRow(row, names[row.CustomerID]))
+	}
+	return items, nil
+}
+```
+
+Do not look first whether the customer of a new project exists: Postgres does, also when somebody deletes the customer at that moment. Say it in words when saving fails:
+
+```go
+if platformdb.IsMissing(err, "projects_customer_id_fkey") {
+	return Project{}, apperr.Invalid("customerId", "is not a customer")
+}
+```
+
+**When a customer is deleted**, the table decides what happens to the projects:
+
+| After `REFERENCES customers` | Deleting the customer |
+|---|---|
+| nothing | is refused; `customers.Service` already answers with `customer_in_use` |
+| `ON DELETE CASCADE` | also deletes the projects |
+| `ON DELETE SET NULL` | leaves them without a customer; the column must then allow `NULL` |

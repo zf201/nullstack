@@ -74,9 +74,11 @@ The first run builds the tools, which can take minutes.
 Lists the operations of the API, and who may call them.
 
 ```text
-GET    /api/customers        list-customers    signed in
-POST   /api/customers        create-customer   signed in
-GET    /api/customers/{id}   get-customer      signed in
+GET      /api/customers        list-customers    signed in
+POST     /api/customers        create-customer   signed in
+GET      /api/customers/{id}   get-customer      signed in
+PUT      /api/customers/{id}   update-customer   signed in
+DELETE   /api/customers/{id}   delete-customer   signed in
 ```
 
 ### `null about`
@@ -175,6 +177,10 @@ Applies the migrations that the database does not have yet.
 | Flag | Meaning |
 |---|---|
 | `--status` | only list them |
+
+### `app job`
+
+`app job run customers.created` runs one job now, waits for it, and shows its error if it fails. It works only with `ENV=development` and a database on your computer. See [Run a job now](jobs-and-mail.md#run-a-job-now).
 
 ### `app openapi`
 

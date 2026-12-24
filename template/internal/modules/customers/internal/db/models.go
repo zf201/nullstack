@@ -15,4 +15,7 @@ type Customer struct {
 	Name      string
 	Email     string
 	CreatedAt time.Time
+	Status    string
+	Notes     string
+	Version   int32
 }

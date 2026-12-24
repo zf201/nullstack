@@ -3,8 +3,8 @@
 import { type InfiniteData, infiniteQueryOptions, queryOptions, type UseMutationOptions } from '@tanstack/preact-query';
 
 import { client } from '../client.gen';
-import { createCustomer, getCustomer, listCustomers, type Options } from '../sdk.gen';
-import type { CreateCustomerData, CreateCustomerError, CreateCustomerResponse, GetCustomerData, GetCustomerError, GetCustomerResponse, ListCustomersData, ListCustomersError, ListCustomersResponse } from '../types.gen';
+import { createCustomer, deleteCustomer, getCustomer, listCustomers, type Options, updateCustomer } from '../sdk.gen';
+import type { CreateCustomerData, CreateCustomerError, CreateCustomerResponse, DeleteCustomerData, DeleteCustomerError, DeleteCustomerResponse, GetCustomerData, GetCustomerError, GetCustomerResponse, ListCustomersData, ListCustomersError, ListCustomersResponse, UpdateCustomerData, UpdateCustomerError, UpdateCustomerResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -133,6 +133,23 @@ export const createCustomerMutation = (options?: Partial<Options<CreateCustomerD
     return mutationOptions;
 };
 
+/**
+ * Delete a customer for good
+ */
+export const deleteCustomerMutation = (options?: Partial<Options<DeleteCustomerData>>): UseMutationOptions<DeleteCustomerResponse, DeleteCustomerError, Options<DeleteCustomerData>> => {
+    const mutationOptions: UseMutationOptions<DeleteCustomerResponse, DeleteCustomerError, Options<DeleteCustomerData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await deleteCustomer({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
 export const getCustomerQueryKey = (options: Options<GetCustomerData>) => createQueryKey('getCustomer', options);
 
 /**
@@ -150,3 +167,20 @@ export const getCustomerOptions = (options: Options<GetCustomerData>) => queryOp
     },
     queryKey: getCustomerQueryKey(options)
 });
+
+/**
+ * Change a customer
+ */
+export const updateCustomerMutation = (options?: Partial<Options<UpdateCustomerData>>): UseMutationOptions<UpdateCustomerResponse, UpdateCustomerError, Options<UpdateCustomerData>> => {
+    const mutationOptions: UseMutationOptions<UpdateCustomerResponse, UpdateCustomerError, Options<UpdateCustomerData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await updateCustomer({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
