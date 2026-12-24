@@ -115,7 +115,11 @@ func (l *labelled) layOut(line string) string {
 	text := visible(line)
 	// The mail of development is one block between these two lines.
 	if l.inMail = l.inMail || line == "--- mail ---"; l.inMail && l.name == "api" {
-		text = paint(l.console, cyan, text)
+		style := cyan
+		if text != "" && !strings.Contains(text, " ") {
+			style = bold + cyan // a code or a link, which somebody wants to copy
+		}
+		text = paint(l.console, style, text)
 	}
 	if line == "--- end of mail ---" {
 		l.inMail = false
