@@ -82,13 +82,13 @@ One rule has no check yet: **a module does not write SQL for the tables of anoth
 
 ## Add a module
 
-1. Copy the layout of `internal/modules/customers`.
-2. In `cmd/app/app.go`, in `addModules`, make its service and add its jobs and its operations. A test fails if you forget it.
-3. Run `null gen`. It finds the `queries.sql` of every module by itself.
+[`null make module`](commands.md#null-make-module) writes one through every layer, connects it and runs `null gen`. Then it is your code, and you add its rules.
+
+By hand, copy the layout of `internal/modules/customers`, make its service in `addModules` in `cmd/app/app.go`, and add its jobs and its operations there. A test fails if you forget it. `null gen` finds the `queries.sql` of every module by itself.
 
 ## Use the data of another module
 
-A project belongs to a customer, and a list of projects shows the customer's name. The module `projects` stores the ID, and asks the service of customers for the name.
+A project belongs to a customer, and a list of projects shows the customer's name. The module `projects` stores the ID, and asks the service of customers for the name. `null make module projects … --belongs-to customers` writes all of this; here is how it works, for when you connect two modules that are there.
 
 **The table** refers to the other one. The index makes it quick to find the projects of a customer, also when Postgres looks for them before a delete:
 

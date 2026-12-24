@@ -81,6 +81,40 @@ It finds the `queries.sql` of every module by itself. The settings in `sqlc.yaml
 
 The first run builds the tools, which can take minutes.
 
+### `null make module`
+
+Writes a module through every layer: migration, queries, service, API operations, a list with search and filters, a form, a page for one record, and the tests of all of them. It connects them, runs `null gen` and formats everything, so `null check` passes as it is.
+
+```sh
+null make module projects --fields "title:string status:open|active|done due:date? total:money notes:text?" --belongs-to customers
+```
+
+The name is a plural, such as `projects` or `order-lines`.
+
+| Flag | Meaning |
+|---|---|
+| `--fields "<name>:<kind> …"` | the fields, in quotes, because of the `?` and `\|`; at least one must be a `string`, and the first one is what a record is called in lists and links |
+| `--belongs-to <module>` | each record needs one of that module, such as a customer: the form searches for it, the list shows its name, and it cannot be deleted while something belongs to it |
+| `--singular <name>` | if the command guesses the singular wrong; it prints its guess |
+| `--dry-run` | only list the files |
+
+| Kind | Is |
+|---|---|
+| `string` | one line, up to 200 characters |
+| `text` | several lines, up to 2000 characters |
+| `email` | an email address |
+| `int` | a whole number, up to a billion |
+| `bool` | yes or no |
+| `date` | a day, without a time |
+| `money` | an amount from 0 up, saved in cents. The one currency of the app is in `web/src/lib/money.ts` |
+| `open\|active\|done` | one of these values; a new record starts with the first |
+
+A `?` at the end means that the field may be empty. `bool` and choices always have a value.
+
+It never overwrites a file. It first makes and compiles the module in a copy of the project, so if something is wrong, nothing changes. If you do not like the result, `git restore . && git clean -fd` takes it back, as long as you committed before; if `null dev` was running, run `null db reset` too.
+
+It writes no rules, no jobs and no queries of a special kind: that is your part. It runs once, and never touches the module again. Its templates are in `cmd/dev/module`, so a project can change them, or delete them together with `cmd/dev/module*.go` and the entry in `cmd/dev/main.go`.
+
 ### `null make migration`
 
 Starts the next file in `db/migrations`, with the next number and the conventions of the project. It never changes a file that is there.

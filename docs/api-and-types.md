@@ -92,20 +92,8 @@ A calendar day is a `string` with the tag `format:"date"`, such as `2027-01-31`.
 A day that may be missing is a `*string` with the same tag, and without `omitempty`. In TypeScript it is `string | null`, and a request must say one of the two. Its column allows `NULL`, and is a `*time.Time` in Go:
 
 ```go
-// From the request to the table
-var paidOn *time.Time
-if in.PaidOn != nil {
-	d, err := day.Parse("paidOn", *in.PaidOn)
-	if err != nil {
-		return Invoice{}, err
-	}
-	paidOn = &d
-}
-
-// From the table to the answer
-if row.PaidOn != nil {
-	invoice.PaidOn = new(row.PaidOn.Format(time.DateOnly))
-}
+paidOn, err := day.ParseOptional("paidOn", in.PaidOn) // from the request to the table
+invoice.PaidOn = day.FormatOptional(row.PaidOn)       // from the table to the answer
 ```
 
 ## Add a value to a choice

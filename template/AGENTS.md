@@ -13,6 +13,7 @@ If `null` is not installed, `go run ./cmd/dev check` is `null check`, and so on.
 | `null check` | before every commit; it must pass |
 | `null gen` | after changing a migration, a `queries.sql` or an API operation |
 | `null db up` | when the database does not run; the Go tests need it |
+| `null make module <name>` | to add a business area, see below; `--help` has the kinds of fields |
 | `null make migration <name>` | to add a migration; `null db migrate` applies it, or `null dev` if it runs |
 | `null db reset` | to start over, after stopping `null dev`; deletes all local data, so without a terminal it needs `--yes` |
 | `null db shell` | to look into the database: `echo 'SELECT 1' \| null db shell` |
@@ -21,9 +22,8 @@ If `null` is not installed, `go run ./cmd/dev check` is `null check`, and so on.
 | `null about --json` | to see versions, settings that are set, and pending migrations |
 | `null doctor` | when something does not work here; it says how to repair it |
 
-The linters in `null check` guard the layers below. Each finding says what to do.
-
-One Go test: `go test ./internal/modules/customers -run TestName`. One web test:
+The linters guard the layers below; each finding says what to do. One Go test:
+`go test ./internal/modules/customers -run TestName`. One web test:
 `npm test --prefix web -- CustomerForm`. After cloning: `npm ci --prefix web`.
 
 ## Map
@@ -60,12 +60,11 @@ web/src/test/            helpers for web tests
 4. `null gen` again, then the web with the generated client, and its tests.
 5. `null check`. Then try the change in the running app.
 
-A new module also needs lines in `addModules` in `cmd/app/app.go`. A test fails if its
-`RegisterHTTP` or `RegisterJobs` is not there.
+A new module: commit, then `null make module projects --fields "title:string
+status:open|done due:date?" --belongs-to customers`. It writes and connects all of
+this, with tests. Then add its rules; those about the input go in `clean`.
 
 ## Recipes
-
-`customers` shows create, update, delete, and a list with search, filter and pages.
 
 - **Update:** PUT with all that can change and the `version` that the user saw. Every
   field is required: a client that does not know a new one would erase it.
@@ -75,12 +74,13 @@ A new module also needs lines in `addModules` in `cmd/app/app.go`. A test fails 
 - **Optional text:** `NOT NULL DEFAULT ''`; `omitempty` in `NewCustomer` only.
 - **A day:** `date` in the table, a `string` with `format:"date"` in the API,
   `day.Parse` and `Format(time.DateOnly)` between them. `day.Today()` for today. If it
-  may be missing: a nullable column, and a `*string` without `omitempty`.
-- **Data of another module:** `REFERENCES` and an index; `db.IsMissing` for an unknown
-  ID. For names in a list, its service gets a method that takes all IDs of a page.
+  may be missing: a nullable column, a `*string` without `omitempty`, `ParseOptional`.
+- **Money:** whole cents, as `bigint` and `int64`; `web/src/lib/money.ts` shows them.
+- **Data of another module:** `REFERENCES`, an index, `db.IsMissing`, and `Names` of its
+  service for all IDs of a page.
 - **A daily job:** `jobs.Daily(j, "07:00", worker)` in `RegisterJobs`; or `jobs.Every`.
   It also runs at its first start. Weekly or monthly: check `jobs.PlannedDay(job)`.
-- **A job in a test:** `testkit.RunJob`. By hand: `null job run`.
+  In a test: `testkit.RunJob`. By hand: `null job run`.
 
 ## Go
 

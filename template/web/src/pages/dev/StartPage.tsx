@@ -31,7 +31,7 @@ export function StartPage() {
             label: "New feature",
             value: (
               <>
-                <Code>AGENTS.md</Code> has the steps. <Code>null gen</Code> makes the code between the database, the API and the web app.
+                <Code>null make module</Code> writes a whole one, from the table to the page. <Code>AGENTS.md</Code> has the steps to change it.
               </>
             ),
           },
