@@ -190,6 +190,14 @@ func dbReset(ctx context.Context, t *tool, args []string) error {
 	if cfg.Env == "production" {
 		return errors.New("null db reset never runs with ENV=production")
 	}
+	lock, err := lockProject(syscall.LOCK_EX)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return errors.New("null dev is running in this project, and its app would go on without its database: stop it, run null db reset again, then start it again")
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	if !slices.Contains(args, "--yes") {
 		if !isTerminal(t.in) {
 			return errors.New("null db reset deletes all data; without a terminal to ask in, it needs --yes")
@@ -203,6 +211,21 @@ func dbReset(ctx context.Context, t *tool, args []string) error {
 	}
 	fmt.Fprintf(t.out, "deleted the database %s on %s:%s and made it again\n", local.Name, local.Host, local.Port)
 	return migrate(ctx, t.out, cfg)
+}
+
+// lockProject keeps null dev and null db reset apart: null dev shares the lock, and
+// a reset has it alone. It is on the project's folder, so it needs no file, and it
+// ends with the process, however that ends.
+func lockProject(how int) (*os.File, error) {
+	folder, err := os.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(folder.Fd()), how|syscall.LOCK_NB); err != nil {
+		folder.Close()
+		return nil, err
+	}
+	return folder, nil
 }
 
 func resetQuestion(local db.Local) string {

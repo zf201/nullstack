@@ -42,6 +42,14 @@ func dev(ctx context.Context, t *tool, _ []string) error {
 	if err := errors.Join(nodeModules(), portFree("PORT", cfg.Port), portFree("WEB_PORT", web)); err != nil {
 		return err
 	}
+	lock, err := lockProject(syscall.LOCK_SH)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return errors.New("null db reset is running in this project, start null dev when it has ended")
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	if err := startDatabase(ctx, t.out, cfg.DatabaseURL); err != nil {
 		return err
 	}

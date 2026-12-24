@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"example.com/app/internal/platform/config"
@@ -251,5 +252,28 @@ func TestShellGoesOnlyToTheCheckedDatabase(t *testing.T) {
 		if strings.HasPrefix(entry, "PGSSLMODE") || strings.HasPrefix(entry, "PGPASSWORD") {
 			t.Errorf("environment has %q, want nothing for what is not set", entry)
 		}
+	}
+}
+
+// The app would go on with connections and jobs of a database that is gone.
+func TestResetRefusesWhileDevRuns(t *testing.T) {
+	url := testkit.EmptyDatabase(t)
+	setEnv(t, "DATABASE_URL", url)
+	root := t.TempDir()
+	t.Chdir(root)
+	running, err := lockProject(syscall.LOCK_SH) // as null dev does
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runIn(t, root, "db", "reset", "--yes")
+	if code != 1 || !strings.Contains(stderr, "null dev is running") || stdout != "" {
+		t.Errorf("reset = %d, %q, %q; want 1 and what to stop", code, stdout, stderr)
+	}
+	if code, _, stderr := runIn(t, root, "db", "migrate"); code != 0 {
+		t.Errorf("migrate = %d, %q; want it to work beside null dev", code, stderr)
+	}
+	running.Close()
+	if code, _, stderr := runIn(t, root, "db", "reset", "--yes"); code != 0 {
+		t.Errorf("reset afterwards = %d, %q; want 0", code, stderr)
 	}
 }
