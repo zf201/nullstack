@@ -68,7 +68,7 @@ You need a bucket of its own for each app, at any provider with an S3-compatible
 
    It refuses if the bucket has other rules, because it would replace them. `null backup rules` shows them. If the provider does not know such rules in its API, set them in its web pages: delete `daily/` after 7 days, `weekly/` and `other/` after 70 days, and unfinished uploads after 2 days.
 
-7. **Set up the server.** It needs `pg_dump`, in the version of the database server or newer. If it has several, put the path of the right one into [`BACKUP_PG_DUMP`](settings.md#backup_pg_dump). Then set the endpoint, the region, the bucket, the key of the app, the public key and [`ALERT_EMAIL`](settings.md#alert_email). [Settings](settings.md#backups) explains each.
+7. **Set up the server.** It needs `pg_dump`. Take the version of the database server, and the same Postgres in `compose.yaml`: an older one refuses to work, and what a newer one writes may need a newer Postgres to restore. If the server has several, put the path of the right one into [`BACKUP_PG_DUMP`](settings.md#backup_pg_dump). Then set the endpoint, the region, the bucket, the key of the app, the public key and [`ALERT_EMAIL`](settings.md#alert_email). [Settings](settings.md#backups) explains each.
 
 8. **Try it.** On the server:
 
@@ -121,7 +121,7 @@ null backup restore daily/shop-20270131T030000Z-v1.4.0.dump.age --into look_insi
 
 It holds the data of real people, now on your computer. Do not keep it longer than you need.
 
-The Postgres on your computer must be able to read the backup. If it cannot, it says so: set the version of the server for the image in `compose.yaml`.
+The Postgres on your computer must be able to read the backup. If it cannot, `null` says so: set the version of the server, or of its `pg_dump` if that is newer, for the image in `compose.yaml`. That needs a new local database: the files of one Postgres do not open in another.
 
 ## The worst day
 
@@ -130,7 +130,7 @@ The database is gone, or its data is wrong.
 1. **Stop the app**, so that it changes nothing more. If the database still answers, make a copy of it first, even of a broken one.
 2. **Choose a backup.** `null backup list` shows them. If somebody deleted data yesterday, take the one before. If the bucket was changed by an attacker, look for older versions of the files in the web pages of the provider.
 3. **Try it on your computer:** `null backup verify <name>`.
-4. **Restore it into a new, empty database** on the server. There is no command for this yet. You need [age](https://github.com/FiloSottile/age) 1.3 or newer and the `pg_restore` of the server's version, both on your computer, and a connection to the server's database, for example through an SSH tunnel. The private key stays on your computer.
+4. **Restore it into a new, empty database** on the server. There is no command for this yet. You need [age](https://github.com/FiloSottile/age) 1.3 or newer and the `pg_restore` of the server's version, or of the `pg_dump` that made the backup if that is newer, both on your computer, and a connection to the server's database, for example through an SSH tunnel. The private key stays on your computer.
 
    Download the file from the bucket. Copy the private key, the line that starts with `AGE-SECRET-KEY-`, into a file `key.txt` that only you can read. Then:
 
