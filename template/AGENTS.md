@@ -1,7 +1,6 @@
 # Working on this project
 
-A web app: Go and Postgres behind a JSON API, Preact in front, shipped as one
-binary. This file holds what the code does not show at a glance.
+A web app: Go and Postgres behind a JSON API, Preact in front, in one binary.
 
 ## Commands
 
@@ -18,9 +17,9 @@ If `null` is not installed, `go run ./cmd/dev check` is `null check`, and so on.
 | `null db reset --yes` | to start over; deletes all local data |
 | `null db shell` | to look into the database: `echo 'SELECT 1' \| null db shell` |
 | `null routes` | to see the API |
+| `null doctor` | when something does not work here; it says how to repair it |
 
-`null check` also runs the linters. They guard the layers below, and each
-finding says what to do or names the command that repairs it.
+The linters in `null check` guard the layers below. Each finding says what to do.
 
 One Go test: `go test ./internal/modules/customers -run TestName`. One web test:
 `npm test --prefix web -- CustomerForm`. After cloning: `npm ci --prefix web`.

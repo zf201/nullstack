@@ -23,7 +23,7 @@ import (
 // environment returns the app's settings. A project without a .env gets one,
 // unless its settings come from the environment, where ENV is always set.
 func environment(out io.Writer) (getenv func(string) string, err error) {
-	if _, set := os.LookupEnv("ENV"); !set && !isFile(".env") {
+	if needsDotEnv() {
 		example, err := os.ReadFile(".env.example")
 		if err != nil {
 			return nil, err
@@ -35,6 +35,11 @@ func environment(out io.Writer) (getenv func(string) string, err error) {
 		fmt.Fprintln(out, "made .env from .env.example")
 	}
 	return config.Environment(".env")
+}
+
+func needsDotEnv() bool {
+	_, set := os.LookupEnv("ENV")
+	return !set && !isFile(".env")
 }
 
 // localDatabase returns the app's settings and its database, which must be on
@@ -62,21 +67,31 @@ func localDatabase(out io.Writer) (config.Config, db.Local, error) {
 // left over from another project. It would win over .env, as servers need it to,
 // and lead these commands to that project's data.
 func refuseOtherDatabase() error {
-	exported, set := os.LookupEnv("DATABASE_URL")
-	file, err := config.ReadDotEnv(".env")
-	if err != nil {
+	theirs, ours, err := otherDatabase(".env")
+	if err != nil || theirs == "" {
 		return err
-	}
-	own, named := file["DATABASE_URL"]
-	if !set || !named || exported == own {
-		return nil
-	}
-	theirs, ours := db.Describe(exported), db.Describe(own)
-	if theirs == ours && theirs != db.Unreadable {
-		return nil
 	}
 	return fmt.Errorf("DATABASE_URL leads to two databases: %s in the environment, but %s in .env. "+
 		"To use the one in .env, run: unset DATABASE_URL. To use the other one, change .env", theirs, ours)
+}
+
+// otherDatabase describes the databases of the environment and of the file, if
+// these are not the same.
+func otherDatabase(dotEnv string) (theirs, ours string, err error) {
+	exported, set := os.LookupEnv("DATABASE_URL")
+	file, err := config.ReadDotEnv(dotEnv)
+	if err != nil {
+		return "", "", err
+	}
+	own, named := file["DATABASE_URL"]
+	if !set || !named || exported == own {
+		return "", "", nil
+	}
+	theirs, ours = db.Describe(exported), db.Describe(own)
+	if theirs == ours && theirs != db.Unreadable {
+		return "", "", nil
+	}
+	return theirs, ours, nil
 }
 
 func dbUp(ctx context.Context, t *tool, _ []string) error {

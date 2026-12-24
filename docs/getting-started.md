@@ -56,6 +56,8 @@ Now look at the terminal. The app has "sent" a mail about the new customer. In d
 
 `null dev` keeps running and reloads when you save a file. Ctrl+C stops it. If it says that a port is taken, change `PORT` or `WEB_PORT` in `.env`.
 
+If anything else does not work, run [`null doctor`](commands.md#null-doctor). It checks your computer and the project, and says how to repair what it finds.
+
 ## Your first change
 
 Customers get a phone number. You will go through every layer, from the table to the screen. [Structure](structure.md) explains why they are apart.

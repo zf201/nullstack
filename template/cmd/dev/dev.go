@@ -137,10 +137,15 @@ func webPort(getenv func(string) string) (int, error) {
 }
 
 func portFree(setting string, port int) error {
-	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	err := tryPort(port)
 	if errors.Is(err, syscall.EADDRINUSE) {
 		return fmt.Errorf("port %d is taken: stop the program that uses it, or change %s in .env", port, setting)
 	}
+	return err
+}
+
+func tryPort(port int) error {
+	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		return err
 	}

@@ -2,15 +2,11 @@ package scaffold
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"go/version"
 	"io/fs"
 	"os"
 	"os/exec"
-	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -18,8 +14,6 @@ import (
 // missingTools says which of the programs that the project needs are not on this
 // computer, or too old. When in doubt it says nothing.
 func missingTools(ctx context.Context, project fs.FS) (notes []string) {
-	const goPage, nodePage, dockerPage = "https://go.dev/dl", "https://nodejs.org/en/download", "https://docs.docker.com/get-docker/"
-
 	if need := goNeeded(project); need != "" {
 		out, err := toolOutput(ctx, "go", "env", "GOVERSION", "GOTOOLCHAIN")
 		have, toolchain, _ := strings.Cut(out, "\n")
@@ -51,9 +45,6 @@ func missingTools(ctx context.Context, project fs.FS) (notes []string) {
 	return notes
 }
 
-// oldestCompose is the first version with "up --wait", which null db up uses.
-const oldestCompose = "2.1.1"
-
 // updatesItself reports whether this Go downloads the version that go.mod asks for.
 func updatesItself(have, toolchain string) bool {
 	return version.Compare(have, "go1.21") >= 0 && (toolchain == "auto" || strings.HasSuffix(toolchain, "+auto"))
@@ -67,56 +58,4 @@ func toolOutput(ctx context.Context, args ...string) (string, error) {
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
-}
-
-func goNeeded(project fs.FS) string {
-	mod, _ := fs.ReadFile(project, "go.mod")
-	found := regexp.MustCompile(`(?m)^go (\S+)`).FindSubmatch(mod)
-	if found == nil {
-		return ""
-	}
-	return string(found[1])
-}
-
-func nodeNeeded(project fs.FS) string {
-	content, _ := fs.ReadFile(project, "web/package.json")
-	var manifest struct{ Engines struct{ Node string } }
-	_ = json.Unmarshal(content, &manifest) // without a version there is nothing to compare
-	return manifest.Engines.Node
-}
-
-var (
-	nodeVersion = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)`)
-	nodeRange   = regexp.MustCompile(`^(\^|>=)(\d+)\.(\d+)\.(\d+)$`)
-)
-
-// inRange knows the forms ^1.2.3 and >=1.2.3 of npm, with || between them. What
-// it does not know fits.
-func inRange(version, expression string) bool {
-	have := numbers(nodeVersion.FindStringSubmatch(version), 1)
-	if have == nil {
-		return true
-	}
-	for part := range strings.SplitSeq(expression, "||") {
-		found := nodeRange.FindStringSubmatch(strings.TrimSpace(part))
-		least := numbers(found, 2)
-		if least == nil {
-			return true
-		}
-		if slices.Compare(have, least) >= 0 && (found[1] == ">=" || have[0] == least[0]) {
-			return true
-		}
-	}
-	return false
-}
-
-func numbers(found []string, from int) (n []int) {
-	if found == nil {
-		return nil
-	}
-	for _, s := range found[from:] {
-		i, _ := strconv.Atoi(s)
-		n = append(n, i)
-	}
-	return n
 }

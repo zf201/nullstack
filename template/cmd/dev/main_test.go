@@ -129,7 +129,13 @@ func TestMain(m *testing.M) {
 		<-ctx.Done()
 		return
 	}
-	os.Exit(m.Run())
+	var err error
+	if scripts, err = os.MkdirTemp("", "dev-test-"); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	os.RemoveAll(scripts)
+	os.Exit(code)
 }
 
 // "go run" does not pass on the signal that kills it.

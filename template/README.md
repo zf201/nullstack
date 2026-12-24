@@ -30,6 +30,8 @@ null check
 
 On GitHub, `.github/workflows/ci.yml` runs the same check for every pull request.
 
+If something does not work, `null doctor` says what is wrong and how to repair it.
+
 `null` alone lists all commands. Without it, `go run ./cmd/dev check` does the same as `null check`.
 
 ## Read more

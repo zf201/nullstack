@@ -79,6 +79,40 @@ POST   /api/customers        create-customer   signed in
 GET    /api/customers/{id}   get-customer      signed in
 ```
 
+### `null doctor`
+
+Checks your computer and the project, and says for each problem how to repair it. Run it when something does not work, or after a `git clone`. It changes nothing and uses no network.
+
+```text
+✓ Go               1.27.5
+✓ Node.js          24.16.0
+✓ npm              11.12.0
+✓ git              2.52.0
+✗ Docker           installed, but does not work: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?
+                   fix: open -a Docker
+✓ .env             valid
+✓ PORT             8080 is free
+✓ WEB_PORT         5173 is free
+! database         nothing answers on 127.0.0.1:21034; null dev starts it
+                   fix: null db up
+- migrations       not checked, because the database cannot be asked
+✓ web packages     as in web/package-lock.json
+✓ generated files  up to date
+
+1 problem, 1 warning
+```
+
+| Mark | Meaning |
+|---|---|
+| ✓ | fine |
+| ! | a warning: `null dev` repairs it by itself, or most commands work without |
+| ✗ | a problem that you have to repair |
+| - | not checked, because something else has to be repaired first |
+
+The exit code is 1 if there is a problem, and 0 if there are only warnings. A port that `null dev` of the same project uses is fine. To see whose port it is, `lsof` has to be installed.
+
+If the commands of the project cannot be built, `null doctor` cannot run either. Then `null` shows what Go says, or where to get Go.
+
 ### `null db up`
 
 Starts the database in Docker, unless one already answers at `DATABASE_URL`. It also removes old test databases, left by tests that were stopped.

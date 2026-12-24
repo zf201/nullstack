@@ -151,11 +151,11 @@ func onlyEntry(t *testing.T, folder string, want ...string) {
 var leftover = regexp.MustCompile(`(?i)null[^a-z0-9]?app|example\.com/app\b|\b(55432|55379)\b|nullstack`)
 
 // Where the word nullstack is right in a project.
-var ofNullstack = map[string]string{
-	"compose.yaml":             `name: "nullstack-demo-shop-`,
-	"cmd/dev/packages.go":      `"User-Agent", "nullstack"`,
-	"cmd/dev/packages_test.go": `User-Agent`,
-	"README.md":                `github.com/zf201/nullstack/`,
+var ofNullstack = map[string][]string{
+	"compose.yaml":             {`name: "nullstack-demo-shop-`},
+	"cmd/dev/packages.go":      {`"User-Agent", "nullstack"`},
+	"cmd/dev/packages_test.go": {`User-Agent`},
+	"README.md":                {`github.com/zf201/nullstack/`},
 }
 
 func TestNothingOfTheTemplateIsLeft(t *testing.T) {
@@ -170,8 +170,8 @@ func TestNothingOfTheTemplateIsLeft(t *testing.T) {
 		}
 		for i, line := range strings.Split(read(t, dir, file), "\n") {
 			found := leftover.FindString(line)
-			right, known := ofNullstack[file]
-			if found == "" || found == "nullstack" && known && strings.Contains(line, right) {
+			isRight := func(part string) bool { return strings.Contains(line, part) }
+			if found == "" || found == "nullstack" && slices.ContainsFunc(ofNullstack[file], isRight) {
 				continue
 			}
 			t.Errorf("%s:%d still has %q of the template, which names.go should replace, or the template should not have: %s", file, i+1, found, strings.TrimSpace(line))

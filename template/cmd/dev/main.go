@@ -48,10 +48,16 @@ build the web app. It changes no file.
 Run it after changing a migration, a queries.sql or an operation of the API.
 
   null gen`},
-	{group: "Every day", name: "routes", summary: "list the operations of the API and who may call them", run: routes, help: `
+	{group: "Find out", name: "routes", summary: "list the operations of the API and who may call them", run: routes, help: `
 Prints method, path, operation and access. It needs no database.
 
   null routes`},
+	{group: "Find out", name: "doctor", summary: "check this computer and the project, and say how to repair them", run: doctor, help: `
+Changes nothing and uses no network. It ends with exit code 1 if there is a
+problem (✗). A warning (!) is no reason to stop: null dev repairs it by itself,
+or most commands work without.
+
+  null doctor`},
 	{group: "Database, only on this computer", name: "db up", summary: "start the database, and remove what killed test runs left", run: dbUp, help: `
 Does nothing if a database already answers at DATABASE_URL.
 
