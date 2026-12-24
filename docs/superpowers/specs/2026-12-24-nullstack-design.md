@@ -173,7 +173,8 @@ Email code is the only sign-in method.
 |---|---|
 | Users | invite, change role, deactivate, own profile |
 | Mail | SMTP, HTML and text templates, printed to the console in development |
-| Jobs | River inside the app process, retries, scheduled jobs. Every job is safe to run twice, because two versions overlap during a deploy |
+| Jobs | Postgres only: a job is saved in the same transaction as the data it belongs to, which Redis cannot offer. River inside the app process, retries, scheduled jobs. Every job is safe to run twice, because two versions overlap during a deploy |
+| Cache | one interface, three drivers chosen by `CACHE_URL`: `memory`, `postgres` (default), `redis://`. Only for data that can be recomputed. A broken cache slows the app but never breaks it |
 | Files | one interface, local folder and S3-compatible storage, private by default, short-lived links |
 | Audit log | append-only, the database refuses changes, ids and facts only |
 | Example | one small feature through every layer, using ListPage, FormPage, DetailPage and SearchPicker. `null new --bare` leaves it out |

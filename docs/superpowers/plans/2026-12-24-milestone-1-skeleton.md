@@ -352,6 +352,38 @@ func Update(ctx context.Context, g Go, w io.Writer, current, running string, che
 - [ ] **Step 4:** Tests → PASS. A real update is confirmed after the first two releases, which need the owner's go-ahead.
 - [ ] **Step 5:** Commit `Add null version and null update`.
 
+### Task 12: Cache with three drivers
+
+**Files:** Create `internal/platform/cache/{cache,memory,postgres,redis}.go`, `cache_test.go`, a migration `cache_entries`, `docs/decisions/0001-cache.md`. Modify `config.go`, `cmd/app/app.go`, `compose.yaml`, `.env.example`, `.github/workflows/ci.yml`, `AGENTS.md`.
+
+**Interfaces — Produces:**
+```go
+package cache
+type Store interface {
+	Get(ctx context.Context, key string) (value []byte, found bool, err error)
+	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error // ttl <= 0 is an error
+	Delete(ctx context.Context, key string) error
+}
+func New(url string, p *pgxpool.Pool) (Store, io.Closer, error) // memory | postgres | redis:// | rediss://
+type Cache struct{ /* Store, logger, key prefix */ }
+func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duration, load func(context.Context) (T, error)) (T, error)
+func (c *Cache) Forget(ctx context.Context, key string)
+```
+Setting `CACHE_URL`, default `postgres`. Library: `github.com/redis/go-redis/v9`, recorded in the decision.
+
+- [ ] **Step 1: Write failing tests.** One suite runs against all three drivers: set then get; missing key; expired entry is not found; overwrite; delete; binary values; a 300-character key; two goroutines on one key under `-race`. Plus:
+  - `TestMemoryIsBounded`: at most 10,000 entries and 64 MB; the least recently used go first.
+  - `TestRememberSurvivesBrokenStore`: a store that always fails still returns the loaded value, logs one warning, and calls `load` once.
+  - `TestRememberDoesNotCacheErrors`: a failed `load` is returned and tried again next time.
+  - `TestRememberBadData`: stored bytes that are not valid JSON for `T` count as a miss.
+  - `TestCacheURLErrors`: `mysql://x` names the allowed values; a password in the URL is never shown.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3: Implement.** Postgres: an `UNLOGGED` table, expired rows removed by an hourly job. Store calls get at most 500 ms. Redis runs in `compose.yaml` under the profile `redis` and in CI; without `TEST_REDIS_URL` its tests are skipped with a message, and CI always sets it.
+- [ ] **Step 4:** Run → PASS with all three drivers.
+- [ ] **Step 5:** Commit `Add cache with memory, Postgres and Redis drivers`.
+
+Cached data must be recomputable. Sessions, sign-in codes and rate limits stay in database tables; `AGENTS.md` says so.
+
 ## Finished when
 
 - `null new demo-app` creates a project that passes `null check` untouched.
