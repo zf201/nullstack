@@ -14,7 +14,13 @@ import (
 // lockWait is how long a process waits for another one to finish rotating.
 const lockWait = 100 * time.Millisecond
 
-var errNotRegular = errors.New("not a regular file")
+var (
+	errNotRegular = errors.New("not a regular file")
+	errLockHeld   = errors.New("held by another process")
+)
+
+// flock is a variable so that tests can act at the moment of locking.
+var flock = syscall.Flock
 
 // OpenFile returns a writer that appends to the file at path, which only the
 // owner may read. Before the file would grow past maxSize bytes it becomes
@@ -28,7 +34,9 @@ var errNotRegular = errors.New("not a regular file")
 // Other processes may write to the same path through OpenFile, as during a
 // deploy. Only one at a time rotates, holding a lock on path.lock. Writing takes
 // no lock, so lines that two processes write in the same instant can leave a
-// file over maxSize by a line.
+// file over maxSize by a line. And a process that is paused between looking at
+// the file and writing to it, while the other one rotates through all files, can
+// lose that line with the oldest file.
 //
 // A line that cannot be written goes to standard error, and Write returns why.
 // The next Write tries again.
@@ -36,14 +44,19 @@ func OpenFile(path string, maxSize int64, maxFiles int) (io.WriteCloser, error) 
 	if maxSize < 1 || maxFiles < 1 {
 		return nil, errors.New("a log file needs a size and a number of files above zero")
 	}
-	f := &file{path: path, maxSize: maxSize, maxFiles: maxFiles, errOut: os.Stderr}
+	// An earlier run may have left a part of a line.
+	f := &file{path: path, maxSize: maxSize, maxFiles: maxFiles, lockWait: lockWait, errOut: os.Stderr, torn: true}
 	// Taken now, so that a lock which cannot work shows at the start and not at
-	// the first rotation.
+	// the first rotation. One that another process holds works: that process is
+	// rotating, or hangs while it does, and must not keep this one from starting.
 	lock, err := f.acquire()
-	if err != nil {
+	switch {
+	case err == nil:
+		defer lock.Close()
+	case !errors.Is(err, errLockHeld):
 		return nil, err
 	}
-	defer lock.Close()
+	f.stuck = false // the first rotation is worth a wait again
 	if err := f.open(); err != nil {
 		return nil, err
 	}
@@ -54,12 +67,14 @@ type file struct {
 	path     string
 	maxSize  int64
 	maxFiles int
+	lockWait time.Duration
 	errOut   io.Writer
 
 	mu      sync.Mutex
 	log     *os.File    // nil when it has to be opened again
 	opened  os.FileInfo // of log, to tell whether it is still the file at path
 	stuck   bool        // the lock was not to be had, so do not wait for it again
+	torn    bool        // the file may end with a part of a line
 	failing bool        // the failure has been explained
 	closed  bool
 }
@@ -96,15 +111,34 @@ func (f *file) append(p []byte) error {
 		return err
 	}
 	if f.full(size, p) {
-		if size, err = f.rotate(p); err != nil {
+		if err := f.rotate(p); err != nil {
 			return err
 		}
 	}
-	n, err := f.log.Write(p)
-	if err != nil && n > 0 {
-		f.takeBack(n)
+	// A part of a line is never cut off, because the other process may have
+	// written after it. The next line starts on a new one instead.
+	if f.torn && endsWithinLine(f.path) {
+		p = append([]byte{'\n'}, p...)
 	}
+	n, err := f.log.Write(p)
+	f.torn = err != nil && (f.torn || n > 0)
 	return err
+}
+
+// endsWithinLine reports whether the last line of the file at path is not ended.
+func endsWithinLine(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.Size() == 0 {
+		return false
+	}
+	last := make([]byte, 1)
+	_, err = file.ReadAt(last, info.Size()-1)
+	return err == nil && last[0] != '\n'
 }
 
 // current makes sure that the open file is the one at path, which another process
@@ -149,16 +183,16 @@ func (f *file) open() error {
 }
 
 // rotate makes every file one number older, which drops the oldest, and opens a
-// new one, whose size it returns. Another process may have done so meanwhile.
-func (f *file) rotate(p []byte) (int64, error) {
+// new one for p. Another process may have done so meanwhile.
+func (f *file) rotate(p []byte) error {
 	lock, err := f.acquire()
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer lock.Close() // which releases the lock
 	size, err := f.current()
 	if err != nil || !f.full(size, p) {
-		return size, err
+		return err
 	}
 	name := func(age int) string {
 		if age == 0 {
@@ -168,55 +202,65 @@ func (f *file) rotate(p []byte) (int64, error) {
 	}
 	if f.maxFiles == 1 {
 		if err := os.Remove(f.path); err != nil {
-			return 0, err
+			return err
 		}
 	}
 	for age := f.maxFiles - 1; age > 0; age-- {
 		if err := os.Rename(name(age-1), name(age)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return 0, err
+			return err
 		}
 	}
-	return 0, f.open()
+	return f.open()
 }
 
 // acquire takes the lock under which path is rotated; closing the file releases
-// it. It is opened each time, so that all processes lock the same file, even
-// after it was removed. It gives up after lockWait, because a process that hangs
+// it. It gives up after lockWait, with errLockHeld, because a process that hangs
 // must not stop this one.
 func (f *file) acquire() (*os.File, error) {
-	lock, err := os.OpenFile(f.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	deadline := time.Now().Add(lockWait)
+	name := f.path + ".lock"
+	deadline := time.Now().Add(f.lockWait)
 	for {
-		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		switch {
-		case err == nil:
+		lock, err := tryLock(name)
+		if err == nil {
 			f.stuck = false
 			return lock, nil
-		case !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR):
-			err = &fs.PathError{Op: "lock", Path: lock.Name(), Err: err}
-		case f.stuck || time.Now().After(deadline):
-			f.stuck = true
-			err = &fs.PathError{Op: "lock", Path: lock.Name(), Err: errors.New("held by another process")}
-		default:
-			time.Sleep(100 * time.Microsecond)
-			continue
 		}
-		lock.Close()
-		return nil, err
+		if !errors.Is(err, errLockHeld) {
+			return nil, err
+		}
+		if f.stuck || time.Now().After(deadline) {
+			f.stuck = true
+			return nil, err
+		}
+		time.Sleep(100 * time.Microsecond)
 	}
 }
 
-// takeBack removes the last n bytes written, a part of a line that a full disk
-// took and that would spoil the next one. It leaves them if another process has
-// written since.
-func (f *file) takeBack(n int) {
-	end, err := f.log.Seek(0, io.SeekCurrent) // where the write of this process ended
-	if info, statErr := f.log.Stat(); err == nil && statErr == nil && info.Size() == end {
-		_ = f.log.Truncate(end - int64(n)) // the write has failed already
+// tryLock locks the file at path, which it opens each time: a lock on a file that
+// was removed meanwhile would shut nobody out. It does not wait.
+func tryLock(path string) (*os.File, error) {
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
 	}
+	err = flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	switch {
+	case errors.Is(err, syscall.EWOULDBLOCK), errors.Is(err, syscall.EINTR):
+		err = errLockHeld
+	case err == nil:
+		var held, there os.FileInfo
+		if held, err = lock.Stat(); err == nil {
+			there, err = os.Stat(path)
+		}
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !os.SameFile(held, there) {
+			err = errLockHeld // removed meanwhile, so try again
+		}
+	}
+	if err != nil {
+		lock.Close()
+		return nil, &fs.PathError{Op: "lock", Path: path, Err: err}
+	}
+	return lock, nil
 }
 
 func (f *file) closeLog() error {

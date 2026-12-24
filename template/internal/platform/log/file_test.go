@@ -300,12 +300,21 @@ func TestStuckLockDoesNotBlock(t *testing.T) {
 	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	for i := range 100 {
-		wantFallback(t, w, errOut, line("a", i, 100))
-	}
-	if took := time.Since(start); took > 2*time.Second {
-		t.Errorf("100 lines took %v, want to wait for the lock only once", took)
+	f := w.(*file)
+	f.lockWait = time.Millisecond
+	wantFallback(t, w, errOut, line("a", 0, 100))
+	f.lockWait = time.Hour // only the first line may wait
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		for i := 1; i < 100; i++ {
+			wantFallback(t, w, errOut, line("a", i, 100))
+		}
+	}()
+	select {
+	case <-written:
+	case <-time.After(patience):
+		t.Fatal("a later line waits for the lock again")
 	}
 	if got := explanations(errOut); got != 1 {
 		t.Errorf("explained %d times, want once", got)
@@ -355,7 +364,7 @@ func TestOpenFileFails(t *testing.T) {
 			if err == nil {
 				t.Errorf("OpenFile(%q) succeeded", path)
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(patience):
 			t.Fatalf("OpenFile(%q) hangs", path)
 		}
 	}
@@ -363,6 +372,10 @@ func TestOpenFileFails(t *testing.T) {
 		t.Error("the missing folder was created")
 	}
 }
+
+// patience is how long a test waits for what should happen at once, long enough
+// for a machine that is busy with other things.
+const patience = 30 * time.Second
 
 // helper runs this test binary again as another process.
 type helper struct {
@@ -386,7 +399,7 @@ func startHelper(t *testing.T, env ...string) helper {
 	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
-	cmd.WaitDelay = time.Second
+	cmd.WaitDelay = patience
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -433,6 +446,8 @@ func TestHelperProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.Close()
+	// However busy the machine, no line may miss the file for want of the lock.
+	w.(*file).lockWait = patience
 	name, lines := os.Getenv("HELPER_NAME"), number("HELPER_LINES")
 
 	if name == "full" {
@@ -456,6 +471,7 @@ func TestHelperProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 		write(t, w, line(name, 3, 100))
+		write(t, w, line(name, 4, 100))
 		return
 	}
 
@@ -467,7 +483,9 @@ func TestHelperProcess(t *testing.T) {
 		}
 	}
 	step("ready")
-	for i := range lines - 1 {
+	write(t, w, line(name, 0, 100))
+	step("first")
+	for i := 1; i < lines-1; i++ {
 		write(t, w, line(name, i, 100+i%7*20))
 	}
 	step("written")
@@ -483,13 +501,23 @@ func runTwo(t *testing.T, path string, size, files, lines int) map[string][]entr
 		writers = append(writers, startHelper(t, "HELPER_LOG="+path, "HELPER_NAME="+name,
 			"HELPER_SIZE="+strconv.Itoa(size), "HELPER_FILES="+strconv.Itoa(files), "HELPER_LINES="+strconv.Itoa(lines)))
 	}
-	for _, word := range []string{"ready", "written"} {
-		for _, w := range writers {
-			w.await(t, word)
-		}
-		for _, w := range writers {
-			w.send(t)
-		}
+	for _, w := range writers {
+		w.await(t, "ready")
+	}
+	// The first lines in turn, so that both are in one file however the processes
+	// are scheduled.
+	for _, w := range writers {
+		w.send(t)
+		w.await(t, "first")
+	}
+	for _, w := range writers {
+		w.send(t)
+	}
+	for _, w := range writers {
+		w.await(t, "written")
+	}
+	for _, w := range writers {
+		w.send(t)
 	}
 	for _, w := range writers {
 		w.finish(t)
@@ -553,16 +581,108 @@ func TestTwoProcessesLoseNothing(t *testing.T) {
 		}
 	}
 	if mixed == 0 {
-		t.Error("the processes did not write at the same time")
+		t.Error("no file has lines of both processes")
 	}
 }
 
-func TestPartialLineIsRemoved(t *testing.T) {
+// A full disk can take a part of a line. Cutting it off could take a line of the
+// other process with it, so the next line starts on a new one instead.
+func TestLineAfterAPartialOne(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.log")
 	h := startHelper(t, "HELPER_LOG="+path, "HELPER_NAME=full", "HELPER_SIZE=1000", "HELPER_FILES=3")
 	h.finish(t)
-	if got := read(t, path); got != line("full", 1, 100)+line("full", 3, 100) {
-		t.Errorf("app.log = %q, want the two whole lines", got)
+	want := line("full", 1, 100) + line("full", 2, 100)[:50] + "\n" + line("full", 3, 100) + line("full", 4, 100)
+	if got := read(t, path); got != want {
+		t.Errorf("app.log = %q, want %q", got, want)
+	}
+}
+
+func TestStartsAfterAPartialLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(path, []byte(`{"writer":"a"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := openTest(t, path, 1000, 3)
+	write(t, w, line("a", 1, 100))
+	if got, want := read(t, path), `{"writer":"a"`+"\n"+line("a", 1, 100); got != want {
+		t.Errorf("app.log = %q, want %q", got, want)
+	}
+}
+
+// holdLock takes the lock as a process that is rotating does.
+func holdLock(t *testing.T, path string) *os.File {
+	t.Helper()
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lock.Close() })
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	return lock
+}
+
+// A deploy must not fail because the old instance is just rotating, or hangs
+// while it does.
+func TestOpensWhileTheLockIsHeld(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	holdLock(t, path)
+	w, errOut := openTest(t, path, 1000, 3)
+	write(t, w, line("a", 1, 100))
+	if read(t, path) != line("a", 1, 100) || errOut.Len() > 0 {
+		t.Errorf("app.log = %q, standard error = %q; want the line in the file", read(t, path), errOut)
+	}
+}
+
+func TestOpenFileNeedsALock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	if err := os.Mkdir(path+".lock", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenFile(path, 1000, 3); err == nil {
+		t.Error("OpenFile succeeded without a lock file")
+	}
+	if err := os.Remove(path + ".lock"); err != nil {
+		t.Fatal(err)
+	}
+	// As on a file system that has no locks.
+	replaceFlock(t, func(int, int) error { return syscall.ENOTSUP })
+	if _, err := OpenFile(path, 1000, 3); !errors.Is(err, syscall.ENOTSUP) {
+		t.Errorf("OpenFile = %v, want %v", err, syscall.ENOTSUP)
+	}
+}
+
+func replaceFlock(t *testing.T, with func(fd, how int) error) {
+	t.Cleanup(func() { flock = syscall.Flock })
+	flock = with
+}
+
+// A lock on a file that was removed meanwhile shuts nobody out.
+func TestLocksTheFileAtThePath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	w, _ := openTest(t, path, 1000, 3)
+	removed := false
+	replaceFlock(t, func(fd, how int) error {
+		if !removed {
+			removed = true
+			if err := os.Remove(path + ".lock"); err != nil {
+				t.Error(err)
+			}
+		}
+		return syscall.Flock(fd, how)
+	})
+	lock, err := w.(*file).acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	held, err := lock.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if there, err := os.Stat(path + ".lock"); err != nil || !os.SameFile(held, there) {
+		t.Errorf("the lock is on a file that is not at the path: %v", err)
 	}
 }
 

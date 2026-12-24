@@ -64,23 +64,30 @@ func registerHTTP(api *httpx.API, s services) {
 
 // serve writes the log to LOG_FILE, or to stdout without it, and mail to stdout
 // if there is no mail server.
-func serve(ctx context.Context, stdout io.Writer, withJobs bool) error {
+func serve(ctx context.Context, stdout io.Writer, withJobs bool) (err error) {
 	cfg, err := loadConfig()
-	if err != nil {
-		return err
-	}
-	sender, err := newSender(cfg, stdout)
 	if err != nil {
 		return err
 	}
 	logs := stdout
 	if cfg.LogFile != "" {
-		file, err := openLogFile(cfg.LogFile)
-		if err != nil {
+		var file io.WriteCloser
+		if file, err = openLogFile(cfg.LogFile); err != nil {
 			return err
 		}
 		defer file.Close() // last, after what logs while the app stops
 		logs = file
+		// Why the app ended belongs in the log too: standard error, where main
+		// prints it, may not be kept.
+		defer func() {
+			if err != nil {
+				log.New(file).Error("app stopped", "error", err)
+			}
+		}()
+	}
+	sender, err := newSender(cfg, stdout)
+	if err != nil {
+		return err
 	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
