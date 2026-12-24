@@ -61,9 +61,9 @@ web/src/test/            helpers for web tests
 6. Web, with the generated client, and its tests.
 7. `null check`. Then try the change in the running app.
 
-A new module also needs a block in `sqlc.yaml` and lines in `cmd/app/app.go`:
-`newApp` makes its service and adds its jobs, `services` holds the service, and
-`registerHTTP` adds its operations.
+A new module also needs lines in `cmd/app/app.go`: `newApp` makes its service and
+adds its jobs, `services` holds the service, and `registerHTTP` adds its
+operations.
 
 ## Go
 

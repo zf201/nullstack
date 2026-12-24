@@ -218,3 +218,88 @@ func TestCompareGeneratedChangesNothing(t *testing.T) {
 		t.Error("the comparison changed the project")
 	}
 }
+
+// sqlProject is a project with the real sqlc.yaml and one table.
+func sqlProject(t *testing.T) (project string) {
+	t.Helper()
+	project = t.TempDir()
+	for _, name := range []string{"go.mod", "go.sum", "tools/go.mod", "tools/go.sum", "sqlc.yaml"} {
+		write(t, project, name, read(t, "../..", name))
+	}
+	write(t, project, "db/migrations/00001_notes.sql", "-- +goose Up\nCREATE TABLE notes (id uuid PRIMARY KEY);\n")
+	write(t, project, "internal/modules/notes/queries.sql", "-- name: ListNotes :many\nSELECT * FROM notes;\n")
+	t.Chdir(project)
+	return project
+}
+
+func TestEveryModuleGetsItsDatabaseCode(t *testing.T) {
+	project := sqlProject(t)
+	write(t, project, "internal/modules/tags/queries.sql", "-- name: CountNotes :one\nSELECT count(*) FROM notes;\n")
+	database := generatedKinds[:1]
+	generate := func() []string {
+		t.Helper()
+		fresh := t.TempDir()
+		if err := makeDatabaseCode(t.Context(), fresh); err != nil {
+			t.Fatal(err)
+		}
+		changed, err := apply(project, fresh, database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return changed
+	}
+	generate()
+	if got := read(t, project, "internal/modules/tags/internal/db/queries.sql.go"); !strings.Contains(got, "CountNotes") || strings.Contains(got, "ListNotes") {
+		t.Errorf("the code of tags = %s, want its own query only", got)
+	}
+	if got := read(t, project, "internal/modules/notes/internal/db/queries.sql.go"); !strings.Contains(got, "[]uuid.UUID") {
+		t.Errorf("the code of notes = %s, want the shared settings to apply", got)
+	}
+
+	if err := os.Rename("internal/modules/tags", "internal/modules/labels"); err != nil {
+		t.Fatal(err)
+	}
+	if changed := generate(); len(changed) != 0 {
+		t.Errorf("changed after a module was renamed = %q, want nothing", changed)
+	}
+	if err := os.Remove("internal/modules/labels/queries.sql"); err != nil {
+		t.Fatal(err)
+	}
+	if changed := generate(); len(changed) != 3 || !strings.HasPrefix(changed[0], "removed internal/modules/labels/") {
+		t.Errorf("changed after a module lost its SQL = %q, want its three files removed", changed)
+	}
+	if err := os.RemoveAll("internal/modules"); err != nil {
+		t.Fatal(err)
+	}
+	if changed := generate(); len(changed) != 0 {
+		t.Errorf("changed without any module = %q, want nothing", changed)
+	}
+}
+
+func TestDatabaseCodeErrorsNameTheRealFile(t *testing.T) {
+	for _, c := range []struct{ file, content, want string }{
+		{"internal/modules/tags/queries.sql", "-- name: X :one\nSELECT * FROM tagz;\n", `internal/modules/tags/queries.sql:1:1: relation "tagz" does not exist`},
+		{"internal/modules/tags/queries.sql", "", "no queries contained in paths internal/modules/tags/queries.sql"},
+		{"db/migrations/00002_tags.sql", "-- +goose Up\nCREATE TABLE <table> ();\n", "db/migrations/00002_tags.sql:2:"},
+		{"internal/modules/tags/query.sql", "", "internal/modules/tags/query.sql is not used: the SQL of a module belongs in internal/modules/<name>/queries.sql"},
+		{"internal/modules/tags/list/queries.sql", "", "internal/modules/tags/list/queries.sql is not used"},
+	} {
+		t.Run(c.want, func(t *testing.T) {
+			write(t, sqlProject(t), c.file, c.content)
+			fresh := t.TempDir()
+			err := makeDatabaseCode(t.Context(), fresh)
+			if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), fresh) {
+				t.Errorf("error = %v, want %q, and no temporary folder", err, c.want)
+			}
+		})
+	}
+}
+
+func TestSharedSettingsMustHoldForEveryModule(t *testing.T) {
+	project := sqlProject(t)
+	write(t, project, "sqlc.yaml", strings.ReplaceAll(read(t, project, "sqlc.yaml"), "MODULE", "notes"))
+	write(t, project, "internal/modules/tags/queries.sql", "-- name: CountNotes :one\nSELECT count(*) FROM notes;\n")
+	if err := makeDatabaseCode(t.Context(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "sqlc.yaml") || !strings.Contains(err.Error(), "internal/modules/tags") {
+		t.Errorf("error = %v, want the module that got no code, and the file to correct", err)
+	}
+}

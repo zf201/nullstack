@@ -79,6 +79,5 @@ One rule has no check yet: **a module does not write SQL for the tables of anoth
 ## Add a module
 
 1. Copy the layout of `internal/modules/customers`.
-2. Add a block for its `queries.sql` to `sqlc.yaml`.
-3. In `cmd/app/app.go`, make its service and add its jobs in `newApp`, add the service to the `services` struct, and add its operations in `registerHTTP`.
-4. Run `null gen`.
+2. In `cmd/app/app.go`, make its service and add its jobs in `newApp`, add the service to the `services` struct, and add its operations in `registerHTTP`.
+3. Run `null gen`. It finds the `queries.sql` of every module by itself.

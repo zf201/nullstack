@@ -67,6 +67,8 @@ If `web/package-lock.json` is not the one of the main branch, it also checks [th
 
 Writes the generated files: the Go code for your SQL, `api/openapi.json` and the web client. Run it after you change a migration, a `queries.sql` or an operation of the API.
 
+It finds the `queries.sql` of every module by itself. The settings in `sqlc.yaml` hold for all modules. SQL in another place of a module is an error, so that none is left out in silence.
+
 The first run builds the tools, which can take minutes.
 
 ### `null routes`

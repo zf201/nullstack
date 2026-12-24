@@ -206,29 +206,47 @@ func refuseLinks(project, file string) error {
 }
 
 // makeDatabaseCode runs sqlc on a copy of the SQL files, because it writes next
-// to its configuration.
+// to its configuration. sqlc has no way to say "every module", so it runs once for
+// each, with the module's name in place of MODULE in sqlc.yaml.
 func makeDatabaseCode(ctx context.Context, fresh string) error {
-	copyFile := func(path string) error {
-		content, err := os.ReadFile(path)
+	config, err := os.ReadFile("sqlc.yaml")
+	if err != nil {
+		return err
+	}
+	var modules []string
+	err = walkProject(".", func(file string, _ os.DirEntry) error {
+		if path.Ext(file) != ".sql" {
+			return nil
+		}
+		module, name := path.Split(file)
+		if path.Dir(path.Clean(module)) == "internal/modules" && name == "queries.sql" {
+			modules = append(modules, path.Clean(module))
+		} else if strings.HasPrefix(file, "internal/modules/") && !inTestdata(file) {
+			return fmt.Errorf("%s is not used: the SQL of a module belongs in internal/modules/<name>/queries.sql", file)
+		}
+		content, err := os.ReadFile(file)
 		if err != nil {
 			return err
 		}
-		return writeFile(filepath.Join(fresh, path), content)
-	}
-	if err := copyFile("sqlc.yaml"); err != nil {
-		return err
-	}
-	err := walkProject(".", func(path string, _ os.DirEntry) error {
-		if filepath.Ext(path) != ".sql" {
-			return nil
-		}
-		return copyFile(path)
+		return writeFile(filepath.Join(fresh, file), content)
 	})
 	if err != nil {
 		return err
 	}
-	_, err = output(ctx, "", "go", "tool", "-modfile=tools/go.mod", "sqlc", "generate", "-f", filepath.Join(fresh, "sqlc.yaml"))
-	return err
+
+	own := filepath.Join(fresh, "sqlc.yaml")
+	for _, module := range modules {
+		if err := writeFile(own, bytes.ReplaceAll(config, []byte("MODULE"), []byte(path.Base(module)))); err != nil {
+			return err
+		}
+		if _, err := output(ctx, "", "go", "tool", "-modfile=tools/go.mod", "sqlc", "generate", "-f", own); err != nil {
+			return errors.New(strings.ReplaceAll(err.Error(), fresh+string(filepath.Separator), ""))
+		}
+		if made, err := databaseCode(filepath.Join(fresh, module)); err != nil || len(made) == 0 {
+			return errors.Join(err, fmt.Errorf("sqlc wrote no code for %s; sqlc.yaml must say internal/modules/MODULE", module))
+		}
+	}
+	return nil
 }
 
 // databaseCode finds the files of sqlc by their first line, so also those of a

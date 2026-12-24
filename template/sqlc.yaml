@@ -1,15 +1,15 @@
-# Run: go tool -modfile=tools/go.mod sqlc generate
+# The settings of all modules. Run: null gen
+# It puts the name of each module that has a queries.sql in place of MODULE.
 version: "2"
 
-# One block per module.
 sql:
   - engine: postgresql
     schema: db/migrations
-    queries: internal/modules/customers/queries.sql
+    queries: internal/modules/MODULE/queries.sql
     gen:
       go:
         package: db
-        out: internal/modules/customers/internal/db
+        out: internal/modules/MODULE/internal/db
         sql_package: pgx/v5
         omit_unused_structs: true # otherwise every module gets every table
 
