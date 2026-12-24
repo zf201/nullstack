@@ -1,0 +1,43 @@
+import { screen, waitFor } from "@testing-library/preact";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
+import type { [[.Type]] } from "../../api";
+import { renderWithQueries } from "../../test/render";
+import { json, problem, serve } from "../../test/server";
+import { [[.Type]]Form } from "./[[.Type]]Form";
+
+// What every form does is tested in layouts/FormDialog.test.tsx and ui/Modal.test.tsx.
+
+const one: [[.Type]] = [[.TSSample 3]];
+
+test("adds [[a .One]]", async () => {
+  const requests = serve(([[if .Parent]]request[[end]]) => [[if .Parent]](request.method === "GET" ? json({ items: [{ id: "7", [[.Parent.LabelJSON]]: "[[.Parent.Sample]]" }] }) : json(one, 201))[[else]]json(one, 201)[[end]]);
+  const onClose = vi.fn();
+  renderWithQueries(<[[.Type]]Form onClose={onClose} />);
+[[- with .Parent]]
+  await userEvent.click(screen.getByRole("combobox", { name: "[[.Label]]" }));
+  await userEvent.click(await screen.findByRole("option", { name: "[[.Sample]]" }));
+[[- end]]
+[[- range .Fields]]
+[[- if .Typed]]
+  await userEvent.type(screen.getByLabelText("[[.Label]]"), "[[.Typed]]");
+[[- end]]
+[[- end]]
+  await userEvent.click(screen.getByRole("button", { name: "Add [[.One]]" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  const sent = requests.at(-1);
+  expect(sent?.method).toBe("POST");
+  expect(await sent?.json()).toEqual({ [[with .Parent]][[.JSON]]: "7", [[end]][[range $i, $f := .Fields]][[if $i]], [[end]][[$f.JSON]]: [[if $f.Typed]][[$f.TSOne]][[else]][[$f.TSUntouched]][[end]][[end]] });
+});
+
+test("changes [[a .One]], and stays open if somebody else was faster", async () => {
+  const requests = serve(() => problem(409, "[[.Code]]_changed", "Somebody else has changed this [[.One]]; load it again"));
+  const onClose = vi.fn();
+  renderWithQueries(<[[.Type]]Form [[.Var]]={one} onClose={onClose} />);
+  await userEvent.type(screen.getByLabelText("[[.Label.Label]]"), " more");
+  await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Somebody else has changed this [[.One]]");
+  expect(onClose).not.toHaveBeenCalled();
+  expect([requests[0]?.method, new URL(requests[0]?.url ?? "").pathname]).toEqual(["PUT", "/api/[[.Path]]/1"]);
+  expect(await requests[0]?.json()).toEqual({ [[with .Parent]][[.JSON]]: "7", [[end]][[range .Fields]][[.JSON]]: [[if eq .JSON $.Label.JSON]]"One more"[[else]][[.TSOne]][[end]], [[end]]version: 3 });
+});

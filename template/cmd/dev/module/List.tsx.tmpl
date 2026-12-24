@@ -1,0 +1,84 @@
+import { useLocation } from "preact-iso";
+import { useState } from "preact/hooks";
+import type { [[.Type]] } from "../../api";
+import { list[[.Types]]InfiniteOptions } from "../../api/@tanstack/preact-query.gen";
+import { ListPage } from "../../layouts/ListPage";
+import { useFilters } from "../../lib/filters";
+import { useList } from "../../lib/list";
+[[- if .InList "money"]]
+import { formatMoney } from "../../lib/money";
+[[- end]]
+import { Button } from "../../ui/Button";
+[[- if .InList "email"]]
+import { Link } from "../../ui/Link";
+[[- end]]
+import { Time } from "../../ui/Time";
+import { [[.Type]]Form } from "./[[.Type]]Form";
+[[- range .ChoiceFields]]
+import { [[.Go]]Badge, [[.JSON]]Options } from "./[[.Go]]Badge";
+[[- end]]
+import { useDelete[[.Type]] } from "./useDelete[[.Type]]";
+
+export function [[.Type]]List() {
+  const { route } = useLocation();
+  const filters = useFilters("search"[[range .ChoiceFields]], "[[.JSON]]"[[end]][[with .Parent]], "[[.JSON]]"[[end]]);
+  const search = filters.values.search;
+[[- range .ChoiceFields]]
+  const [[.JSON]] = [[.JSON]]Options.find(({ value }) => value === filters.values.[[.JSON]])?.value;
+[[- end]]
+[[- with .Parent]]
+  const [[.JSON]] = filters.values.[[.JSON]]; // from a link such as /[[$.Path]]?[[.JSON]]=…
+[[- end]]
+  const list = useList(list[[.Types]]InfiniteOptions({ query: { ...(search && { search })[[range .ChoiceFields]], ...([[.JSON]] && { [[.JSON]] })[[end]][[with .Parent]], ...([[.JSON]] && { [[.JSON]] })[[end]] } }));
+  const [form, setForm] = useState<{ [[.Var]]?: [[.Type]] }>();
+  const { remove } = useDelete[[.Type]]();
+
+  return (
+    <>
+      <ListPage
+        title="[[.Title]]"
+        noun="[[.Plural]]"
+        action={
+          <Button variant="primary" icon="plus" shortcut="n" onClick={() => setForm({})}>
+            New [[.One]]
+          </Button>
+        }
+        list={list}
+        filters={filters}
+[[- if or .ChoiceFields .Parent]]
+        choices={[
+[[- range .ChoiceFields]]
+          { name: "[[.JSON]]", label: "[[.Label]]", all: "[[.All]]", options: [[.JSON]]Options },
+[[- end]]
+[[- with .Parent]]
+          ...([[.JSON]] ? [{ name: "[[.JSON]]" as const, label: "[[.Label]]", all: "All [[.Plural]]", options: [{ value: [[.JSON]], label: list.rows?.[0]?.[[.NameJSON]] ?? "One [[.One]]" }] }] : []),
+[[- end]]
+        ]}
+[[- end]]
+        empty={{ icon: "package", title: "No [[.Plural]] yet", text: "[[.Title]] you add show up here, newest first." }}
+        columns={[
+          { header: "[[.Label.Label]]", cell: ([[.Var]]) => [[.Label.Show .Var]] },
+[[- with .Parent]]
+          { header: "[[.Label]]", cell: ([[$.Var]]) => [[$.Var]].[[.NameJSON]], muted: true, hideBelow: "sm" },
+[[- end]]
+[[- range .Shown]]
+          { header: "[[.Label]]", cell: ([[$.Var]]) => [[.Show $.Var]][[.InColumn]] },
+[[- end]]
+          { header: "Added", cell: ([[.Var]]) => <Time value={[[.Var]].createdAt} />, muted: true, hideBelow: "md", width: "sm:w-37" },
+        ]}
+[[- with .Secondary]]
+        secondary={([[$.Var]]) => [[$.Var]].[[.]]}
+[[- end]]
+        rowHref={([[.Var]]) => `/[[.Path]]/${[[.Var]].id}`}
+        rowName={([[.Var]]) => [[.Var]].[[.Label.JSON]]}
+        rowActions={([[.Var]]) => [
+          { label: "Open", icon: "eye", onSelect: () => route(`/[[.Path]]/${[[.Var]].id}`) },
+          { label: "Edit", icon: "pencil", onSelect: () => setForm({ [[.Var]] }) },
+          { separator: true },
+          { label: "Delete…", icon: "trash-2", danger: true, onSelect: () => remove([[.Removed]]) },
+        ]}
+      />
+      {form && <[[.Type]]Form {...form} onClose={() => setForm(undefined)} />}
+    </>
+  );
+}

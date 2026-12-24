@@ -1,0 +1,66 @@
+import { screen, waitFor, within } from "@testing-library/preact";
+import userEvent from "@testing-library/user-event";
+import { LocationProvider } from "preact-iso";
+import { expect, test } from "vitest";
+import type { [[.Type]] } from "../../api";
+import { renderWithQueries } from "../../test/render";
+import { json, serve } from "../../test/server";
+import { Confirmer } from "../../ui/Confirm";
+import { Toaster } from "../../ui/Toast";
+import { [[.Type]]List } from "./[[.Type]]List";
+
+// What every list does is tested in layouts/ListPage.test.tsx.
+
+const one: [[.Type]] = [[.TSSample 1]];
+const two: [[.Type]] = { ...one, id: "2", [[.Label.JSON]]: "Two" };
+
+function open(url: string) {
+  history.replaceState(null, "", url);
+  renderWithQueries(
+    <LocationProvider>
+      <[[.Type]]List />
+      <Confirmer />
+      <Toaster />
+    </LocationProvider>,
+  );
+}
+
+const names = () =>
+  within(screen.getByRole("table"))
+    .queryAllByRole("link", { name: /^(One|Two)/ })
+    .map((link) => link.textContent);
+[[with .Note]]
+test("filters by [[.Lower]], and keeps the filter in the address", async () => {
+  const requests = serve(() => json({ items: [one] }));
+  open("/[[$.Path]]?search=o");
+  await screen.findByRole("link", { name: "One" });
+  await userEvent.selectOptions(screen.getByLabelText("[[.Label]]"), "[[(index .Choices 1).Label]]");
+  await waitFor(() => expect(location.search).toBe("?search=o&[[.JSON]]=[[(index .Choices 1).Value]]"));
+  await waitFor(() => expect(new URL(requests.at(-1)?.url ?? "").search).toBe("?search=o&[[.JSON]]=[[(index .Choices 1).Value]]"));
+});
+[[end]]
+[[- with .Parent]]
+test("shows the [[$.Plural]] of one [[.One]], and leads back to all", async () => {
+  const requests = serve(() => json({ items: [one] }));
+  open("/[[$.Path]]?[[.JSON]]=7");
+  await screen.findByRole("option", { name: "[[.Sample]]" });
+  expect(new URL(requests.at(-1)?.url ?? "").search).toBe("?[[.JSON]]=7");
+  await userEvent.selectOptions(screen.getByLabelText("[[.Label]]"), "All [[.Plural]]");
+  await waitFor(() => expect(location.search).toBe(""));
+});
+[[end]]
+test("deletes [[a .One]] after a question", async () => {
+  let saved = [one, two];
+  const requests = serve((request) => {
+    if (request.method === "GET") return json({ items: saved });
+    saved = [two];
+    return new Response(null, { status: 204 });
+  });
+  open("/[[.Path]]");
+  await userEvent.click(await screen.findByRole("button", { name: "Actions for One" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Delete [[.One]]" }));
+  expect(await screen.findByText("One was deleted")).toBeTruthy();
+  await waitFor(() => expect(names()).toEqual(["Two"]));
+  expect(requests.filter(({ method }) => method === "DELETE").map(({ url }) => new URL(url).pathname)).toEqual(["/api/[[.Path]]/1"]);
+});

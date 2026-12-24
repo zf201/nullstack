@@ -1,0 +1,74 @@
+// Package [[.Package]] keeps the [[.Plural]][[with .Parent]] of [[.Plural]][[end]].
+package [[.Package]]
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+[[range .ChoiceFields]]
+// [[.Go]] is one of a few values. The API accepts only what the enum tags list, and the
+// table only what its CHECK does.
+type [[.Go]] string
+
+const (
+[[- $type := .Go]]
+[[- range .Choices]]
+	[[.Go]] [[$type]] = "[[.Value]]"
+[[- end]]
+)
+[[end]]
+// [[.Type]] is a saved [[.One]].
+type [[.Type]] struct {
+	ID uuid.UUID `json:"id" format:"uuid"`
+[[- with .Parent]]
+	[[.Go]] uuid.UUID `json:"[[.JSON]]" format:"uuid"`
+	[[.NameGo]] string `json:"[[.NameJSON]]"`
+[[- end]]
+[[- range .Fields]]
+	[[.Go]] [[.GoType]] [[.Tag "saved"]]
+[[- end]]
+	Version int32 `json:"version" doc:"Counts the changes; an edit sends back the one it started from"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// New[[.Type]] is what it takes to create [[a .One]].
+type New[[.Type]] struct {
+[[- with .Parent]]
+	[[.Go]] uuid.UUID `json:"[[.JSON]]" format:"uuid"`
+[[- end]]
+[[- range .Fields]]
+	[[.Go]] [[.GoType]] [[.Tag "new"]]
+[[- end]]
+}
+
+// [[.Type]]Edit replaces everything that can be changed in [[a .One]]. Every field is
+// required, so that a client that does not know one of them cannot erase it. Version
+// is the one that the user saw.
+type [[.Type]]Edit struct {
+[[- with .Parent]]
+	[[.Go]] uuid.UUID `json:"[[.JSON]]" format:"uuid"`
+[[- end]]
+[[- range .Fields]]
+	[[.Go]] [[.GoType]] [[.Tag "edit"]]
+[[- end]]
+	Version int32 `json:"version"`
+}
+
+// [[.Type]]Filter says which [[.Plural]] a list has. The zero value means all.
+type [[.Type]]Filter struct {
+	Search string `query:"search" maxLength:"254" doc:"Part of a [[.SearchedNames]], in any letter case"`
+[[- range .ChoiceFields]]
+	[[.Go]] [[.Go]] `query:"[[.JSON]]" [[.EnumTag]]`
+[[- end]]
+[[- with .Parent]]
+	[[.Go]] uuid.UUID `query:"[[.JSON]]" format:"uuid"`
+[[- end]]
+}
+
+// [[.Type]]Page is one part of the list. Next is the position to continue after,
+// and empty on the last page.
+type [[.Type]]Page struct {
+	Items [][[.Type]] `json:"items" nullable:"false"`
+	Next string `json:"next,omitempty"`
+}

@@ -1,0 +1,79 @@
+package [[.Package]]
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"example.com/app/internal/platform/httpx"
+)
+
+type listInput struct {
+	[[.Type]]Filter
+	After string `query:"after" doc:"The next value of the page before"`
+}
+
+type listOutput struct{ Body [[.Type]]Page }
+
+type createInput struct{ Body New[[.Type]] }
+
+type updateInput struct {
+	httpx.ByID
+	Body [[.Type]]Edit
+}
+
+type [[.Var]]Output struct{ Body [[.Type]] }
+
+// RegisterHTTP adds the module's operations to the API.
+func RegisterHTTP(a *httpx.API, s *Service) {
+	httpx.Register(a, httpx.SignedIn(), huma.Operation{
+		OperationID: "list-[[.Path]]",
+		Method:      http.MethodGet,
+		Path:        "/api/[[.Path]]",
+		Summary:     "List [[.Plural]], newest first",
+	}, func(ctx context.Context, in *listInput) (*listOutput, error) {
+		page, err := s.List(ctx, in.[[.Type]]Filter, in.After)
+		return &listOutput{page}, err
+	})
+
+	httpx.Register(a, httpx.SignedIn(), huma.Operation{
+		OperationID:   "create-[[.OnePath]]",
+		Method:        http.MethodPost,
+		Path:          "/api/[[.Path]]",
+		Summary:       "Create [[a .One]]",
+		DefaultStatus: http.StatusCreated,
+	}, func(ctx context.Context, in *createInput) (*[[.Var]]Output, error) {
+		[[.Var]], err := s.Create(ctx, in.Body)
+		return &[[.Var]]Output{[[.Var]]}, err
+	})
+
+	httpx.Register(a, httpx.SignedIn(), huma.Operation{
+		OperationID: "get-[[.OnePath]]",
+		Method:      http.MethodGet,
+		Path:        "/api/[[.Path]]/{id}",
+		Summary:     "Get [[a .One]]",
+	}, func(ctx context.Context, in *httpx.ByID) (*[[.Var]]Output, error) {
+		[[.Var]], err := s.Get(ctx, in.ID)
+		return &[[.Var]]Output{[[.Var]]}, err
+	})
+
+	httpx.Register(a, httpx.SignedIn(), huma.Operation{
+		OperationID: "update-[[.OnePath]]",
+		Method:      http.MethodPut,
+		Path:        "/api/[[.Path]]/{id}",
+		Summary:     "Change [[a .One]]",
+	}, func(ctx context.Context, in *updateInput) (*[[.Var]]Output, error) {
+		[[.Var]], err := s.Update(ctx, in.ID, in.Body)
+		return &[[.Var]]Output{[[.Var]]}, err
+	})
+
+	httpx.Register(a, httpx.SignedIn(), huma.Operation{
+		OperationID: "delete-[[.OnePath]]",
+		Method:      http.MethodDelete,
+		Path:        "/api/[[.Path]]/{id}",
+		Summary:     "Delete [[a .One]] for good",
+	}, func(ctx context.Context, in *httpx.ByID) (*httpx.NoContent, error) {
+		return nil, s.Delete(ctx, in.ID)
+	})
+}

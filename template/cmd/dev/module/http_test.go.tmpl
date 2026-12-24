@@ -1,0 +1,96 @@
+package [[.Package]]_test
+
+import (
+	"fmt"
+	"reflect"
+[[- if .ChoiceFields]]
+	"strings"
+[[- end]]
+	"testing"
+
+	"github.com/google/uuid"
+
+	"example.com/app/internal/modules/[[.Package]]"
+)
+
+type body map[string]any
+
+// Rules have their tests in service_test.go. This one follows [[a .One]] through
+// every operation, as the web app sees it.
+func TestHTTP(t *testing.T) {
+	r := newRig(t)
+	api := r.api(t)
+	if got := string(api.Get("/api/[[.Path]]").Want(200).Body); got != `{"items":[]}`+"\n" {
+		t.Errorf("empty list = %s", got)
+	}
+
+	created := map[string]any{}
+	api.Post("/api/[[.Path]]", r.input("One")).Want(201).JSON(&created)
+	// All fields, so that nobody publishes one without noticing.
+	want := map[string]any{
+		"id": created["id"],
+[[- with .Parent]]
+		"[[.JSON]]": r.[[.JSONGo]].String(),
+		"[[.NameJSON]]": "[[.Sample]]",
+[[- end]]
+[[- range .Fields]]
+		"[[.JSON]]": [[.JSONOne]],
+[[- end]]
+		"version": 1.0,
+		"createdAt": created["createdAt"],
+	}
+	if !reflect.DeepEqual(created, want) {
+		t.Errorf("created = %v, want %v", created, want)
+	}
+	path := fmt.Sprint("/api/[[.Path]]/", created["id"])
+	api.Put(path, r.edit("Two")).Want(200)
+
+	var got [[.Package]].[[.Type]]
+	api.Get(path).Want(200).JSON(&got)
+	var page [[.Package]].[[.Type]]Page
+	api.Get("/api/[[.Path]]?search=two").Want(200).JSON(&page)
+	if got.[[.Label.Go]] != "Two" || !reflect.DeepEqual(page.Items, [][[.Package]].[[.Type]]{got}) {
+		t.Errorf("get = %+v, list = %+v; want Two in both", got, page.Items)
+	}
+
+	api.Delete(path).Want(204)
+	api.Get(path).Problem(404)
+}
+
+func TestHTTPRefusals(t *testing.T) {
+	r := newRig(t)
+	api := r.api(t)
+	api.Get("/api/[[.Path]]?after=nope").WantInvalid("after")
+	for field, value := range (body{[[range $i, $f := .Refused]][[if $i]], [[end]]"[[$f.JSON]]": [[$f.BadJSON]][[end]]}) {
+		edit := body{
+[[- with .Parent]]
+			"[[.JSON]]": r.[[.JSONGo]],
+[[- end]]
+[[- range .Fields]]
+			"[[.JSON]]": [[.JSONOther]],
+[[- end]]
+			"version": 1,
+		}
+		edit[field] = value
+		api.Put("/api/[[.Path]]/"+uuid.NewString(), edit).WantInvalid(field)
+	}
+	// Every field is required, or an old browser tab, which does not know a new one,
+	// would erase it.
+	fields := reflect.TypeFor[ [[.Package]].[[.Type]]Edit]().NumField()
+	if p := api.Put("/api/[[.Path]]/"+uuid.NewString(), body{}).Problem(422); len(p.Errors) != fields {
+		t.Errorf("errors of an empty edit = %+v, want one for each of the %d fields", p.Errors, fields)
+	}
+}
+[[range .ChoiceFields]]
+// A new value needs its constant, the enum tags, and a migration for the CHECK.
+func TestEvery[[.Go]]CanBeSaved(t *testing.T) {
+	r := newRig(t)
+	field, _ := reflect.TypeFor[ [[$.Package]].[[$.Type]]Edit]().FieldByName("[[.Go]]")
+	for value := range strings.SplitSeq(field.Tag.Get("enum"), ",") {
+		in := r.input("One")
+		in.[[.Go]] = [[$.Package]].[[.Go]](value)
+		r.api(t).Post("/api/[[$.Path]]", in).Want(201)
+		r.api(t).Get("/api/[[$.Path]]?[[.JSON]]=" + value).Want(200)
+	}
+}
+[[end -]]

@@ -1,0 +1,210 @@
+package [[.Package]]
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+[[with .Parent]]
+	"example.com/app/internal/modules/[[.Package]]"
+[[- end]]
+	"example.com/app/internal/modules/[[$.Package]]/internal/db"
+	"example.com/app/internal/platform/apperr"
+[[- if .Uses "date"]]
+	"example.com/app/internal/platform/day"
+[[- end]]
+	platformdb "example.com/app/internal/platform/db"
+	"example.com/app/internal/platform/text"
+	"example.com/app/internal/settings"
+)
+
+// Service holds the use cases of [[.Plural]].
+type Service struct {
+	pool *pgxpool.Pool
+[[- with .Parent]]
+	[[.Package]] *[[.Package]].Service
+[[- end]]
+}
+
+// NewService returns a service that stores [[.Plural]] in pool[[with .Parent]], and asks [[.Var]]Service
+// for names[[end]].
+func NewService(pool *pgxpool.Pool[[with .Parent]], [[.Var]]Service *[[.Package]].Service[[end]]) *Service {
+	return &Service{pool: pool[[with .Parent]], [[.Package]]: [[.Var]]Service[[end]]}
+}
+
+// Create saves a new [[.One]].
+func (s *Service) Create(ctx context.Context, in New[[.Type]]) ([[.Type]], error) {
+	values, err := clean(in)
+	if err != nil {
+		return [[.Type]]{}, err
+	}
+	row, err := db.New(s.pool).Create[[.Type]](ctx, values)
+[[- if .Parent]]
+	if err != nil {
+		return [[.Type]]{}, refused(err)
+	}
+	return s.fromRow(ctx, row)
+[[- else]]
+	return fromRow(row), err
+[[- end]]
+}
+
+// Get returns one [[.One]].
+func (s *Service) Get(ctx context.Context, id uuid.UUID) ([[.Type]], error) {
+	row, err := db.New(s.pool).Get[[.Type]](ctx, id)
+[[- if .Parent]]
+	if err != nil {
+		return [[.Type]]{}, platformdb.OrNotFound(err, "[[.One]]")
+	}
+	return s.fromRow(ctx, row)
+[[- else]]
+	return fromRow(row), platformdb.OrNotFound(err, "[[.One]]")
+[[- end]]
+}
+
+// List returns the [[.Plural]] that pass the filter, newest first. For the first page
+// after is empty, for others it is the Next of the page before.
+func (s *Service) List(ctx context.Context, filter [[.Type]]Filter, after string) ([[.Type]]Page, error) {
+	search, searchErr := text.Line("search", filter.Search, 0, 254)
+	afterCreatedAt, afterID, afterErr := platformdb.After(after)
+	if err := cmp.Or(searchErr, afterErr); err != nil {
+		return [[.Type]]Page{}, err
+	}
+	rows, err := db.New(s.pool).List[[.Types]](ctx, db.List[[.Types]]Params{
+		Pattern: "%" + platformdb.EscapeLike(search) + "%",
+[[- range .ChoiceFields]]
+		[[.Go]]: string(filter.[[.Go]]),
+[[- end]]
+[[- with .Parent]]
+		[[.Go]]: filter.[[.Go]],
+[[- end]]
+		AfterCreatedAt: afterCreatedAt,
+		AfterID: afterID,
+		MaxRows: settings.PageSize + 1, // for platformdb.Page
+	})
+	if err != nil {
+		return [[.Type]]Page{}, err
+	}
+	rows, next := platformdb.Page(rows, func(last db.[[.Row]]) (time.Time, uuid.UUID) { return last.CreatedAt, last.ID })
+[[- if .Parent]]
+	items, err := s.fromRows(ctx, rows)
+	return [[.Type]]Page{Items: items, Next: next}, err
+[[- else]]
+	items := make([][[.Type]], 0, len(rows)) // not nil, which would be null in JSON
+	for _, row := range rows {
+		items = append(items, fromRow(row))
+	}
+	return [[.Type]]Page{Items: items, Next: next}, nil
+[[- end]]
+}
+
+// Update saves an edit, unless the [[.One]] has changed since the user saw it:
+// it would undo what somebody else has done.
+func (s *Service) Update(ctx context.Context, id uuid.UUID, edit [[.Type]]Edit) ([[.Type]], error) {
+	values, err := clean(New[[.Type]]{[[range $i, $go := .Gos]][[if $i]], [[end]][[$go]]: edit.[[$go]][[end]]})
+	if err != nil {
+		return [[.Type]]{}, err
+	}
+	row, err := db.New(s.pool).Update[[.Type]](ctx, db.Update[[.Type]]Params{
+		ID: id,
+		Version: edit.Version,
+[[- range .Gos]]
+		[[.]]: values.[[.]],
+[[- end]]
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := s.Get(ctx, id); err != nil {
+			return [[.Type]]{}, err
+		}
+		return [[.Type]]{}, apperr.Conflict("[[.Code]]_changed", "somebody else has changed this [[.One]]; load it again")
+	}
+[[- if .Parent]]
+	if err != nil {
+		return [[.Type]]{}, refused(err)
+	}
+	return s.fromRow(ctx, row)
+[[- else]]
+	return fromRow(row), err
+[[- end]]
+}
+
+// Delete removes [[a .One]] for good, whatever its version: who deletes [[a .One]]
+// means all of it. One to which data of other modules belongs stays.
+func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
+	_, err := db.New(s.pool).Delete[[.Type]](ctx, id)
+	if platformdb.IsInUse(err) {
+		return apperr.Conflict("[[.Code]]_in_use", "other data still belongs to this [[.One]]")
+	}
+	return platformdb.OrNotFound(err, "[[.One]]")
+}
+[[with .Parent]]
+// refused says it in words when the table refuses to save [[a $.One]].
+func refused(err error) error {
+	if platformdb.IsMissing(err, "[[$.Table]]_[[.Column]]_fkey") {
+		return apperr.Invalid("[[.JSON]]", "is not [[a .One]]")
+	}
+	return err
+}
+[[end]]
+// clean returns the input as it is stored, or says what is wrong with it. The
+// lengths are those of New[[.Type]] and of the table.
+func clean(in New[[.Type]]) (db.Create[[.Type]]Params, error) {
+[[- range .Cleaned]]
+	[[.Local]], [[.JSON]]Err := [[.Clean]]
+[[- end]]
+	return db.Create[[.Type]]Params{
+[[- with .Parent]]
+		[[.Go]]: in.[[.Go]],
+[[- end]]
+[[- range .Fields]]
+		[[.Go]]: [[.Stored]],
+[[- end]]
+	}, cmp.Or([[range $i, $f := .Cleaned]][[if $i]], [[end]][[$f.JSON]]Err[[end]])
+}
+[[if .Parent]]
+func (s *Service) fromRow(ctx context.Context, row db.[[.Row]]) ([[.Type]], error) {
+	items, err := s.fromRows(ctx, []db.[[.Row]]{row})
+	if err != nil {
+		return [[.Type]]{}, err
+	}
+	return items[0], nil
+}
+
+// fromRows asks for the names of all [[.Parent.Plural]] at once.
+func (s *Service) fromRows(ctx context.Context, rows []db.[[.Row]]) ([][[.Type]], error) {
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.[[.Parent.Go]])
+	}
+	names, err := s.[[.Parent.Package]].Names(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	items := make([][[.Type]], 0, len(rows)) // not nil, which would be null in JSON
+	for _, row := range rows {
+		items = append(items, [[template "row" .]])
+	}
+	return items, nil
+}
+[[else]]
+func fromRow(row db.[[.Row]]) [[.Type]] {
+	return [[template "row" .]]
+}
+[[end]]
+[[- define "row"]][[.Type]]{
+		ID: row.ID,
+[[- with .Parent]]
+		[[.Go]]: row.[[.Go]],
+		[[.NameGo]]: names[row.[[.Go]]],
+[[- end]]
+[[- range .Fields]]
+		[[.Go]]: [[.FromRow]],
+[[- end]]
+		Version: row.Version,
+		CreatedAt: row.CreatedAt.UTC(),
+	}
+[[- end]]

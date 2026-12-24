@@ -23,6 +23,7 @@ type command struct {
 	flags   []string
 	takes   string // the one argument that is no flag, if it takes one
 	help    string // more about it, and an example
+	parses  bool   // run reads the arguments itself, because its flags have values
 	run     func(ctx context.Context, t *tool, args []string) error
 }
 
@@ -53,6 +54,22 @@ Run it after changing a migration, a queries.sql, an operation of the API, or th
 comment above a component.
 
   null gen`},
+	{group: "Every day", name: "make module", summary: "write a module from the table to the web page, ready to use", takes: "<name>",
+		flags: []string{"--fields", "--belongs-to", "--singular", "--dry-run"}, parses: true, run: makeModule, help: `
+Give it a name in the plural and its fields. It writes a migration, queries,
+service, API and web pages with their tests, connects them and runs null gen. It
+overwrites nothing, and changes nothing if something is wrong. Afterwards the
+code is yours: add the rules.
+
+  --fields       name:kind, with spaces between them. A kind is string, text (of
+                 several lines), email, int, bool, date, money, or a choice such
+                 as open|active|done. A ? at the end means that it may be empty.
+                 The first string names the record in lists
+  --belongs-to   a module of which each new record needs one
+  --singular     if the singular of the name is guessed wrong
+  --dry-run      only say which files it would write
+
+  ` + moduleExample},
 	{group: "Every day", name: "make migration", summary: "start the next file in db/migrations", takes: "<name>", run: makeMigration, help: `
 Gives it the next number, and never changes a file that is there.
 
@@ -206,6 +223,9 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 		return 0
 	}
 	for i, arg := range args {
+		if c.parses {
+			break
+		}
 		takes := c.takes != "" && i == 0 && !strings.HasPrefix(arg, "-")
 		if !takes && !slices.Contains(c.flags, arg) {
 			fmt.Fprintf(stderr, "null %s does not take %q, see: null %s --help\n", c.name, arg, c.name)

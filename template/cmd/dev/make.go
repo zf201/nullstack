@@ -28,11 +28,18 @@ func makeMigration(_ context.Context, t *tool, args []string) error {
 	if !migrationName.MatchString(name) {
 		return errors.New("a migration needs a name of letters a-z, digits and _, such as: null make migration customer_phone")
 	}
-	const dir = "db/migrations"
-	existing, err := filepath.Glob(dir + "/*.sql")
-	if err != nil {
+	path := nextMigration(name)
+	if err := createFile(path, []byte(newMigration)); err != nil {
 		return err
 	}
+	fmt.Fprintf(t.out, "%s\nIt fails until you replace <table>, or all of its SQL. Then run: null gen\n", path)
+	return nil
+}
+
+// nextMigration returns the path for a new migration.
+func nextMigration(name string) string {
+	const dir = "db/migrations"
+	existing, _ := filepath.Glob(dir + "/*.sql") // fails only for a wrong pattern
 	last := 0
 	for _, file := range existing {
 		number, _, _ := strings.Cut(filepath.Base(file), "_")
@@ -40,10 +47,5 @@ func makeMigration(_ context.Context, t *tool, args []string) error {
 			last = max(last, n)
 		}
 	}
-	path := fmt.Sprintf("%s/%05d_%s.sql", dir, last+1, name)
-	if err := createFile(path, []byte(newMigration)); err != nil {
-		return err
-	}
-	fmt.Fprintf(t.out, "%s\nIt fails until you replace <table>, or all of its SQL. Then run: null gen\n", path)
-	return nil
+	return fmt.Sprintf("%s/%05d_%s.sql", dir, last+1, name)
 }
