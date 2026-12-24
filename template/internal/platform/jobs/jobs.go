@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,8 +23,9 @@ import (
 
 // Registry holds the workers of all modules.
 type Registry struct {
-	workers *river.Workers
-	empty   bool
+	workers  *river.Workers
+	empty    bool
+	periodic []*river.PeriodicJob
 }
 
 // NewRegistry returns a registry without workers.
@@ -36,6 +38,20 @@ func NewRegistry() *Registry {
 func Add[A river.JobArgs](r *Registry, w river.Worker[A]) {
 	river.AddWorker(r.workers, w)
 	r.empty = false
+}
+
+// Every registers the worker of a job that nobody saves: it is saved when the
+// jobs start, and then at each interval, by one of the instances if several run.
+// A failed attempt is not repeated, because the next run does the work. Like Add,
+// it panics if the kind already has a worker. It has to be called before Start.
+func Every[A river.JobArgs](r *Registry, interval time.Duration, w river.Worker[A]) {
+	Add(r, w)
+	var args A
+	r.periodic = append(r.periodic, river.NewPeriodicJob(
+		river.PeriodicInterval(interval),
+		func() (river.JobArgs, *river.InsertOpts) { return args, &river.InsertOpts{MaxAttempts: 1} },
+		&river.PeriodicJobOpts{ID: args.Kind(), RunOnStart: true},
+	))
 }
 
 // Client saves jobs and, between Start and Stop, works them.
@@ -76,6 +92,9 @@ func (c *Client) InsertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs) er
 func (c *Client) Start(ctx context.Context) error {
 	if c.registry.empty {
 		return nil
+	}
+	if _, err := c.river.PeriodicJobs().AddManySafely(c.registry.periodic); err != nil {
+		return fmt.Errorf("start periodic jobs: %w", err)
 	}
 	if err := c.river.Start(context.WithoutCancel(ctx)); err != nil {
 		return fmt.Errorf("start jobs: %w", err)

@@ -56,5 +56,5 @@ func DropLeftovers(ctx context.Context, url string) (dropped []string, err error
 func useLock(database string) int64 {
 	hash := fnv.New64a()
 	hash.Write([]byte(database))
-	return int64(hash.Sum64())
+	return int64(hash.Sum64()) //nolint:gosec // any 64 bits make a lock number
 }

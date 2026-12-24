@@ -70,11 +70,19 @@ func findChanges(ctx context.Context) (changes, error) {
 			}
 		}
 		isGo := path.Ext(file) == ".go"
-		if embedded || !isGo && (inWeb || path.Ext(file) == ".md") {
+		if embedded || !isGo && (inWeb || path.Ext(file) == ".md" && !inTestdata(file)) {
 			continue
 		}
 		owner, exact := ownerOf(file, packages)
-		if owner == "" || isGo && !exact && !strings.Contains(file, "/testdata/") {
+		if isGo && !inTestdata(file) {
+			// The boundary test reads packages without importing them.
+			for _, p := range packages {
+				if p.dir() == "internal/platform" {
+					direct[p.ImportPath] = true
+				}
+			}
+		}
+		if owner == "" || isGo && !exact && !inTestdata(file) {
 			allGo = true // such as go.mod, or a package that is gone
 			continue
 		}
@@ -86,6 +94,10 @@ func findChanges(ctx context.Context) (changes, error) {
 		c.packages = affectedBy(direct, packages)
 	}
 	return c, nil
+}
+
+func inTestdata(file string) bool {
+	return slices.Contains(strings.Split(file, "/"), "testdata")
 }
 
 // goPackage is a part of what go list prints.

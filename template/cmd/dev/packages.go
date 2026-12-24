@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -22,16 +23,17 @@ import (
 
 const npmRegistry = "https://registry.npmjs.org"
 
-const tooYoung = `Packages must be at least %d days old. Set an older version in web/package.json,
+const tooYoung = `Packages must come from the npm registry and be at least %d days old. Set an older version in web/package.json,
 under "overrides" if another package brings it, then run: npm install --prefix web`
 
 // packageAge finds npm packages that were published too recently. Attacks usually
 // sit in fresh releases, and are found within days.
 type packageAge struct {
-	registry string
-	now      time.Time
-	ci       bool
-	timeout  time.Duration // for all requests together
+	registry  string
+	now       time.Time
+	ci        bool
+	timeout   time.Duration     // for all requests together
+	transport http.RoundTripper // nil for the network
 }
 
 // packageAgeStep returns no step if the lockfile is the one of the main branch.
@@ -72,7 +74,7 @@ func (p packageAge) check(ctx context.Context, w io.Writer, lock, base []byte) e
 	versions := map[string][]string{}
 	var problems []string
 	for l := range packages {
-		if l.foreign {
+		if l.foreign != "" {
 			problems = append(problems, fmt.Sprintf("%s %s does not come from the npm registry, so its age is unknown", l.name, l.version))
 			continue
 		}
@@ -84,6 +86,9 @@ func (p packageAge) check(ctx context.Context, w io.Writer, lock, base []byte) e
 	slices.Sort(problems)
 	for _, problem := range problems {
 		fmt.Fprintln(w, problem)
+	}
+	if _, ok := errors.AsType[panicked](err); ok {
+		return err // not a matter of the network
 	}
 	unchecked := ""
 	if err != nil {
@@ -106,11 +111,14 @@ func (p packageAge) ask(ctx context.Context, versions map[string][]string) (prob
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 	const parallelRequests = 8
-	client := &http.Client{Transport: &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
-		ForceAttemptHTTP2:   true,
-		MaxIdleConnsPerHost: parallelRequests,
-	}}
+	client := &http.Client{Transport: p.transport}
+	if p.transport == nil {
+		client.Transport = &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			ForceAttemptHTTP2:   true,
+			MaxIdleConnsPerHost: parallelRequests,
+		}
+	}
 	defer client.CloseIdleConnections()
 
 	names := make(chan string, len(versions))
@@ -125,7 +133,11 @@ func (p packageAge) ask(ctx context.Context, versions map[string][]string) (prob
 	for range parallelRequests {
 		wg.Go(func() {
 			for name := range names {
-				found, failure := p.askOne(ctx, client, name, versions[name])
+				var found []string
+				failure := recovered(func() (err error) {
+					found, err = p.askOne(ctx, client, name, versions[name])
+					return err
+				})
 				mu.Lock()
 				problems = append(problems, found...)
 				if failure != nil && err == nil {
@@ -199,7 +211,7 @@ func (p packageAge) request(ctx context.Context, client *http.Client, method, na
 }
 
 func (p packageAge) requestOnce(ctx context.Context, client *http.Client, method, name string) (registryAnswer, error) {
-	r, err := http.NewRequestWithContext(ctx, method, p.registry+"/"+strings.Replace(name, "/", "%2f", 1), nil)
+	r, err := http.NewRequestWithContext(ctx, method, p.registry+"/"+url.PathEscape(name), nil)
 	if err != nil {
 		return registryAnswer{}, err
 	}
@@ -283,7 +295,25 @@ func describeAge(age time.Duration) string {
 // lockedPackage is one version of a package that npm installs.
 type lockedPackage struct {
 	name, version string
-	foreign       bool // not from the npm registry
+	// foreign is where it comes from, if not from the npm registry. It is never
+	// shown, because it can hold a password.
+	foreign string
+}
+
+const nodeModulesDir = "node_modules/"
+
+// registryName returns the name in an address of the npm registry, which looks
+// like https://registry.npmjs.org/@scope/name/-/name-1.0.0.tgz.
+func registryName(address string) (name string, ok bool) {
+	path, ok := strings.CutPrefix(address, npmRegistry+"/")
+	if !ok {
+		return "", false
+	}
+	name, _, ok = strings.Cut(path, "/-/")
+	if name, err := url.PathUnescape(name); err == nil && name != "" {
+		return name, ok
+	}
+	return "", false
 }
 
 func lockedPackages(lock []byte) (map[lockedPackage]bool, error) {
@@ -296,22 +326,29 @@ func lockedPackages(lock []byte) (map[lockedPackage]bool, error) {
 	if err := json.Unmarshal(lock, &file); err != nil {
 		return nil, err
 	}
+	if len(file.Packages) == 0 {
+		return nil, errors.New("has no list of packages, run: npm install --prefix web")
+	}
 	packages := map[lockedPackage]bool{}
 	for path, p := range file.Packages {
-		// A bundled package is a part of the one that brings it, and as old. The
-		// others skipped here are the project itself and its own folders.
-		if path == "" || p.Link || p.InBundle {
+		// Only what is in node_modules was installed. The rest is the project itself
+		// and its own folders, to which links in node_modules lead.
+		i := strings.LastIndex(path, nodeModulesDir)
+		if i < 0 || p.Link {
+			continue
+		}
+		// A bundled package is a part of the one that brings it, and as old.
+		if p.InBundle && p.Resolved == "" {
 			continue
 		}
 		l := lockedPackage{name: p.Name, version: p.Version}
 		if l.name == "" {
-			l.name = path[strings.LastIndex(path, "node_modules/")+len("node_modules/"):]
+			l.name = path[i+len(nodeModulesDir):]
 		}
-		if file, ok := strings.CutPrefix(p.Resolved, npmRegistry+"/"); ok {
-			// The address says what is installed, whatever name it gets here.
-			l.name, _, _ = strings.Cut(file, "/-/")
+		if name, ok := registryName(p.Resolved); ok {
+			l.name = name // what is installed, whatever name it gets here
 		} else {
-			l.foreign = p.Resolved != ""
+			l.foreign = cmp.Or(p.Resolved, "unknown")
 		}
 		packages[l] = true
 	}

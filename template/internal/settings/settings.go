@@ -50,6 +50,25 @@ const (
 	JobInterruptTimeout = 2 * time.Second
 )
 
+// Cache
+const (
+	// CacheTimeout is how long one call of the cache's store may take.
+	CacheTimeout = 500 * time.Millisecond
+	// CacheMemoryEntries and CacheMemoryBytes limit the memory cache, which counts
+	// keys and values. The least recently used entries go first.
+	CacheMemoryEntries = 10_000
+	CacheMemoryBytes   = 64 << 20 // 64 MB
+	// CacheRedisConns is the most connections the app holds to Redis; shared
+	// hosting allows few, and each takes memory.
+	CacheRedisConns = 5
+	// CacheCleanInterval is how often expired entries are removed from Postgres,
+	// and CacheCleanBatch how many rows one statement removes.
+	CacheCleanInterval = time.Hour
+	CacheCleanBatch    = 1000
+	// CacheWarnInterval is how often at most a failing cache is logged.
+	CacheWarnInterval = time.Minute
+)
+
 // Mail
 const (
 	// MailTimeout is how long sending one message may take.

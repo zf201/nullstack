@@ -40,6 +40,7 @@ func TestLoadDefaults(t *testing.T) {
 		SMTPURL:     "smtp://mail.example.com:587",
 		MailFrom:    "app@example.com",
 		Port:        8080,
+		CacheURL:    "postgres",
 	}
 	if !reflect.DeepEqual(c, want) {
 		t.Errorf("Load = %+v, want %+v", c, want)
@@ -136,5 +137,22 @@ func TestLoadNeverPrintsValues(t *testing.T) {
 	wantError(t, err, "PORT")
 	if err != nil && (strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "abc")) {
 		t.Errorf("error shows a setting value: %v", err)
+	}
+}
+
+func TestLoadCacheURL(t *testing.T) {
+	for value, want := range map[string]string{"": "postgres", "postgres": "postgres", "memory": "memory", "redis://:s3cret@127.0.0.1:6379/1": "redis://:s3cret@127.0.0.1:6379/1"} {
+		c, err := Load(valid(map[string]string{"CACHE_URL": value}))
+		if err != nil || c.CacheURL != want {
+			t.Errorf("%q = %q, %v; want %q", value, c.CacheURL, err, want)
+		}
+	}
+	for _, value := range []string{"mysql://x", "redis://user:s3cret/x@host"} {
+		_, err := Load(valid(map[string]string{"CACHE_URL": value, "PORT": "x"}))
+		wantError(t, err, "CACHE_URL must be memory, postgres, or a redis:// or rediss:// address")
+		wantError(t, err, "PORT") // listed with the others
+		if err != nil && (strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "mysql")) {
+			t.Errorf("error shows the value: %v", err)
+		}
 	}
 }

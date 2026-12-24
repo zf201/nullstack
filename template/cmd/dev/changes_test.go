@@ -61,6 +61,7 @@ func TestFastRunsWhatAChangeCanBreak(t *testing.T) {
 		{"only a test", "tested/tested_test.go", "package tested\n", "x/tested x/above", false},
 		{"a file beside the code", "files/sql", "select 1", "x/files", false},
 		{"test data", "middle/testdata/x y.txt", "", "x/middle x/tested x/top", false},
+		{"text as test data", "middle/testdata/x.md", "", "x/middle x/tested x/top", false},
 		{"a file of no package", "sqlc.yaml", "version: 2", "./...", false},
 		{"the module", "go.mod", "module x\n\ngo 1.27.5\n", "./...", false},
 		{"web", "web/app.ts", "x", "", true},
@@ -116,5 +117,35 @@ func TestMainBranchLockfile(t *testing.T) {
 	git(t, project, "branch", "-m", "main", "trunk")
 	if base := mainLockfile(t.Context()); base != nil {
 		t.Errorf("without a main branch = %q, want none", base)
+	}
+}
+
+// The boundary test reads packages without importing them, so no import shows
+// that a change concerns it.
+func TestFastRunsTheBoundaryTestAfterAGoChange(t *testing.T) {
+	project := repository(t, "app")
+	write(t, project, "internal/platform/boundaries_test.go", "package platform_test\n")
+	git(t, project, "add", "-A")
+	git(t, project, "commit", "-q", "-m", "one")
+
+	for _, c := range []struct {
+		file, content, packages string
+	}{
+		{"above/above.go", "package above\n", "x/above x/internal/platform"},
+		{"middle/testdata/x.txt", "", "x/middle x/tested x/top"},
+		{"web/app.ts", "x", ""},
+	} {
+		write(t, project, c.file, c.content)
+		got, err := findChanges(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got.packages)
+		want := strings.Fields(c.packages)
+		slices.Sort(want)
+		if !slices.Equal(got.packages, want) {
+			t.Errorf("%s: packages = %q, want %q", c.file, got.packages, want)
+		}
+		git(t, project, "stash", "-q", "-u")
 	}
 }

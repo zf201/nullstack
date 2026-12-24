@@ -36,7 +36,11 @@ export function CustomerForm() {
     sending.current = true;
     // From the form, because values may lack what was filled in just before.
     const data = new FormData(event.currentTarget);
-    create.mutate({ body: { name: String(data.get("name")), email: String(data.get("email")) } });
+    const text = (name: keyof NewCustomer) => {
+      const value = data.get(name);
+      return typeof value === "string" ? value : ""; // a file would be no text
+    };
+    create.mutate({ body: { name: text("name"), email: text("email") } });
   };
 
   return (

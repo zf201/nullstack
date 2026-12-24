@@ -85,7 +85,7 @@ func dev(ctx context.Context, t *tool, _ []string) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return fmt.Errorf("the web server stopped: %v", vite.err)
+			return fmt.Errorf("the web server stopped: %v", vite.err) //nolint:errorlint // the error can be nil, which %w prints badly
 		case <-api.ended():
 			api.reportEnd()
 		case <-ticks:
@@ -173,7 +173,7 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 		}
 		var applied []byte
 		if applied, err = output(ctx, "", binary, "migrate"); string(applied) != "nothing to apply\n" {
-			a.out.Write(applied)
+			_, _ = a.out.Write(applied)
 		}
 	}
 	if ctx.Err() != nil {
@@ -207,11 +207,19 @@ func (a *apiServer) console() io.Writer {
 	return a.out
 }
 
+// flush shows the last line of an app that has ended, if that line has no end.
+func (a *apiServer) flush() {
+	if l, ok := a.out.(*labelled); ok {
+		l.flush()
+	}
+}
+
 func (a *apiServer) stop(now <-chan struct{}) {
 	if a.process == nil {
 		return
 	}
 	a.process.stop(a.grace, now)
+	a.flush()
 	os.Remove(a.binary)
 	a.process = nil
 }
@@ -225,6 +233,7 @@ func (a *apiServer) ended() <-chan struct{} {
 }
 
 func (a *apiServer) reportEnd() {
+	a.flush()
 	fmt.Fprintf(a.out, "%s\n", paint(a.console(), red, fmt.Sprintf("the app stopped (%v), and starts again at the next change", a.process.err)))
 	a.stop(nil)
 }

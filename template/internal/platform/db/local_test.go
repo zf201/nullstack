@@ -1,6 +1,8 @@
 package db_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -9,12 +11,12 @@ import (
 )
 
 func TestParseLocal(t *testing.T) {
-	want := db.Local{Host: "127.0.0.1", Port: "55432", User: "ana", Password: "s3cret", Name: "shop"}
+	want := db.Local{Host: "127.0.0.1", Port: "55432", User: "ana", Password: "s3cret", Name: "shop", SSLMode: "disable"}
 	got, err := db.ParseLocal("postgres://ana:s3cret@127.0.0.1:55432/shop?sslmode=disable")
 	if err != nil || got != want {
 		t.Errorf("ParseLocal = %+v, %v; want %+v", got, err, want)
 	}
-	for _, url := range []string{"postgres://app@localhost/app", "postgres://app@[::1]:5432/app"} {
+	for _, url := range []string{"postgres://app@localhost/app", "postgres://app@[::1]:5432/app", "postgresql://app@LocalHost/app"} {
 		if _, err := db.ParseLocal(url); err != nil {
 			t.Errorf("ParseLocal(%s) = %v, want it accepted", url, err)
 		}
@@ -22,15 +24,12 @@ func TestParseLocal(t *testing.T) {
 }
 
 func TestParseLocalRefusesOtherHosts(t *testing.T) {
-	t.Setenv("PGHOST", "db.example.com") // counts when the address has no host
 	for _, url := range []string{
 		"postgres://app:s3cret@db.example.com/app",
 		"postgres://app:s3cret@127.0.0.1/app?host=db.example.com",
 		"postgres://app:s3cret@127.0.0.1,db.example.com/app",
 		"postgres://app:s3cret@localhost.example.com/app",
 		"postgres://app:s3cret@10.0.0.5/app",
-		"postgres:///app",
-		"host=db.example.com dbname=app",
 	} {
 		_, err := db.ParseLocal(url)
 		if err == nil || !strings.Contains(err.Error(), "only works on a local database") || strings.Contains(err.Error(), "s3cret") {
@@ -38,6 +37,64 @@ func TestParseLocalRefusesOtherHosts(t *testing.T) {
 		}
 		if err := db.Recreate(t.Context(), url); err == nil || !strings.Contains(err.Error(), "only works on a local database") {
 			t.Errorf("Recreate(%s) = %v, want a refusal", url, err)
+		}
+	}
+}
+
+// pgx fills what an address leaves out from the environment and service files.
+// Every address here leads to port 1, where nothing listens: if the refusal were
+// missing, no database could be harmed.
+func TestParseLocalNeedsACompleteAddress(t *testing.T) {
+	services := filepath.Join(t.TempDir(), "services")
+	if err := os.WriteFile(services, []byte("[other]\nhost=127.0.0.1\nport=1\ndbname=othershop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"PGHOST": "127.0.0.1", "PGPORT": "1", "PGDATABASE": "othershop", "PGSERVICE": "other", "PGSERVICEFILE": services,
+	} {
+		t.Setenv(name, value)
+	}
+	for _, url := range []string{
+		"postgres://app:s3cret@127.0.0.1:1",
+		"postgres://app:s3cret@127.0.0.1:1/",
+		"postgres://app:s3cret@127.0.0.1:1/?dbname=",
+		"postgres://app:s3cret@127.0.0.1:1/app?dbname=",
+		"postgres://app:s3cret@127.0.0.1:1/app?host=",
+		"postgres:///app?port=1",
+		"postgres://app:s3cret@:1/app",
+		"postgres:///app?service=other&port=1",
+		"host=127.0.0.1 port=1 password=s3cret",
+	} {
+		_, err := db.ParseLocal(url)
+		if err == nil || !strings.Contains(err.Error(), "must name the host and the database") || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("ParseLocal(%s) = %v, want a refusal without the password", url, err)
+		}
+		if err := db.Recreate(t.Context(), url); err == nil || !strings.Contains(err.Error(), "must name the host and the database") {
+			t.Errorf("Recreate(%s) = %v, want a refusal", url, err)
+		}
+	}
+	got, err := db.ParseLocal("postgres://app@127.0.0.1:1/shop")
+	if err != nil || got.Host != "127.0.0.1" || got.Name != "shop" {
+		t.Errorf("ParseLocal = %+v, %v; want what the address says", got, err)
+	}
+}
+
+func TestParseLocalBlamesTheEnvironment(t *testing.T) {
+	t.Setenv("PGSERVICE", "missing")
+	t.Setenv("PGSERVICEFILE", "/nowhere")
+	if _, err := db.ParseLocal("postgres://app:s3cret@127.0.0.1:1/app"); err == nil || !strings.Contains(err.Error(), "PGSERVICE") || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("error = %v, want the environment named as a cause, and no password", err)
+	}
+}
+
+func TestParseLocalSSLMode(t *testing.T) {
+	t.Setenv("PGSSLMODE", "require")
+	for url, want := range map[string]string{
+		"postgres://app@localhost/app":                 "require",
+		"postgres://app@localhost/app?sslmode=disable": "disable",
+	} {
+		if got, err := db.ParseLocal(url); err != nil || got.SSLMode != want {
+			t.Errorf("ParseLocal(%s) has SSL mode %q, %v; want %q", url, got.SSLMode, err, want)
 		}
 	}
 }

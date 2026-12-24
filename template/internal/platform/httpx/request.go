@@ -76,10 +76,10 @@ func recoverPanic(answer *recorder, l *slog.Logger) {
 	if v == nil {
 		return
 	}
-	if v != http.ErrAbortHandler {
+	if v != http.ErrAbortHandler { //nolint:errorlint // a panic value, which net/http itself compares like this
 		l.Error("panic", "error", fmt.Sprint(v), "stack", string(debug.Stack()))
 	}
-	if v == http.ErrAbortHandler || answer.status != 0 {
+	if v == http.ErrAbortHandler || answer.status != 0 { //nolint:errorlint // as above
 		// Cuts the connection, so that half an answer does not look complete.
 		panic(http.ErrAbortHandler)
 	}
