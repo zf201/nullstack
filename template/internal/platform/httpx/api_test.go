@@ -81,10 +81,24 @@ func TestRegisterRefusesUnsafeOperations(t *testing.T) {
 	}
 }
 
+func TestDeleteByID(t *testing.T) {
+	api, h, _ := newAPI(testkit.Authenticator{})
+	var deleted uuid.UUID
+	httpx.Register(api, httpx.Public(), operation("DELETE", "/api/things/{id}"),
+		func(_ context.Context, in *httpx.ByID) (*httpx.NoContent, error) {
+			deleted = in.ID
+			return nil, nil
+		})
+	id := uuid.New()
+	if body := testkit.Client(t, h).Do("DELETE", "/api/things/"+id.String(), nil).Want(http.StatusNoContent).Body; len(body) > 0 || deleted != id {
+		t.Errorf("body = %s, deleted = %v; want no body, and %v", body, deleted, id)
+	}
+}
+
 func TestValidationProblem(t *testing.T) {
 	type input struct {
-		ID    uuid.UUID `path:"id" format:"uuid"`
-		Limit int       `query:"limit" maximum:"10"`
+		httpx.ByID
+		Limit int `query:"limit" maximum:"10"`
 		Body  struct {
 			Name  string  `json:"name"`
 			Items []thing `json:"items,omitempty"`

@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 
 	"example.com/app/internal/platform/httpx"
 )
@@ -18,10 +17,6 @@ type listInput struct {
 type listOutput struct{ Body CustomerPage }
 
 type createInput struct{ Body NewCustomer }
-
-type getInput struct {
-	ID uuid.UUID `path:"id" format:"uuid"`
-}
 
 type customerOutput struct{ Body Customer }
 
@@ -53,7 +48,7 @@ func RegisterHTTP(a *httpx.API, s *Service) {
 		Method:      http.MethodGet,
 		Path:        "/api/customers/{id}",
 		Summary:     "Get a customer",
-	}, func(ctx context.Context, in *getInput) (*customerOutput, error) {
+	}, func(ctx context.Context, in *httpx.ByID) (*customerOutput, error) {
 		customer, err := s.Get(ctx, in.ID)
 		return &customerOutput{customer}, err
 	})

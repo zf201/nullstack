@@ -1,11 +1,9 @@
 package customers
 
 import (
+	"cmp"
 	"context"
-	"errors"
-	"fmt"
-	"strings"
-	"unicode/utf8"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -58,83 +56,40 @@ func (s *Service) Create(ctx context.Context, in NewCustomer) (Customer, error) 
 // Get returns one customer.
 func (s *Service) Get(ctx context.Context, id uuid.UUID) (Customer, error) {
 	row, err := db.New(s.pool).GetCustomer(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Customer{}, apperr.NotFound("customer")
-	}
-	if err != nil {
-		return Customer{}, err
-	}
-	return fromRow(row), nil
+	return fromRow(row), platformdb.OrNotFound(err, "customer")
 }
 
 // List returns customers whose name or email contains search, newest first. For
 // the first page after is empty, for others it is the Next of the page before.
 func (s *Service) List(ctx context.Context, search, after string) (CustomerPage, error) {
-	if !text.Readable(search) {
-		return CustomerPage{}, apperr.Invalid("search", unreadable)
+	search, searchErr := text.Line("search", search, 0, 254)
+	afterCreatedAt, afterID, afterErr := platformdb.After(after)
+	if err := cmp.Or(searchErr, afterErr); err != nil {
+		return CustomerPage{}, err
 	}
-	params := db.ListCustomersParams{
-		Pattern: "%" + platformdb.EscapeLike(strings.TrimSpace(search)) + "%",
-		MaxRows: settings.PageSize + 1, // the extra one shows that another page follows
-	}
-	if after != "" {
-		cursor, err := platformdb.ParseCursor(after)
-		if err != nil {
-			return CustomerPage{}, apperr.Invalid("after", "is not a position from an earlier page")
-		}
-		params.AfterCreatedAt, params.AfterID = &cursor.Time, &cursor.ID
-	}
-	rows, err := db.New(s.pool).ListCustomers(ctx, params)
+	rows, err := db.New(s.pool).ListCustomers(ctx, db.ListCustomersParams{
+		Pattern:        "%" + platformdb.EscapeLike(search) + "%",
+		AfterCreatedAt: afterCreatedAt,
+		AfterID:        afterID,
+		MaxRows:        settings.PageSize + 1, // for platformdb.Page
+	})
 	if err != nil {
 		return CustomerPage{}, err
 	}
-
-	page := CustomerPage{Items: []Customer{}} // not nil, which would be null in JSON
-	if len(rows) > settings.PageSize {
-		rows = rows[:settings.PageSize]
-		last := rows[len(rows)-1]
-		page.Next = platformdb.Cursor{Time: last.CreatedAt, ID: last.ID}.String()
-	}
+	rows, next := platformdb.Page(rows, func(last db.Customer) (time.Time, uuid.UUID) { return last.CreatedAt, last.ID })
+	items := make([]Customer, 0, len(rows)) // not nil, which would be null in JSON
 	for _, row := range rows {
-		page.Items = append(page.Items, fromRow(row))
+		items = append(items, fromRow(row))
 	}
-	return page, nil
+	return CustomerPage{Items: items, Next: next}, nil
 }
 
-const unreadable = "contains unreadable characters"
-
-// The limits in characters, the same as in NewCustomer and in the table.
-const (
-	maxName  = 200
-	maxEmail = 254
-)
-
-// clean returns the input as it is stored, or says what is wrong with it.
+// clean returns the input as it is stored, or says what is wrong with it. The
+// lengths are those of NewCustomer and of the table.
 func clean(in NewCustomer) (NewCustomer, error) {
-	// First, because ToLower hides invalid UTF-8.
-	if !text.Readable(in.Name) {
-		return in, apperr.Invalid("name", unreadable)
-	}
-	if !text.Readable(in.Email) {
-		return in, apperr.Invalid("email", unreadable)
-	}
-	in.Name = strings.TrimSpace(in.Name)
-	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
-	switch {
-	case in.Name == "":
-		return in, apperr.Invalid("name", "must not be blank")
-	case !text.SingleLine(in.Name):
-		return in, apperr.Invalid("name", "must not contain line breaks or other control characters")
-	case utf8.RuneCountInString(in.Name) > maxName:
-		return in, apperr.Invalid("name", fmt.Sprintf("must not be longer than %d characters", maxName))
-	case in.Email == "":
-		return in, apperr.Invalid("email", "must not be blank")
-	case utf8.RuneCountInString(in.Email) > maxEmail:
-		return in, apperr.Invalid("email", fmt.Sprintf("must not be longer than %d characters", maxEmail))
-	case !text.EmailAddress(in.Email):
-		return in, apperr.Invalid("email", "is not an email address")
-	}
-	return in, nil
+	name, nameErr := text.Line("name", in.Name, 1, 200)
+	email, emailErr := text.Email("email", in.Email)
+	return NewCustomer{Name: name, Email: email}, cmp.Or(nameErr, emailErr)
 }
 
 func fromRow(row db.Customer) Customer {

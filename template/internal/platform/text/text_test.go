@@ -4,38 +4,64 @@ import (
 	"strings"
 	"testing"
 
+	"example.com/app/internal/platform/apperr"
+	"example.com/app/internal/platform/testkit"
 	"example.com/app/internal/platform/text"
 )
 
-func check(t *testing.T, name string, is func(string) bool, cases map[string]bool) {
+// accepts checks what is stored for each text.
+func accepts(t *testing.T, read func(string) (string, error), cases map[string]string) {
 	t.Helper()
 	for s, want := range cases {
-		if got := is(s); got != want {
-			t.Errorf("%s(%.60q) = %t, want %t", name, s, got, want)
+		if got, err := read(s); got != want || err != nil {
+			t.Errorf("%.60q gives %.60q, %v; want %.60q", s, got, err, want)
 		}
 	}
 }
 
-func TestReadable(t *testing.T) {
-	check(t, "Readable", text.Readable, map[string]bool{
-		"": true, "Ana Žagar": true, "two\nlines\t": true, "🙂": true,
-		"a\x00b": false, "a\xffb": false, "a\uFFFDb": false,
-	})
+func refuses(t *testing.T, read func(string) (string, error), cases ...string) {
+	t.Helper()
+	for _, s := range cases {
+		_, err := read(s)
+		if err == nil {
+			t.Errorf("%.60q was accepted", s)
+			continue
+		}
+		testkit.WantError(t, err, apperr.KindInvalid, "invalid", "field")
+	}
 }
 
-func TestSingleLine(t *testing.T) {
-	check(t, "SingleLine", text.SingleLine, map[string]bool{
-		"": true, "Ana Žagar": true, " a ": true,
-		"Ana\nEmail: x@example.com": false, "Ana\r\nBcc: x@example.com": false, "Ana\u2028Novak": false, "Ana\u2029Novak": false,
-		"Ana\u0085Novak": false, "Ana\tNovak": false, "Ana\x1b[2J": false,
+func TestLine(t *testing.T) {
+	name := func(s string) (string, error) { return text.Line("field", s, 1, 10) }
+	accepts(t, name, map[string]string{
+		"  Ana Žagar ": "Ana Žagar", "Ana\n": "Ana", "🙂": "🙂", " " + strings.Repeat("š", 10): strings.Repeat("š", 10),
 	})
+	refuses(t, name, "", " \n ", strings.Repeat("š", 11),
+		"a\x00b", "a\xffb", "a\uFFFDb", // unreadable
+		"a\nb", "a\r\nb", "a\u2028b", "a\u2029b", "a\u0085b", "a\tb", "a\x1b[2J") // more than one line, or control characters
+
+	optional := func(s string) (string, error) { return text.Line("field", s, 0, 10) }
+	accepts(t, optional, map[string]string{"": "", "  ": "", "Ana": "Ana"})
+
+	code := func(s string) (string, error) { return text.Line("field", s, 3, 3) }
+	accepts(t, code, map[string]string{" EUR ": "EUR"})
+	refuses(t, code, "", "EU", "EURO")
 }
 
-func TestEmailAddress(t *testing.T) {
-	check(t, "EmailAddress", text.EmailAddress, map[string]bool{
-		"ana@example.com": true, "ana+shop@mail.example.com": true, "žan@example.com": true,
-		"": false, "ana": false, "@example.com": false, "Ana <ana@example.com>": false, "<ana@example.com>": false,
-		" ana@example.com": false, "ana@example.com, boris@example.com": false, "ana@example.com\r\nBcc: boris@example.com": false,
-		strings.Repeat("a", 300): false,
+func TestLines(t *testing.T) {
+	notes := func(s string) (string, error) { return text.Lines("field", s, 0, 10) }
+	accepts(t, notes, map[string]string{"": "", " one\r\ntwo\n": "one\ntwo", "a\tb": "a\tb"})
+	refuses(t, notes, strings.Repeat("š", 11), "a\x00b", "a\xffb", "a\uFFFDb")
+}
+
+func TestEmail(t *testing.T) {
+	email := func(s string) (string, error) { return text.Email("field", s) }
+	const domain = "@example.com"
+	accepts(t, email, map[string]string{
+		" Ana@Example.COM ": "ana@example.com", "ana+shop@mail.example.com": "ana+shop@mail.example.com", "žan@example.com": "žan@example.com",
+		strings.Repeat("a", 242) + domain: strings.Repeat("a", 242) + domain,
 	})
+	refuses(t, email, "", " ", "ana", domain, "Ana <ana@example.com>", "<ana@example.com>",
+		"ana@example.com, boris@example.com", "ana@example.com\r\nBcc: boris@example.com", "a\xffb@example.com",
+		strings.Repeat("a", 243)+domain)
 }
