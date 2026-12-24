@@ -101,13 +101,16 @@ func TestFailedBuildKeepsTheOldAPI(t *testing.T) {
 
 	write(t, root, "cmd/app/main.go", "package main\n\nfunc main() { oops }\n")
 	api.rebuild(t.Context(), nil)
-	if api.process != first || first.ended() || !strings.Contains(out.String(), "undefined: oops") {
+	if api.process != first || first.ended() || !strings.Contains(out.String(), "✗ the build failed, the old version keeps running\n") || !strings.Contains(out.String(), "undefined: oops") {
 		t.Errorf("the old version still runs = %t; output %s", !first.ended(), out.String())
 	}
 
 	write(t, root, "cmd/app/main.go", strings.Replace(fakeApp, "VERSION", "two", 1))
 	api.rebuild(t.Context(), nil)
 	eventually(t, "the second version", func() bool { return strings.Contains(out.String(), "serving two") })
+	if !strings.Contains(out.String(), "✓ repaired, built in") {
+		t.Errorf("output %s, want that the build is repaired", out.String())
+	}
 	if !first.ended() {
 		t.Error("the old version still runs beside the new one")
 	}
@@ -117,6 +120,15 @@ func TestFailedBuildKeepsTheOldAPI(t *testing.T) {
 	api.rebuild(t.Context(), nil)
 	if api.process != second {
 		t.Error("the app was restarted although nothing in it changed")
+	}
+
+	write(t, root, "cmd/app/main_test.go", "package main\n\nfunc {\n")
+	write(t, root, "cmd/app/more.go", "package main\n\nfunc {\n")
+	api.rebuild(t.Context(), nil)
+	os.Remove("cmd/app/more.go")
+	api.rebuild(t.Context(), nil)
+	if api.process != second || strings.Count(out.String(), "repaired") != 2 {
+		t.Errorf("output %s, want that undoing a change repairs it too", out.String())
 	}
 }
 
@@ -149,7 +161,7 @@ func TestWebPort(t *testing.T) {
 func TestLabelledLinesStayWhole(t *testing.T) {
 	var out strings.Builder
 	c := &console{w: &out}
-	api, web := c.labelled("api"), c.labelled("web")
+	api, web := c.labelled("api", false), c.labelled("web", false)
 	api.Write([]byte("one\ntw"))
 	web.Write([]byte("three\n"))
 	api.Write([]byte("o\nlast"))
@@ -184,7 +196,7 @@ func TestLastWordsOfTheAPIAreShown(t *testing.T) {
 			script += "; while :; do sleep 0.05; done"
 		}
 		out := &testkit.Buffer{}
-		label := (&console{w: out}).labelled("api")
+		label := (&console{w: out}).labelled("api", false)
 		p, err := start(label, "sh", "-c", script)
 		if err != nil {
 			t.Fatal(err)

@@ -4,24 +4,42 @@ This page lists every command: those of `null`, those of a project, and those of
 
 In a terminal, `null` lists the commands of the project you are in, and `null check --help` says more about one of them.
 
+Colours and moving lines appear only in a terminal. A pipe, a log, CI, `NO_COLOR` and `TERM=dumb` get plain text. `NO_COLOR` keeps the moving line.
+
 ## Everywhere
 
 `null` handles these itself, also outside a project.
 
 ### `null new`
 
-Makes a project: a copy of the template with its own names, its own database and ports, a `.env`, a git repository and a first commit.
+Makes a project: a copy of the template with its own names, its own database and ports, a `.env`, a git repository with a first commit, and the packages of the web app.
 
 ```sh
 null new shop --module github.com/you/shop
+```
+
+```text
+✓ Template         nullstack 0.2.0
+✓ Names            app Shop, Go module github.com/you/shop
+✓ Database         its own, on port 23594, password in .env
+✓ Git              first commit 35e28ee
+✓ Web packages     336 installed                                    2.2 s
+
+Shop is ready.
+
+  cd shop
+  null dev   start it; Docker has to be running
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--module <path>` | the path of the Go code; without it, the name of the project |
 | `--from <folder>` | copy this template folder instead of downloading the one of your version of `null` |
+| `--no-install` | do not install the packages of the web app |
 
 A name has 3 to 40 lower-case letters, digits and single `-`, and starts with a letter. The version of nullstack that a project came from is in its `.nullstack-version`. Projects do not follow later versions.
+
+Without npm or a network, the project is made all the same. The last lines then name the command that installs the packages later. If a tool is missing or too old, `null new` says so at the end.
 
 Inside another git repository, `null new` makes no repository and no commit, and says so.
 
@@ -49,9 +67,33 @@ It keeps the built commands of each project in your cache folder, about 100 MB. 
 
 Runs the database, the API and the web app. It applies new migrations and reloads when you save a file. When a build fails, the old API keeps running.
 
-```sh
-null dev
+```text
+Shop · development
+
+✓ Database         shop on 127.0.0.1:23594                          0.0 s
+✓ Migrations       4 of the app, 8 of the job queue                 0.5 s
+✓ Sample data      added from db/seed.sql
+✓ API              built                                            1.3 s
+✓ Web              ready                                            1.3 s
+
+➜ Open   http://127.0.0.1:5173
+  API    http://127.0.0.1:8080
+  Mail   is printed here
+  Stop   Ctrl+C; the database keeps running
+
+21:35:00  api  GET    /api/customers                         200     9 ms
+          api  POST   /api/customers                         201    21 ms
 ```
+
+What is downloaded only once, such as Go packages and the database, is announced. When a build or a migration fails, a line with ✗ says so, and a line with ✓ says when it is repaired.
+
+A new database gets the [sample data](#null-db-seed) once.
+
+| Flag | Meaning |
+|---|---|
+| `--raw` | print the log lines of the app as they are, in JSON |
+
+If the output is not a terminal, every line starts with its source, such as `api │`, and is not changed.
 
 Ctrl+C stops everything but the database. `null dev` also stops when its shell ends; `nohup null dev &` keeps it running.
 
@@ -68,6 +110,8 @@ Compares the generated files with their sources, then runs the linters and all t
 ```text
 changes since 3f2a1b4, the last commit shared with origin/main
 ```
+
+Failures that only repeat places in the code that an earlier one already showed are named in one line: `also failed, but only where the code above is wrong: go test, go lint`.
 
 If a check fails, you see the first failures with their file and line and the end of the output, at most about 60 lines, and a command that repairs them if there is one. The last line of a shortened output names a temporary file with all of it. The next failure of the same check replaces that file.
 
@@ -129,7 +173,7 @@ Checks your computer and the project, and says for each problem how to repair it
 ✓ WEB_PORT         5173 is free
 ! database         nothing answers on 127.0.0.1:21034; null dev starts it
                    fix: null db up
-- migrations       not checked, because the database cannot be asked
+– migrations       not checked, because the database cannot be asked
 ✓ web packages     as in web/package-lock.json
 ✓ generated files  up to date
 
@@ -141,7 +185,7 @@ Checks your computer and the project, and says for each problem how to repair it
 | ✓ | fine |
 | ! | a warning: `null dev` repairs it by itself, or most commands work without |
 | ✗ | a problem that you have to repair |
-| - | not checked, because something else has to be repaired first |
+| – | not checked, because something else has to be repaired first |
 
 The exit code is 1 if there is a problem, and 0 if there are only warnings. If `null dev` of the same project already runs, its ports are a warning that says how to stop it. To see whose port it is, `lsof` has to be installed.
 
@@ -159,13 +203,14 @@ A migration runs only once. If you edit one that your local database already has
 
 ### `null db reset`
 
-Deletes the database, creates it again and applies all migrations. **All local data is lost.** It works only on a database on your computer, and says which one it deleted.
+Deletes the database, creates it again, applies all migrations and adds the [sample data](#null-db-seed). **All local data is lost.** It works only on a database on your computer, and says which one it deleted.
 
 Stop `null dev` first. While it runs in the same project, `null db reset` refuses.
 
 | Flag | Meaning |
 |---|---|
 | `--yes` | do not ask first; without a terminal it is required |
+| `--empty` | without the sample data |
 
 If you edit a migration that your local database already has, nothing changes there, and the app may fail. `null db migrate`, `null dev` and `null check` then warn you:
 
@@ -177,6 +222,14 @@ If you edit a migration that your local database already has, nothing changes th
 If the file with that number has another name, you are probably on another branch than the one that was applied. The warning then names both files, and going back to that branch keeps your data.
 
 Comments, spaces and the letter case of SQL words do not count, except in the text of a function. To notice an edit, these commands keep the table `null_dev_migrations` in your local database. The app itself never makes it, so there is none on a server.
+
+### `null db seed`
+
+Adds the sample data of `db/seed.sql`: all of it, or nothing if a line fails. It works only with `ENV=development` and a database on your computer. Samples that are there already are not added twice.
+
+`null dev` does this by itself, once, when a new database is empty. If you delete the samples, they stay deleted. Rows from SQL start no jobs and send no mail.
+
+When you add a module, add a few rows for it to `db/seed.sql`. A test runs the file after all migrations, so a migration that breaks it does not pass `null check`.
 
 ### `null db shell`
 

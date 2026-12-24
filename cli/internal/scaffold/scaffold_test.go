@@ -101,11 +101,11 @@ func create(t *testing.T, src fs.FS, o Options) (dir string, notes []string) {
 	if o.Version == "" {
 		o.Version = "v1.2.3"
 	}
-	notes, err := Create(t.Context(), src, o)
+	made, err := Create(t.Context(), src, o)
 	if err != nil {
 		t.Fatalf("Create(%+v): %v", o, err)
 	}
-	return o.Dir, notes
+	return o.Dir, append(made.Git, made.Tools...)
 }
 
 // files returns the paths of all files below dir, without those of git.
@@ -157,6 +157,7 @@ var ofNullstack = map[string][]string{
 	"cmd/dev/packages_test.go": {`User-Agent`},
 	"README.md":                {`github.com/zf201/nullstack/`},
 	"cmd/dev/about.go":         {`"` + versionFile + `"`, `json:"nullstack"`, `row("nullstack", `},
+	"cmd/dev/main.go":          {`"nullstack "+strings.TrimPrefix(madeFrom()`},
 	"cmd/dev/about_test.go":    {`"` + versionFile + `"`, `"nullstack"`},
 }
 

@@ -101,7 +101,7 @@ linters:
       - std-error-handling # Close, Remove, Setenv and printing
     rules:
       # Where SQL may be written by hand.
-      - path: ^internal/platform/|^internal/modules/[^/]+/internal/db/|^cmd/dev/migrations\.go$
+      - path: ^internal/platform/|^internal/modules/[^/]+/internal/db/|^cmd/dev/(migrations|seed)\.go$
         linters: [forbidigo]
         text: queries\.sql
       # It starts the programs that the commands name, and never a shell.

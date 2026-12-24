@@ -55,7 +55,7 @@ web/src/test/            helpers for web tests
 
 1. Look for something to reuse: `internal/platform`, the other modules,
    `web/src/lib` and `web/src/features`. Extend it rather than write it again.
-2. Migration in `db/migrations`, SQL in the module's `queries.sql`, `null gen`.
+2. Migration in `db/migrations`, SQL in the module's `queries.sql`, samples in `db/seed.sql`, `null gen`.
 3. Service with its tests, then `http.go` with its tests.
 4. `null gen` again, then the web with the generated client, and its tests.
 5. `null check`. Then try the change in the running app.

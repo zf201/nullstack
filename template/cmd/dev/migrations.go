@@ -23,6 +23,9 @@ import (
 // is true for that database only: it goes away with it, and folders that share the
 // database share it too. The app itself never makes this table.
 
+// devTable makes it. Number 0 stands for the sample data.
+const devTable = "CREATE TABLE IF NOT EXISTS null_dev_migrations (version bigint PRIMARY KEY, name text NOT NULL, sum text NOT NULL)"
+
 // migrations are the files, by their number as goose knows them.
 type migrations struct {
 	versions    []int64
@@ -84,7 +87,7 @@ func compareMigrations(ctx context.Context, url string, files migrations, rememb
 	}
 	defer pool.Close()
 	if remember {
-		_, err := pool.Exec(ctx, "CREATE TABLE IF NOT EXISTS null_dev_migrations (version bigint PRIMARY KEY, name text NOT NULL, sum text NOT NULL)")
+		_, err := pool.Exec(ctx, devTable)
 		if err != nil {
 			return nil, err
 		}

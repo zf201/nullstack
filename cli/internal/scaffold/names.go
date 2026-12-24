@@ -140,7 +140,7 @@ var (
 func (o Options) Check() error {
 	switch {
 	case !validName.MatchString(o.Name):
-		return fmt.Errorf("the name %q does not work: use lower-case letters, digits and single -, such as my-shop", o.Name)
+		return fmt.Errorf("the name %q does not work\nUse lower-case letters, digits and single -, such as my-shop.", o.Name)
 	case len(o.Name) < 3 || len(o.Name) > 40:
 		return fmt.Errorf("the name %s does not work: it must have 3 to 40 characters", o.Name)
 	case o.Name == templateName:

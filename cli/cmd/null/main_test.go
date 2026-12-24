@@ -265,7 +265,7 @@ func TestOutsideAProject(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{nil, {"help"}, {"--help"}, {"-h"}} {
 		code, stdout, stderr := finish(t, null(t, dir, args...))
-		if code != 0 || !strings.Contains(stdout, "null check") || stderr != "" {
+		if code != 0 || !strings.Contains(stdout, "null new shop") || stderr != "" {
 			t.Errorf("null %v = %d, %q, %q; want 0 and the help", args, code, stdout, stderr)
 		}
 	}

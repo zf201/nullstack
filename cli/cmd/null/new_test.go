@@ -56,16 +56,26 @@ func TestNewSaysWhatToDoNext(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(os.Getenv("HOME"), "ana.gitconfig"))
 	tools(t, map[string]string{
 		"git": "exec '" + git + `' "$@"`, "go": "echo go1.99.0; echo local", "node": "echo v99.0.0", "docker": "echo 2.30.0",
+		"npm": `echo "$@" > called; echo "added 336 packages in 3s"`,
 	})
 	parent := t.TempDir()
 	code, stdout, stderr := finish(t, null(t, parent, "new", "shop", "--from", templateFolder(t), "--module=github.com/ana/shop"))
-	want := regexp.MustCompile(`^Made shop from nullstack ([0-9a-f]{12}(\+changes)?|unknown)\.
-Next, with Docker running for the database:
-  cd shop && npm ci --prefix web
-  null dev
+	want := regexp.MustCompile(`^✓ Template         nullstack ([0-9a-f]{12}(\+changes)?|unknown)
+✓ Names            app Shop, Go module github.com/ana/shop
+✓ Database         its own, on port \d+, password in .env
+✓ Git              first commit [0-9a-f]{7,}
+✓ Web packages     336 installed +\d+\.\d s
+
+Shop is ready.
+
+  cd shop
+  null dev   start it; Docker has to be running
 $`)
 	if code != 0 || !want.MatchString(stdout) || stderr != "" {
 		t.Errorf("null new = %d, %q, %q; want 0 and the next steps", code, stdout, stderr)
+	}
+	if got, err := os.ReadFile(filepath.Join(parent, "shop", "web", "called")); err != nil || !strings.HasPrefix(string(got), "ci --no-audit --no-fund") {
+		t.Errorf("npm was called with %q, %v; want ci in the folder web", got, err)
 	}
 	if got := names(t, parent); got != "shop" {
 		t.Errorf("the folder holds %q, want only the project", got)
@@ -84,13 +94,32 @@ func TestNewSaysWhatIsMissing(t *testing.T) {
 	tools(t, nil)
 	parent := t.TempDir()
 	code, stdout, _ := finish(t, null(t, parent, "new", "shop", "--from", templateFolder(t)))
-	for _, want := range []string{"Made shop", "git is not installed", "Go ", "Node.js is missing", "Docker is missing", "null dev"} {
+	for _, want := range []string{"Shop is ready", "git is not installed", "Go ", "npm is missing", "Node.js is missing", "Docker is missing", "\n  npm ci --prefix web\n  null dev"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("null new says %q, want %q in it", stdout, want)
 		}
 	}
 	if code != 0 || names(t, parent) != "shop" {
 		t.Errorf("null new = %d and made %q, want 0 and the project", code, names(t, parent))
+	}
+}
+
+// The project is complete without its packages, so this is no failure.
+func TestNewWithoutPackages(t *testing.T) {
+	for name, c := range map[string]struct {
+		script string
+		args   []string
+		want   string
+	}{
+		"no network": {"echo 'npm error network ENOTFOUND' >&2; echo 'npm error     at emit (x.js)' >&2; exit 1", nil, "✗ Web packages     not installed, npm says:\n                   npm error network ENOTFOUND\n"},
+		"on request": {"echo called; exit 1", []string{"--no-install"}, "– Web packages     not installed\n"},
+	} {
+		tools(t, map[string]string{"npm": c.script})
+		parent := t.TempDir()
+		code, stdout, stderr := finish(t, null(t, parent, append([]string{"new", "shop", "--from", templateFolder(t)}, c.args...)...))
+		if code != 0 || !strings.Contains(stdout, c.want) || !strings.Contains(stdout, "\n  npm ci --prefix web\n") || strings.Contains(stdout, "called") || stderr != "" {
+			t.Errorf("%s: null new = %d, %q, %q; want 0 and %q", name, code, stdout, stderr, c.want)
+		}
 	}
 }
 
@@ -144,9 +173,9 @@ func TestNewRefusesWrongCalls(t *testing.T) {
 		code int
 		want string
 	}{
-		{nil, 2, "null new <name>"},
-		{[]string{"shop", "cart"}, 2, "null new <name>"},
-		{[]string{"shop", "--form", "x"}, 2, "null new <name>"},
+		{nil, 2, "null new --help"},
+		{[]string{"shop", "cart"}, 2, "one name"},
+		{[]string{"shop", "--form", "x"}, 2, "null new --help"},
 		{[]string{"My App"}, 1, "lower-case"},
 		{[]string{"shop", "--module", "a b"}, 1, "module"},
 		{[]string{"shop", "--from", parent}, 1, "template"},

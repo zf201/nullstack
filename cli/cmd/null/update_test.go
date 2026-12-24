@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -40,9 +41,58 @@ func TestUsage(t *testing.T) {
 		{"version", "--short"}, {"--version", "x"},
 	} {
 		code, stdout, stderr := finish(t, null(t, t.TempDir(), args...))
-		if code != 2 || !strings.HasPrefix(stderr, "usage: null ") || strings.Count(stderr, "\n") != 1 || stdout != "" {
-			t.Errorf("null %v = %d, %q, %q; want 2 and a usage line", args, code, stdout, stderr)
+		if code != 2 || !strings.Contains(stderr, "--help") || strings.Count(stderr, "\n") != 1 || stdout != "" {
+			t.Errorf("null %v = %d, %q, %q; want 2 and where the help is", args, code, stdout, stderr)
 		}
+	}
+}
+
+func TestHelpOfOwnCommands(t *testing.T) {
+	for _, dir := range []string{t.TempDir(), newProject(t, fakeDev)} {
+		for _, args := range [][]string{{"update", "--help"}, {"version", "-h"}, {"new", "--help"}, {"new", "shop", "--help"}, {"help", "update"}} {
+			name := args[0]
+			if name == "help" {
+				name = args[1]
+			}
+			code, stdout, stderr := finish(t, null(t, dir, args...))
+			if code != 0 || !strings.HasPrefix(stdout, "null "+name) || stderr != "" {
+				t.Errorf("null %v = %d, %q, %q; want 0 and its help", args, code, stdout, stderr)
+			}
+		}
+	}
+	code, _, stderr := finish(t, null(t, t.TempDir(), "udpate"))
+	if code != 2 || !strings.Contains(stderr, "did you mean null update?") {
+		t.Errorf("null udpate = %d, %q; want what was meant", code, stderr)
+	}
+}
+
+// Projects cannot import this module, but their commands look the same.
+func TestProjectsLookTheSame(t *testing.T) {
+	here, err := os.ReadFile("console.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	there, err := os.ReadFile(filepath.Join(templateFolder(t), "cmd", "dev", "console.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(here) != string(there) {
+		t.Error("console.go and template/cmd/dev/console.go differ: copy the change to the other one")
+	}
+}
+
+func TestDownloadsOfGoAreCounted(t *testing.T) {
+	root := newProject(t, fakeDev)
+	cmd := null(t, root, "fail")
+	const lines = "go: downloading go1.99.0 (darwin/arm64)\ngo: downloading example.com/a v1.0.0\ngo: downloading example.com/b v1.0.0\n"
+	cmd.Env = append(cmd.Env, fakeGo(t, "printf '"+strings.ReplaceAll(lines, "\n", "\\n")+"' >&2; echo 'the disk is full' >&2; exit 1\n"))
+	if code, _, stderr := finish(t, cmd); code != 1 || stderr != "downloading what Go needs for this project, only this once\nthe disk is full\n" {
+		t.Errorf("null = %d, %q; want one line for the downloads, and the error", code, stderr)
+	}
+	o := &goOutput{w: &console{w: io.Discard, person: true}, begin: time.Now().Add(-time.Minute)}
+	io.WriteString(o, lines)
+	if o.toolchain != "1.99.0" || o.packages != 2 || !strings.Contains(o.status(), "downloading Go packages, only this once: 2") {
+		t.Errorf("%q, %d packages, %q; want Go and both", o.toolchain, o.packages, o.status())
 	}
 }
 

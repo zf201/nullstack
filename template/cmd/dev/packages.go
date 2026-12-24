@@ -55,11 +55,6 @@ func packageAgeStep(ctx context.Context) ([]Step, error) {
 	}}, nil
 }
 
-func inCI() bool {
-	v := os.Getenv("CI")
-	return v != "" && v != "false" && v != "0"
-}
-
 // check reports to w every package of lock that is too young, except those that
 // base has in the same version. A nil base has none.
 func (p packageAge) check(ctx context.Context, w io.Writer, lock, base []byte) error {

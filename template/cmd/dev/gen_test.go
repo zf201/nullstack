@@ -176,6 +176,9 @@ func TestCompareGeneratedChangesNothing(t *testing.T) {
 	if _, err := os.Stat(packages); err != nil {
 		t.Skip("needs the web app's packages, run: npm ci --prefix web")
 	}
+	if _, err := output(t.Context(), source, "go", "build", "-o", os.DevNull, "./cmd/app"); err != nil {
+		t.Skip("the app does not compile, which null check says anyway")
+	}
 	project := t.TempDir()
 	err = walkProject(source, func(path string, _ os.DirEntry) error {
 		content, err := os.ReadFile(filepath.Join(source, path))

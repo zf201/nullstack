@@ -85,6 +85,7 @@ One rule has no check yet: **a module does not write SQL for the tables of anoth
 1. Copy the layout of `internal/modules/customers`.
 2. In `cmd/app/app.go`, in `addModules`, make its service and add its jobs and its operations. A test fails if you forget it.
 3. Run `null gen`. It finds the `queries.sql` of every module by itself.
+4. Add a few rows to `db/seed.sql`, so that a new database has [something to look at](commands.md#null-db-seed).
 
 ## Use the data of another module
 

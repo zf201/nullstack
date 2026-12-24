@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"syscall"
 	"unicode/utf8"
 )
@@ -26,39 +27,47 @@ type Options struct {
 	Version string // the version of nullstack that the template is from
 }
 
+// Made is what the person who asked for a project wants to know of it.
+type Made struct {
+	Title  string   // what the app calls itself
+	Port   string   // of its database
+	Commit string   // the first one; empty if there is none
+	Git    []string // why there is no commit
+	Tools  []string // what the project still needs on this computer
+}
+
 // Create makes the project from the template src. The folder appears complete, or
-// not at all. The notes are for the person who asked: what was left out, and what
-// the project still needs on this computer.
-func Create(ctx context.Context, src fs.FS, o Options) (notes []string, err error) {
+// not at all.
+func Create(ctx context.Context, src fs.FS, o Options) (made Made, err error) {
 	if err := o.Check(); err != nil {
-		return nil, err
+		return made, err
 	}
 	target, err := filepath.Abs(o.dir())
 	if err != nil {
-		return nil, err
+		return made, err
 	}
 	if mod, err := fs.ReadFile(src, "go.mod"); err != nil || !bytes.HasPrefix(mod, []byte("module "+templateModule+"\n")) {
-		return nil, errors.New("the source is not the template of nullstack")
+		return made, errors.New("the source is not the template of nullstack")
 	}
 	// All names first: the project may be made inside the template's folder.
 	files, err := list(ctx, src)
 	if err != nil {
-		return nil, err
+		return made, err
 	}
 	renamed, err := o.renames()
 	if err != nil {
-		return nil, err
+		return made, err
 	}
 
 	// Next to the target, so that it can be renamed to it.
 	work, err := os.MkdirTemp(filepath.Dir(target), "."+o.Name+"-")
 	if err != nil {
-		return nil, err
+		return made, err
 	}
 	defer os.RemoveAll(work)
 	dir := filepath.Join(work, o.Name)
 	if err := os.Mkdir(dir, 0o777); err != nil {
-		return nil, err
+		return made, err
 	}
 	for _, f := range files {
 		content, err := fs.ReadFile(src, f.name)
@@ -66,42 +75,49 @@ func Create(ctx context.Context, src fs.FS, o Options) (notes []string, err erro
 			err = ctx.Err()
 		}
 		if err != nil {
-			return nil, err
+			return made, err
 		}
 		if content, err = rename(renamed, f.name, content); err != nil {
-			return nil, err
+			return made, err
 		}
 		if err := writeFile(filepath.Join(dir, filepath.FromSlash(f.name)), content, f.executable); err != nil {
-			return nil, err
+			return made, err
 		}
 	}
 	if err := writeFile(filepath.Join(dir, versionFile), []byte(o.Version+"\n"), false); err != nil {
-		return nil, err
+		return made, err
 	}
 	example, err := os.ReadFile(filepath.Join(dir, ".env.example"))
 	if err != nil {
-		return nil, err
+		return made, err
 	}
 	// Only for this user, because passwords may be added to it.
 	if err := os.WriteFile(filepath.Join(dir, ".env"), example, 0o600); err != nil {
-		return nil, err
+		return made, err
 	}
 
 	committed := []string{versionFile} // not .env
 	for _, f := range files {
 		committed = append(committed, f.name)
 	}
-	notes = append(firstCommit(ctx, dir, filepath.Dir(target), committed, o), missingTools(ctx, os.DirFS(dir))...)
+	made.Title = title(o.Name)
+	if port := databasePort.FindSubmatch(example); port != nil {
+		made.Port = string(port[1])
+	}
+	made.Commit, made.Git = firstCommit(ctx, dir, filepath.Dir(target), committed, o)
+	made.Tools = missingTools(ctx, os.DirFS(dir))
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return made, err
 	}
 	// Unlike os.Rename, this replaces an empty folder. One that was filled in the
 	// meantime is an error.
 	if err := syscall.Rename(dir, target); err != nil {
-		return nil, fmt.Errorf("make %s: %w", target, err)
+		return made, fmt.Errorf("make %s: %w", target, err)
 	}
-	return notes, nil
+	return made, nil
 }
+
+var databasePort = regexp.MustCompile(`(?m)^DATABASE_URL=.*@[^/]*:(\d+)/`)
 
 func (o Options) dir() string {
 	if o.Dir != "" {
@@ -124,7 +140,7 @@ func checkTarget(dir string) error {
 	}
 	entries, err := os.ReadDir(dir)
 	if err == nil && len(entries) > 0 {
-		err = fmt.Errorf("the folder %s exists already and is not empty", dir)
+		err = fmt.Errorf("the folder %s exists already and is not empty\nChoose another name, or empty the folder.", dir)
 	}
 	return err
 }
