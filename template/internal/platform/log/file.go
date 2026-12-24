@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// writeWait is how long the other process gets to finish a line it is writing.
+const writeWait = time.Millisecond
+
 // lockWait is how long a process waits for another one to finish rotating.
 const lockWait = 100 * time.Millisecond
 
@@ -44,7 +47,7 @@ func OpenFile(path string, maxSize int64, maxFiles int) (io.WriteCloser, error) 
 	if maxSize < 1 || maxFiles < 1 {
 		return nil, errors.New("a log file needs a size and a number of files above zero")
 	}
-	f := &file{path: path, maxSize: maxSize, maxFiles: maxFiles, lockWait: lockWait, errOut: os.Stderr}
+	f := &file{path: path, maxSize: maxSize, maxFiles: maxFiles, lockWait: lockWait, sleep: time.Sleep, errOut: os.Stderr}
 	// Taken now, so that a lock which cannot work shows at the start and not at
 	// the first rotation. One that another process holds works: that process is
 	// rotating, or hangs while it does, and must not keep this one from starting.
@@ -67,6 +70,7 @@ type file struct {
 	maxSize  int64
 	maxFiles int
 	lockWait time.Duration
+	sleep    func(time.Duration) // a field so that tests can count the waits
 	errOut   io.Writer
 
 	mu      sync.Mutex
@@ -75,6 +79,9 @@ type file struct {
 	stuck   bool        // the lock was not to be had, so do not wait for it again
 	failing bool        // the failure has been explained
 	closed  bool
+	// unfinished is the size at which the file was seen to end with a part of a
+	// line, or zero. A full disk can leave it so for many lines.
+	unfinished int64
 }
 
 func (f *file) Write(p []byte) (int, error) {
@@ -115,7 +122,8 @@ func (f *file) append(p []byte) error {
 	}
 	// A full disk can take a part of a line, of this process or of the other one.
 	// It is not cut off, because the other one may have written after it: the
-	// next line starts on a new one instead.
+	// next line starts on a new one instead. If both processes see the part at
+	// once, both do so, and the file gets one empty line.
 	if f.endsWithinLine(size) {
 		p = append([]byte{'\n'}, p...)
 	}
@@ -131,18 +139,22 @@ func (f *file) append(p []byte) error {
 // that write take longer than that, the file gets an empty line.
 func (f *file) endsWithinLine(size int64) bool {
 	var last [1]byte
-	for size > 0 {
+	for size > 0 && size != f.unfinished {
 		if _, err := f.log.ReadAt(last[:], size-1); err != nil || last[0] == '\n' {
 			return false
 		}
-		time.Sleep(time.Millisecond)
+		f.sleep(writeWait)
 		info, err := f.log.Stat()
-		if err != nil || info.Size() == size {
-			return err == nil
+		if err != nil {
+			return false
+		}
+		if info.Size() == size {
+			f.unfinished = size
+			return true
 		}
 		size = info.Size()
 	}
-	return false
+	return size > 0 // seen before: no need to wait again
 }
 
 // current makes sure that the open file is the one at path, which another process
@@ -182,7 +194,7 @@ func (f *file) open() error {
 		log.Close()
 		return err
 	}
-	f.log, f.opened = log, info
+	f.log, f.opened, f.unfinished = log, info, 0
 	return nil
 }
 

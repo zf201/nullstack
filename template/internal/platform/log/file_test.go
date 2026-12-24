@@ -715,3 +715,48 @@ func TestOtherWriterStartsAfterAPartialLine(t *testing.T) {
 		t.Errorf("app.log = %q, want %q", got, want)
 	}
 }
+
+// On a full disk the part of a line stays at the end, and every line fails. Only
+// the first one may wait to see whether the part is still being written.
+func TestWaitsOnceForAPartialLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	w, errOut := openTest(t, path, 1000, 3)
+	f := w.(*file)
+	waits := 0
+	f.sleep = func(time.Duration) { waits++ }
+	// full writes lines that the file does not take, after a part of a line.
+	full := func(part string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(part), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.current(); err != nil {
+			t.Fatal(err)
+		}
+		readOnly, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.log.Close()
+		f.log = readOnly
+		for i := range 10 {
+			wantFallback(t, w, errOut, line("a", i, 100))
+		}
+	}
+	full(`{"writer"`)
+	if waits != 1 {
+		t.Errorf("waited %d times, want once", waits)
+	}
+	full(`{"writer":"b"`) // the file has grown
+	if waits != 2 {
+		t.Errorf("waited %d times after the file grew, want twice", waits)
+	}
+	// Another file that ends in the same place.
+	if err := os.Rename(path, path+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	full(`{"writer":"c"`)
+	if waits != 3 {
+		t.Errorf("waited %d times after the file changed, want three times", waits)
+	}
+}

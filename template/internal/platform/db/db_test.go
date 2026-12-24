@@ -132,6 +132,7 @@ func TestOpenNeverShowsThePassword(t *testing.T) {
 func TestOpenSaysHowToWriteTheAddress(t *testing.T) {
 	for _, address := range []string{
 		"postgres://app:12/s3cret@127.0.0.1:1/app",
+		"postgres://app:12/s3cret%40127.0.0.1:1/app", // the "@" after it encoded too
 		"postgres://app:s3@cret@127.0.0.1:1/app",
 		"postgres://127.0.0.1:1/app?user=app&password=s3cret",
 		"host=127.0.0.1 port=1 password=s3cret",

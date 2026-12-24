@@ -581,7 +581,9 @@ func TestStoreCallsHaveATimeLimit(t *testing.T) {
 }
 
 func TestCacheURLErrors(t *testing.T) {
-	for _, url := range []string{"", "memory", "postgres", "redis://127.0.0.1:6379/0", "rediss://user:s3cret@redis.example.com:6380"} {
+	for _, url := range []string{"", "memory", "postgres", "redis://127.0.0.1:6379/0", "rediss://user:s3cret@redis.example.com:6380",
+		"redis://:p%40ss%23%3F%2F@host:6379/2?protocol=3&client_name=a%40b", "rediss://redis.example.com/1?dial_timeout=1s",
+	} {
 		if err := cache.CheckURL(url); err != nil {
 			t.Errorf("CheckURL(%q) = %v", url, err)
 		}
@@ -590,6 +592,9 @@ func TestCacheURLErrors(t *testing.T) {
 		"mysql://x", "Memory", "redis", "unix:///tmp/s3cret.sock", "s3cret",
 		"redis://user:s3cret/x@host", "redis://:s3cret@host:6379/notanumber", "redis://:s3cret@host?nope=1",
 		"rediss://:s3cret%zz@host",
+		// A password that is not percent-encoded, taken apart in the wrong place.
+		"redis://:48151#s3cret@127.0.0.1:1/0", "redis://:48151/0#s3cret@host", "redis://:48151?client_name=s3cret@host",
+		"redis://:48151/0?client_name=s3cret@host", "redis://:s3@s3cret@host", "redis://:48151#s3cret",
 	} {
 		_, _, newErr := cache.New(url, nil)
 		for _, err := range []error{cache.CheckURL(url), newErr} {

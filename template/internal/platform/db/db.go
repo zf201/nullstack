@@ -42,6 +42,14 @@ func CheckAddress(address string) error {
 			return errInvalidURL
 		}
 		rest = rest[at+1:]
+	} else {
+		// Without one, an encoded "@" in the database name is what is left when
+		// the "@" before the host was encoded along with the password.
+		_, name, _ := strings.Cut(rest, "/")
+		name, _, _ = strings.Cut(name, "?")
+		if strings.Contains(name, "%40") {
+			return errInvalidURL
+		}
 	}
 	// A "&" in a password in the query would start the next setting.
 	_, query, _ := strings.Cut(rest, "?")
