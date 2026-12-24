@@ -191,3 +191,37 @@ func TestMigrateStopsWaitingForTheLock(t *testing.T) {
 		t.Errorf("Migrate = %v, want it to give up with the context", err)
 	}
 }
+
+// River commits each of its versions alone, so the ones before a failure stay.
+func TestFailedRiverMigrationReportsWhatStayed(t *testing.T) {
+	ctx := context.Background()
+	url := testkit.EmptyDatabase(t)
+	pool := open(t, url)
+	// River 004 creates this table.
+	if _, err := pool.Exec(ctx, "CREATE TABLE river_queue (id int)"); err != nil {
+		t.Fatal(err)
+	}
+
+	applied, err := db.Migrate(ctx, url, quiet)
+	if err == nil || !strings.Contains(err.Error(), "version 004") {
+		t.Errorf("error = %v, want it to name version 004", err)
+	}
+	want := []string{"00001_base.sql", "river 001", "river 002", "river 003"}
+	if !slices.Equal(applied, want) {
+		t.Errorf("applied = %q, want %q", applied, want)
+	}
+
+	if _, err := pool.Exec(ctx, "DROP TABLE river_queue"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := db.Pending(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied, err = db.Migrate(ctx, url, quiet); err != nil || !slices.Equal(applied, pending) {
+		t.Errorf("Migrate after the repair = %q, %v; want %q", applied, err, pending)
+	}
+	if len(pending) == 0 || pending[0] != "river 004" {
+		t.Errorf("Pending after the failure = %q, want it to start at river 004", pending)
+	}
+}

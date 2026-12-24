@@ -47,8 +47,15 @@ func migrate(ctx context.Context, url string, fsys fs.FS, l *slog.Logger) ([]str
 	if err != nil {
 		return applied, err
 	}
-	river, err := migrateRiver(ctx, pool, l, nil)
-	return append(applied, river...), err
+	// River commits each version alone and reports nothing when a later one
+	// fails, so it is asked for one at a time.
+	for {
+		river, err := migrateRiver(ctx, pool, l, &rivermigrate.MigrateOpts{MaxSteps: 1})
+		if err != nil || len(river) == 0 {
+			return applied, err
+		}
+		applied = append(applied, river...)
+	}
 }
 
 // Pending returns the names of the migrations that Migrate would apply.
