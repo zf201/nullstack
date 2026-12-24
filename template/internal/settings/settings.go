@@ -83,3 +83,10 @@ const (
 	// CORSMaxAge is how long browsers may remember what such a site may do.
 	CORSMaxAge = 10 * time.Minute
 )
+
+// Development
+const (
+	// MinPackageAge is how old an npm package must be, also one that another brings
+	// along. Attacks usually sit in fresh releases.
+	MinPackageAge = 7 * 24 * time.Hour
+)

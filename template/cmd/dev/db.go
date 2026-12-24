@@ -1,0 +1,188 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"example.com/app/internal/platform/config"
+	"example.com/app/internal/platform/db"
+	"example.com/app/internal/platform/testkit"
+)
+
+// environment returns the app's settings. A project without a .env gets one,
+// unless its settings come from the environment, where ENV is always set.
+func environment(out io.Writer) (getenv func(string) string, err error) {
+	if _, set := os.LookupEnv("ENV"); !set && !isFile(".env") {
+		example, err := os.ReadFile(".env.example")
+		if err != nil {
+			return nil, err
+		}
+		// Only for this user, because passwords may be added to it.
+		if err := os.WriteFile(".env", example, 0o600); err != nil {
+			return nil, err
+		}
+		fmt.Fprintln(out, "made .env from .env.example")
+	}
+	return config.Environment(".env")
+}
+
+// localDatabase returns the app's settings and its database, which must be on
+// this computer.
+func localDatabase(out io.Writer) (config.Config, db.Local, error) {
+	getenv, err := environment(out)
+	if err != nil {
+		return config.Config{}, db.Local{}, err
+	}
+	cfg, err := config.Load(getenv)
+	if err != nil {
+		return cfg, db.Local{}, err
+	}
+	local, err := db.ParseLocal(cfg.DatabaseURL)
+	if err != nil {
+		return cfg, local, fmt.Errorf("DATABASE_URL: %w", err)
+	}
+	return cfg, local, nil
+}
+
+func dbUp(ctx context.Context, t *tool, _ []string) error {
+	cfg, local, err := localDatabase(t.out)
+	if err != nil {
+		return err
+	}
+	if err := startDatabase(ctx, t.out, cfg.DatabaseURL); err != nil {
+		return err
+	}
+	fmt.Fprintf(t.out, "database %s is running on %s:%s\n", local.Name, local.Host, local.Port)
+	return nil
+}
+
+// startDatabase starts the container if nothing answers at url yet.
+func startDatabase(ctx context.Context, out io.Writer, url string) error {
+	if ping(ctx, url) != nil {
+		if _, err := exec.LookPath("docker"); err != nil {
+			return errors.New("the database runs in Docker, which is not installed: https://docs.docker.com/get-docker/")
+		}
+		fmt.Fprintln(out, "starting the database; the first time downloads it")
+		if _, err := output(ctx, "", "docker", "compose", "up", "--detach", "--wait", "postgres"); err != nil {
+			return err
+		}
+		if err := ping(ctx, url); err != nil {
+			return fmt.Errorf("the container from compose.yaml runs, but DATABASE_URL does not lead to a working database in it: %w", err)
+		}
+	}
+
+	// The tests may use another server than the app.
+	if _, err := db.ParseLocal(testkit.ServerURL()); err != nil {
+		return nil
+	}
+	dropped, err := testkit.DropLeftovers(ctx, testkit.ServerURL())
+	if len(dropped) > 0 {
+		fmt.Fprintf(out, "removed what killed test runs left: %s\n", strings.Join(dropped, ", "))
+	}
+	if err != nil {
+		// Not a reason to go without the app's own database.
+		fmt.Fprintf(out, "could not look for old test databases: %v\n", err)
+	}
+	return nil
+}
+
+func ping(ctx context.Context, url string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err == nil {
+		pool.Close()
+	}
+	return err
+}
+
+func dbMigrate(ctx context.Context, t *tool, _ []string) error {
+	cfg, _, err := localDatabase(t.out)
+	if err != nil {
+		return err
+	}
+	return migrate(ctx, t.out, cfg.DatabaseURL)
+}
+
+func migrate(ctx context.Context, out io.Writer, url string) error {
+	applied, err := db.Migrate(ctx, url, slog.New(slog.DiscardHandler))
+	for _, name := range applied {
+		fmt.Fprintln(out, name)
+	}
+	if err == nil && len(applied) == 0 {
+		fmt.Fprintln(out, "nothing to apply")
+	}
+	return err
+}
+
+func dbReset(ctx context.Context, t *tool, args []string) error {
+	cfg, local, err := localDatabase(t.out)
+	if err != nil {
+		return err
+	}
+	if cfg.Env == "production" {
+		return errors.New("null db reset never runs with ENV=production")
+	}
+	if !slices.Contains(args, "--yes") {
+		if !isTerminal(t.in) {
+			return errors.New("null db reset deletes all data; without a terminal to ask in, it needs --yes")
+		}
+		if !confirm(t.in, t.out, fmt.Sprintf("Delete everything in the database %s on %s:%s?", local.Name, local.Host, local.Port)) {
+			return errors.New("nothing was deleted")
+		}
+	}
+	if err := db.Recreate(ctx, cfg.DatabaseURL); err != nil {
+		return err
+	}
+	return migrate(ctx, t.out, cfg.DatabaseURL)
+}
+
+// confirm takes only y and yes as a yes.
+func confirm(in io.Reader, out io.Writer, question string) bool {
+	fmt.Fprint(out, question, " [y/N] ")
+	answer, _ := bufio.NewReader(in).ReadString('\n')
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer == "y" || answer == "yes"
+}
+
+// dbShell becomes psql, so that the terminal and its signals are psql's alone.
+func dbShell(ctx context.Context, t *tool, _ []string) error {
+	_, local, err := localDatabase(t.out)
+	if err != nil {
+		return err
+	}
+	if path, err := exec.LookPath("psql"); err == nil {
+		// Not as arguments, which other users of the computer can see.
+		env := append(os.Environ(), "PGHOST="+local.Host, "PGPORT="+local.Port, "PGUSER="+local.User,
+			"PGPASSWORD="+local.Password, "PGDATABASE="+local.Name)
+		return syscall.Exec(path, []string{"psql"}, env)
+	}
+
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		return errors.New("neither psql nor docker is installed")
+	}
+	address, err := output(ctx, "", "docker", "compose", "port", "postgres", "5432")
+	if err != nil {
+		return err
+	}
+	if got := strings.TrimSpace(string(address)); !strings.HasSuffix(got, ":"+local.Port) {
+		return fmt.Errorf("psql is not installed, and the one in the container cannot be used: it runs on %s, but DATABASE_URL names port %s", got, local.Port)
+	}
+	args := []string{"docker", "compose", "exec"}
+	if !isTerminal(t.in) {
+		args = append(args, "--no-TTY")
+	}
+	args = append(args, "postgres", "psql", "--username", local.User, "--dbname", local.Name)
+	return syscall.Exec(docker, args, os.Environ())
+}
