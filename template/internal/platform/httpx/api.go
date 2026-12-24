@@ -12,12 +12,11 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+
+	"example.com/app/internal/settings"
 )
 
-const (
-	prefix       = "/api/"
-	maxBodyBytes = 1 << 20
-)
+const prefix = "/api/"
 
 // API is the app's JSON API. Operations are added with Register.
 type API struct {
@@ -107,7 +106,7 @@ func (a *API) prepare(access Access, op *huma.Operation) {
 	}
 	op.Extensions["x-access"] = access.String()
 	if op.MaxBodyBytes == 0 {
-		op.MaxBodyBytes = maxBodyBytes // Huma has no limit of its own for uploads
+		op.MaxBodyBytes = settings.MaxBodyBytes // Huma has no limit of its own for uploads
 	}
 	a.operations = append(a.operations, OperationInfo{Method: op.Method, Path: op.Path, ID: op.OperationID, Access: access})
 }

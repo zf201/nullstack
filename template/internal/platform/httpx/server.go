@@ -9,10 +9,12 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"example.com/app/internal/settings"
 )
 
 // shutdownTimeout is a variable so that tests do not have to wait for it.
-var shutdownTimeout = 8 * time.Second
+var shutdownTimeout = settings.ShutdownTimeout
 
 // Serve answers requests on addr until ctx ends. It then stops accepting and
 // waits for open requests to finish, cutting off those that take too long.

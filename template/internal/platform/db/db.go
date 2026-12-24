@@ -5,15 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-)
 
-const (
-	maxConns       = 5 // shared hosting allows few connections
-	connectTimeout = 10 * time.Second
+	"example.com/app/internal/settings"
 )
 
 // Open returns a pool for the database at url, after checking that it answers.
@@ -23,10 +19,10 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		// The parser's own error can quote the address, password included.
 		return nil, errors.New("the database address is not a valid Postgres URL")
 	}
-	config.MaxConns = maxConns
-	config.ConnConfig.ConnectTimeout = connectTimeout
+	config.MaxConns = settings.DatabaseConns
+	config.ConnConfig.ConnectTimeout = settings.DatabaseConnectTimeout
 
-	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	ctx, cancel := context.WithTimeout(ctx, settings.DatabaseConnectTimeout)
 	defer cancel()
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err == nil {
