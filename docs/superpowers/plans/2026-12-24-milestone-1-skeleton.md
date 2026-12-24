@@ -20,6 +20,7 @@
 - IDs are UUIDs made by `gen_random_uuid()`. Times are `timestamptz`, UTC.
 - `platform` never imports `modules`. Modules import only each other's root package.
 - Generated files are committed and never edited by hand.
+- Values a project may want to change, and that are the same on every server, are constants in `internal/settings/settings.go`, grouped and each with a one-line comment. Values that differ per server, and secrets, come from the environment through `platform/config`. Values nobody would tune stay next to their code. `settings` imports nothing from the app; the wiring in `cmd/app` or the package itself reads it, and tests pass their own smaller values instead of changing it.
 - Development ports: API 8080, web 5173, Postgres 55432. The app listens on `127.0.0.1` only.
 - Runtime dependencies beyond the spec's list need a decision record. `github.com/google/uuid` is allowed.
 - No client names, server names or personal data anywhere: the repository is public.
@@ -40,6 +41,7 @@ template/
   cmd/app/main.go              subcommands: serve, migrate, openapi
   cmd/app/app.go               wires config, db, modules, jobs, http
   cmd/dev/                     main.go check.go gen.go db.go dev.go run.go
+  internal/settings/           settings.go: limits, sizes and times, the same on every server
   internal/platform/config/    typed settings from environment and .env
   internal/platform/log/       slog JSON, email masking
   internal/platform/db/        pool, transactions, migrate
@@ -160,6 +162,8 @@ Problem body: `{"status","title","code","errors":[{"field","message"}]}`, conten
 - [ ] **Step 5:** Commit `Add API registration with required access rules`.
 
 ### Task 4: The customers module, end to end in Go
+
+**First, in its own commit `Collect tunable values in settings.go`:** create `internal/settings/settings.go` and move there what tasks 1 to 3 hard-coded and a project may want to change: request body limit, shutdown time, database connections and connect timeout. The page size of this task joins them. No behaviour changes; existing tests stay green.
 
 **Files:** Create `db/migrations/00002_customers.sql`, `sqlc.yaml`, `tools/go.mod`, `internal/modules/customers/{customers,service,http}.go`, `queries.sql`, `internal/db/` (generated), `service_test.go`, `http_test.go`.
 
@@ -380,7 +384,7 @@ Setting `CACHE_URL`, default `postgres`. Library: `github.com/redis/go-redis/v9`
   - `TestRememberBadData`: stored bytes that are not valid JSON for `T` count as a miss.
   - `TestCacheURLErrors`: `mysql://x` names the allowed values; a password in the URL is never shown.
 - [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3: Implement.** Postgres: an `UNLOGGED` table, expired rows removed by an hourly job. Store calls get at most 500 ms. Redis runs in `compose.yaml` under the profile `redis` and in CI; without `TEST_REDIS_URL` its tests are skipped with a message, and CI always sets it.
+- [ ] **Step 3: Implement.** The memory limits and the 500 ms go in `settings.go`. Postgres: an `UNLOGGED` table, expired rows removed by an hourly job. Store calls get at most 500 ms. Redis runs in `compose.yaml` under the profile `redis` and in CI; without `TEST_REDIS_URL` its tests are skipped with a message, and CI always sets it.
 - [ ] **Step 4:** Run → PASS with all three drivers.
 - [ ] **Step 5:** Commit `Add cache with memory, Postgres and Redis drivers`.
 
@@ -393,13 +397,15 @@ Cached data must be recomputable. Sessions, sign-in codes and rate limits stay i
 **Interfaces — Produces:**
 ```go
 package log
-const MaxFileSize = 5 << 20 // 5 MB
-const MaxFiles = 3          // app.log, app.log.1, app.log.2
-func OpenFile(path string) (io.WriteCloser, error)
+func OpenFile(path string, maxSize int64, maxFiles int) (io.WriteCloser, error)
+
+package settings
+const LogFileSize = 5 << 20 // 5 MB
+const LogFiles = 3          // app.log, app.log.1, app.log.2
 ```
 Setting `LOG_FILE`, optional. Set: `serve` logs to that file. Empty: standard output, as in development.
 
-- [ ] **Step 1: Write failing tests** (sizes lowered through unexported fields)
+- [ ] **Step 1: Write failing tests** (with small sizes)
   - `TestRotates`: after writing five files' worth, exactly three files exist, none over the limit, and the newest lines are in `app.log`.
   - `TestLinesStayWhole`: every line in every file is complete JSON; a line never spans two files.
   - `TestTwoProcesses`: two writers on one path, writing at once across several rotations, as in a deploy overlap: no broken line, at most three files, and each writer's last line is present.

@@ -108,6 +108,7 @@ AGENTS.md  compose.yaml
 - `platform` never imports `modules`. Import cycles do not compile. depguard covers the rest.
 - One use case is one service method and one transaction. Email and other outside effects are River jobs inserted in the same transaction. Job arguments hold ids only, never codes, secrets or message text, because they end up in database backups.
 - API types are separate from database rows and list their fields explicitly.
+- Limits, sizes and times that are the same on every server live in one file, `internal/settings/settings.go`. What differs per server, and secrets, comes from the environment. A value is in one place only.
 - Plain constructors wired in `cmd/app`. No dependency injection framework.
 - IDs are UUIDs. Money is integer minor units plus currency. Times are `timestamptz` in UTC.
 
