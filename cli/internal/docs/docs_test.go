@@ -98,9 +98,16 @@ func TestCommandsAreDocumented(t *testing.T) {
 	maps.Copy(real, appCommands(t))
 	compare(t, page, documented, "the code", slices.Sorted(maps.Keys(real)))
 	for name, flags := range real {
+		// An example shows a flag, but does not explain it.
+		explained := flagPattern.FindAllString(strings.Join(prose(sections[name]), "\n"), -1)
 		for _, flag := range flags {
-			if !strings.Contains(sections[name], "`"+flag) {
+			if !slices.Contains(explained, flag) {
 				t.Errorf("%s does not explain %s of %s", page, flag, name)
+			}
+		}
+		for _, flag := range flagPattern.FindAllString(sections[name], -1) {
+			if !slices.Contains(flags, flag) {
+				t.Errorf("%s has %s in the section of %s, which does not take it", page, flag, name)
 			}
 		}
 	}
@@ -162,8 +169,11 @@ func ownCommands(t *testing.T) map[string][]string {
 		t.Fatal("cli/cmd/null/main.go has no list of its own commands")
 	}
 	for _, element := range list.Elts {
-		// --version is another way to write version.
-		if name := texts(element.(*ast.KeyValueExpr).Key)[0]; !strings.HasPrefix(name, "--") {
+		name := texts(element.(*ast.KeyValueExpr).Key)[0]
+		// --version is another way to write version, so it belongs to that section.
+		if plain, isFlag := strings.CutPrefix(name, "--"); isFlag {
+			found["null "+plain] = append(found["null "+plain], name)
+		} else {
 			found["null "+name] = nil
 		}
 	}
@@ -172,7 +182,7 @@ func ownCommands(t *testing.T) map[string][]string {
 			if _, known := found[m[1]]; !known {
 				t.Errorf("%s explains %s, which does not exist", file, m[1])
 			}
-			found[m[1]] = flagPattern.FindAllString(m[2], -1)
+			found[m[1]] = append(found[m[1]], flagPattern.FindAllString(m[2], -1)...)
 		}
 	}
 	return found

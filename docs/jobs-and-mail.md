@@ -64,7 +64,7 @@ Register it with `jobs.Every` instead of `jobs.Add`. It runs when the app starts
 jobs.Every(r, time.Hour, &cleanupWorker{service: s})
 ```
 
-If several copies of the app run, only one of them starts it. A failed run is not repeated, because the next one does the work.
+If several copies of the app run, the job still runs only once per interval. A failed run is not repeated, because the next one does the work.
 
 ## Send mail
 

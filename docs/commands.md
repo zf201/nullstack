@@ -21,7 +21,7 @@ null new shop --module github.com/you/shop
 | `--module <path>` | the path of the Go code; without it, the name of the project |
 | `--from <folder>` | copy this template folder instead of downloading the one of your version of `null` |
 
-A name has 3 to 40 lower-case letters, digits and single `-`. The version of nullstack that a project came from is in its `.nullstack-version`. Projects do not follow later versions.
+A name has 3 to 40 lower-case letters, digits and single `-`, and starts with a letter. The version of nullstack that a project came from is in its `.nullstack-version`. Projects do not follow later versions.
 
 Inside another git repository, `null new` makes no repository and no commit, and says so.
 
@@ -81,7 +81,7 @@ GET    /api/customers/{id}   get-customer      signed in
 
 ### `null db up`
 
-Starts the database in Docker, unless one already answers at `DATABASE_URL`. It also removes the databases that killed test runs left behind.
+Starts the database in Docker, unless one already answers at `DATABASE_URL`. It also removes old test databases, left by tests that were stopped.
 
 ### `null db migrate`
 
@@ -110,6 +110,7 @@ The binary of a project has its own commands. While you develop, the commands ab
 ```sh
 npm run build --prefix web
 go build ./cmd/app
+./app migrate
 ./app serve
 ```
 

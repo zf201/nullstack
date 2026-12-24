@@ -18,7 +18,7 @@ On your computer the settings are in `.env`. `null new` makes it from `.env.exam
 - A real environment variable wins over `.env`.
 - Each line is `NAME=value`. The value may be in quotes. A `#` starts a comment only at the start of a line.
 - `.env` is never committed. `.env.example` is, so it holds no secrets.
-- If a setting is missing or wrong, the app does not start. It names every problem at once, but never shows a value.
+- If a setting is missing or wrong, the app does not start. It says what is wrong, and never shows a password. If the database does not answer, the message has its user, name, host and port.
 
 `DATABASE_URL`, `SMTP_URL` and `CACHE_URL` can hold a password. Percent-encode special characters in it, such as `/` as `%2F` and `@` as `%40`.
 
@@ -30,7 +30,7 @@ On your computer the settings are in `.env`. `null new` makes it from `.env.exam
 
 ### `BASE_URL`
 
-The public address of the app. In production it must start with `https://`. Today the app only uses it to keep its cache entries apart from those of other apps.
+The public address of the app. In production it must start with `https://`. Today the app only uses it in the names of its cache entries, so that two apps can share one Redis.
 
 ### `DATABASE_URL`
 
@@ -38,13 +38,13 @@ The Postgres database, such as `postgres://user:password@127.0.0.1:5432/shop?ssl
 
 ### `MAIL_FROM`
 
-The sender of the app's mail, such as `Shop <app@example.com>`. News of new customers goes to this address too.
+The sender of the app's mail, such as `Shop <app@example.com>`. The app also sends a mail to this address when a customer is added.
 
 ### `SMTP_URL`
 
 The mail server. Required in production only; without it, mail is printed.
 
-- `smtp://user:password@host:587` switches to TLS with STARTTLS.
+- `smtp://user:password@host:587` switches to TLS with STARTTLS. Only a mail server on the same machine, such as `smtp://localhost:25`, is used without TLS.
 - `smtps://user:password@host:465` uses TLS from the start.
 
 ## Optional

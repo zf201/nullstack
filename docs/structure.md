@@ -54,15 +54,15 @@ The full map of folders is in the project's [AGENTS.md](../template/AGENTS.md#ma
 
 ## What keeps the layers apart
 
-- **The Go compiler.** Code in `customers/internal/` can only be imported by customers. So no other module can read its tables behind its back.
+- **The Go compiler.** Code in `customers/internal/` can only be imported by customers. So no other module can call its queries.
 - **Linters.** `null check` fails if a service imports HTTP, if SQL is outside `queries.sql`, or if one web feature imports another. The message says where the code belongs.
 - **Generated files.** `null check` fails if they do not match their source.
 
-A module may use what another one offers in its own package, such as `customers.Service`.
+One rule has no check yet: **a module does not write SQL for the tables of another module.** Its `queries.sql` could, because it sees the whole database. Use the other module's service instead, such as `customers.Service`, so that its rules always apply.
 
 ## Add a module
 
 1. Copy the layout of `internal/modules/customers`.
 2. Add a block for its `queries.sql` to `sqlc.yaml`.
-3. In `cmd/app/app.go`, make its service and add its jobs in `newApp`, and add its operations in `registerHTTP`.
+3. In `cmd/app/app.go`, make its service and add its jobs in `newApp`, add the service to the `services` struct, and add its operations in `registerHTTP`.
 4. Run `null gen`.

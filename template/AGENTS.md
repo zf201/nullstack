@@ -62,12 +62,15 @@ web/src/test/            helpers for web tests
 7. `null check`. Then try the change in the running app.
 
 A new module also needs a block in `sqlc.yaml` and lines in `cmd/app/app.go`:
-`newApp` makes its service and adds its jobs, `registerHTTP` adds its operations.
+`newApp` makes its service and adds its jobs, `services` holds the service, and
+`registerHTTP` adds its operations.
 
 ## Go
 
 - `http.go` turns requests into calls of the service and back. Rules live in the
   service, which knows nothing of HTTP. SQL lives in `queries.sql`.
+- A module writes no SQL for another module's tables, but uses its service. No
+  check finds this yet.
 - Imports go one way: `cmd/app` → `modules` → `platform` → `settings`.
 - For what the caller did wrong, services return `apperr.NotFound`, `Conflict` or
   `Invalid`; the API shows these word for word. Every other error is logged, and
@@ -77,6 +80,7 @@ A new module also needs a block in `sqlc.yaml` and lines in `cmd/app/app.go`:
   any other error is hidden from the caller and logged as unexpected.
 - Every operation is registered with `httpx.Register` and says who may call it:
   `httpx.Public()` or `httpx.SignedIn()`. Without that the app does not start.
+- Never change data in a GET operation: a GET from another site is not refused.
 - Every user is simply a user. There are no roles. Development signs every request
   in as the same user; elsewhere nobody can sign in yet.
 - API types of all modules share one set of names, so call it `CustomerPage`, not

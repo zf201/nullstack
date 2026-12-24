@@ -22,11 +22,11 @@ So an app in production starts and shows its pages, but every operation that nee
 
 - **Every operation says who may call it.** Without `httpx.SignedIn()` or `httpx.Public()`, the app does not start. `null routes` shows the list.
 - **Input is checked twice**: by the tags on the Go types, and by the service. The database has limits of its own. A request may have 1 MB.
-- **SQL is never put together from text.** The generated code passes values apart from the SQL.
-- **Other sites cannot act for your user.** A browser's request from another site is refused, unless [`ALLOWED_ORIGINS`](settings.md#allowed_origins) lists that site. You need no CSRF tokens.
-- **The browser loads only from your own app.** A Content Security Policy blocks other addresses and all inline scripts and styles. Other sites cannot show your app in a frame. To allow an address, see [Settings](settings.md#constants-in-settingsgo).
+- **SQL is never put together from text.** The generated code sends the values separately from the SQL.
+- **Other sites cannot change data for your user.** When a page of another site sends a request that can change data (POST, PUT, PATCH, DELETE), it is refused, unless [`ALLOWED_ORIGINS`](settings.md#allowed_origins) lists that site. So you need no CSRF tokens, as long as you follow one rule: **never change data in a GET operation**. A GET from another site does run, although that site cannot read the answer.
+- **The browser loads only from your own app.** A Content Security Policy blocks other addresses and all inline scripts and styles. Other sites cannot show your app in a frame. This holds for the built app: under `null dev` the pages come from Vite, without this policy, so try the built app before you rely on something from another address. To allow an address, see [Settings](settings.md#constants-in-settingsgo).
 - **HTTPS.** In production, `BASE_URL` must be `https://`, and browsers are told to use only HTTPS for a year. The app itself listens on `127.0.0.1`, so a web server with a certificate goes in front of it.
-- **Errors do not tell secrets.** The answer only says "Internal Server Error", and the reason is [in the log](logs.md). Messages about wrong settings never show the value.
+- **Errors do not tell secrets.** The answer only says "Internal Server Error", and the reason is [in the log](logs.md). Messages about wrong settings never show a password.
 - **Search engines** are asked to leave the API alone, by `web/public/robots.txt`. That is a request, not a protection.
 
 ## Packages
