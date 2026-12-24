@@ -85,7 +85,7 @@ func main() {
 		fmt.Println("dir", wd)
 		io.Copy(os.Stdout, os.Stdin)
 		fmt.Fprintln(os.Stderr, "to stderr")
-	case "version":
+	case "which":
 		fmt.Println("VERSION")
 	case "signals":
 		signals := make(chan os.Signal, 8)
@@ -316,7 +316,7 @@ func newBuild(t *testing.T, call func()) string {
 
 func version(t *testing.T, root, want string) {
 	t.Helper()
-	if code, stdout, stderr := finish(t, null(t, root, "version")); code != 0 || stdout != want+"\n" {
+	if code, stdout, stderr := finish(t, null(t, root, "which")); code != 0 || stdout != want+"\n" {
 		t.Fatalf("null = %d, %q, %q; want %s", code, stdout, stderr, want)
 	}
 }
@@ -422,7 +422,7 @@ func TestCallsAtTheSameTime(t *testing.T) {
 	root := newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1))
 	results := make(chan string)
 	for range 6 {
-		cmd := null(t, root, "version")
+		cmd := null(t, root, "which")
 		go func() {
 			out, err := cmd.CombinedOutput()
 			results <- string(out) + strconv.FormatBool(err == nil)
