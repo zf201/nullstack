@@ -150,6 +150,20 @@ func TestLintFixesSayWhatTheyCanDo(t *testing.T) {
 	}
 }
 
+// The main branch does not say in CI what is new, so all packages are checked.
+func TestPackageAgeInCI(t *testing.T) {
+	project := repository(t, "app")
+	write(t, project, "web/package-lock.json", "{}")
+	git(t, project, "add", "-A")
+	git(t, project, "commit", "-q", "-m", "one")
+	for ci, want := range map[string]int{"": 0, "true": 1} {
+		t.Setenv("CI", ci)
+		if steps, err := packageAgeStep(t.Context()); err != nil || len(steps) != want {
+			t.Errorf("CI=%s: %d steps, %v; want %d", ci, len(steps), err, want)
+		}
+	}
+}
+
 // The whole command, for a change that needs few checks.
 func TestCheckFast(t *testing.T) {
 	url := testkit.EmptyDatabase(t)

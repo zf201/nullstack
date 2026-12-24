@@ -129,6 +129,7 @@ func TestMain(m *testing.M) {
 		<-ctx.Done()
 		return
 	}
+	os.Unsetenv("CI") // tests that are about it set it
 	var err error
 	if scripts, err = os.MkdirTemp("", "dev-test-"); err != nil {
 		panic(err)
