@@ -163,4 +163,4 @@ In a service, return one of these from `internal/platform/apperr`:
 | `apperr.Invalid("name", "must not be blank")` | 422, `invalid`, with the field |
 | any other error | 500, `internal`; the reason is only [in the log](logs.md) |
 
-In the web app, `messageFor(error)` and `fieldErrors(error)` from `web/src/lib/problem.ts` turn a `Problem` into text for the user.
+In the web app, `messageFor(error)` and `fieldErrors(error)` from `web/src/lib/problem.ts` turn a `Problem` into text for the user. [Forms](frontend.md#make-a-form) and lists do that by themselves.

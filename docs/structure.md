@@ -45,9 +45,9 @@ In the web app, a page puts features together, a feature shows and changes data,
 | work after the answer | `jobs.go` of the module |
 | a new business area | a new folder in `internal/modules/`, see [below](#add-a-module) |
 | code that any app could use | `internal/platform/` |
-| an address in the browser | `web/src/pages/`, and a line in `web/src/App.tsx` |
+| an address in the browser | `web/src/pages/`, and a line in `web/src/App.tsx` and `web/src/nav.ts` |
 | a form or a list | `web/src/features/<area>/` |
-| a button or another part without business meaning | `web/src/ui/` |
+| a button or another part without business meaning | `web/src/ui/`, where most [exist already](frontend.md) |
 | a value | see [Settings](settings.md) |
 
 The full map of folders is in the project's [AGENTS.md](../template/AGENTS.md#map).

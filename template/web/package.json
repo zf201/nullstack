@@ -12,7 +12,8 @@
     "test": "vitest run",
     "lint": "eslint --max-warnings=0 .",
     "format": "prettier --write .",
-    "gen": "openapi-ts"
+    "gen": "openapi-ts",
+    "gen:ui": "node ui-readme.ts"
   },
   "dependencies": {
     "@tanstack/preact-query": "5.108.7",

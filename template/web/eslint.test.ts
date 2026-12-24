@@ -34,6 +34,12 @@ export function Button({ children }: { children: ComponentChildren }) {
   return <button type="button" title={total.name}>{children}</button>;
 }
 `,
+  "src/ui/Input.tsx": `type Props = { id: string; value: string; onValue: (value: string) => void };
+
+export function Input({ id, value, onValue }: Props) {
+  return <input id={id} value={value} onInput={(event) => onValue(event.currentTarget.value)} />;
+}
+`,
   "src/layouts/Frame.tsx": `import type { ComponentChildren } from "preact";
 import { total } from "../lib/money";
 import { Button } from "../ui/Button";
@@ -55,6 +61,7 @@ import type { Order } from "../../api";
 import { Frame } from "../../layouts/Frame";
 import { total } from "../../lib/money";
 import { Button } from "../../ui/Button";
+import { Input } from "../../ui/Input";
 import { Row } from "./Row";
 
 export function OrderList({ order }: { order: Order }) {
@@ -63,7 +70,7 @@ export function OrderList({ order }: { order: Order }) {
   return (
     <Frame>
       <label for={id}>Total</label>
-      <input id={id} value={text} onInput={(event) => setText(event.currentTarget.value)} />
+      <Input id={id} value={text} onValue={setText} />
       <ul>
         <Row />
       </ul>
@@ -101,6 +108,8 @@ import { Row } from "./Row";
 test("row", () => {
   expect({ row: { id: "1" }, serve, Row }).toEqual({ row: { id: expect.any(String) }, serve, Row: expect.objectContaining({ name: expect.any(String) }) });
 });
+`,
+  "src/lib/cx.ts": `export const cx = (...names: (string | false)[]) => names.filter(Boolean).join(" ");
 `,
   "src/lib/alias.ts": `import { total } from "@/lib/money";
 
@@ -199,6 +208,60 @@ export const used: unknown[] = [useState, render, forwardRef];
 export const later = () => import("react-dom/client"); // want no-restricted-syntax preact/hooks
 `,
 
+  // The look of the app.
+  "src/features/orders/Raw.tsx": `export const raw = [
+  <button type="button">Save</button>, // want no-restricted-syntax ui/Button
+  <input aria-label="Name" />, // want no-restricted-syntax ui/Input
+  <textarea aria-label="Note" />, // want no-restricted-syntax ui/Textarea
+  <select aria-label="Status" />, // want no-restricted-syntax ui/Select
+  <dialog aria-label="Order" />, // want no-restricted-syntax ui/Dialog
+  <table />, // want no-restricted-syntax ui/Table
+  <p class="flex text-ink-2 hover:bg-hover">text</p>,
+];
+`,
+  "src/features/orders/made.ts": `import { createElement, h } from "preact";
+
+export const made = [
+  createElement("button", null), // want no-restricted-syntax ui/Button
+  h("table", null), // want no-restricted-syntax ui/Table
+  h("p", null),
+];
+`,
+  "src/ui/Look.tsx": `import { cx } from "../lib/cx";
+
+const isOpen = true;
+export const words = ["to-do", "text-only", "via-email", "from-scratch", "rounded-up", "A to-do that is text-only", "from-step-2"];
+const kind: string = "bg-1";
+const tones = { good: "bg-panel hover:bg-hover", bad: "bg-brand-500 p-2" }; // want local/classes colour does not exist here
+export const look = [
+  <p class="p-2 dark:bg-page" />, // want local/classes leave dark: out
+  <p class="p-2 max-dark:bg-page" />, // want local/classes leave dark: out
+  <p class="p-2 hover:bg-blue-700" />, // want local/classes colour does not exist here
+  <p class="bg-blue-600!" />, // want local/classes colour does not exist here
+  <p class="!bg-blue-600" />, // want local/classes colour does not exist here
+  <p class="border-x-red-500" />, // want local/classes colour does not exist here
+  <p class="ring-offset-red-500" />, // want local/classes colour does not exist here
+  <p class={isOpen ? "text-white" : "text-ink"} />, // want local/classes colour does not exist here
+  <p class={\`border-gray-200/50 \${isOpen}\`} />, // want local/classes colour does not exist here
+  <p class={cx("p-2", isOpen && "text-muted")} />, // want local/classes colour does not exist here
+  <p class="bg-[#ff0000]" />, // want local/classes only in src/styles.css
+  <p class="bg-[red]" />, // want local/classes only in src/styles.css
+  <p class="[color:red]" />, // want local/classes only in src/styles.css
+  <p class="shadow-[0_0_2px_rgb(0_0_0)]" />, // want local/classes only in src/styles.css
+  <p class="text-2xl" />, // want local/classes sizes of texts
+  <p class="text-3xl!" />, // want local/classes sizes of texts
+  <p class="text-[17px]" />, // want local/classes sizes of texts
+  <p class="rounded" />, // want local/classes sizes of texts
+  <p class="shadow" />, // want local/classes sizes of texts
+  <p class="flx" />, // want local/classes flx is no class
+  <p style={{ color: "red" }} />, // want no-restricted-syntax <progress>
+  <p dangerouslySetInnerHTML={{ __html: tones.good }} />, // want no-restricted-syntax show it as text
+  <p class="popup group/row max-w-[44ch] border-line-strong text-xl shadow-pop bg-[color-mix(in_oklab,var(--color-accent),var(--color-ink)_9%)]">A text about dark: colours and white-space</p>,
+  <p class={\`p-\${isOpen} \${kind}-x flex\`} title="flx rounded shadow" id={kind === "none" ? "flx" : "b"} />,
+  <p class={kind === "none" ? "flex" : "grid"} />,
+];
+`,
+
   // Bugs.
   "src/lib/bugs.ts": `export const anything = (value: any) => value as unknown; // want @typescript-eslint/no-explicit-any any
 
@@ -239,6 +302,7 @@ const rules = [
   "jsx-a11y-x/alt-text",
   "jsx-a11y-x/click-events-have-key-events",
   "jsx-a11y-x/label-has-associated-control",
+  "local/classes",
   "no-restricted-globals",
   "no-restricted-imports",
   "no-restricted-syntax",
@@ -252,9 +316,11 @@ let results: ESLint.LintResult[];
 beforeAll(async () => {
   project = await realpath(await mkdtemp(path.join(tmpdir(), "eslint-")));
   const web = import.meta.dirname;
-  for (const name of ["eslint.config.js", "eslint.resolver.js", "tsconfig.json", "package.json"]) {
+  for (const name of ["eslint.config.js", "eslint.classes.js", "eslint.resolver.js", "tsconfig.json", "package.json"]) {
     await cp(path.join(web, name), path.join(project, name));
   }
+  await mkdir(path.join(project, "src"));
+  await cp(path.join(web, "src/styles.css"), path.join(project, "src/styles.css"));
   // A project may add an alias, which the layer rules have to follow.
   const tsconfig = path.join(project, "tsconfig.json");
   const options = '"compilerOptions": {';
