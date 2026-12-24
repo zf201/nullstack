@@ -22,7 +22,7 @@ func newClient(t *testing.T) (*testkit.APIClient, *pgxpool.Pool) {
 	t.Helper()
 	s, pool := newService(t)
 	mux := http.NewServeMux()
-	customers.RegisterHTTP(httpx.NewAPI(mux, "test", testkit.Authenticator{}, slog.New(slog.DiscardHandler)), s)
+	customers.RegisterHTTP(httpx.NewAPI(mux, "test", nil, testkit.Authenticator{}, slog.New(slog.DiscardHandler)), s)
 	return testkit.Client(t, mux).As(&httpx.User{ID: uuid.New(), Email: "ana@example.com"}), pool
 }
 
@@ -104,7 +104,7 @@ func TestHTTPRefusals(t *testing.T) {
 
 // The web client's types come from this document.
 func TestDocument(t *testing.T) {
-	api := httpx.NewAPI(http.NewServeMux(), "test", testkit.Authenticator{}, slog.New(slog.DiscardHandler))
+	api := httpx.NewAPI(http.NewServeMux(), "test", nil, testkit.Authenticator{}, slog.New(slog.DiscardHandler))
 	customers.RegisterHTTP(api, customers.NewService(nil, ignore))
 	encoded, err := api.OpenAPI()
 	if err != nil {

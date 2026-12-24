@@ -3,7 +3,9 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"net/mail"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -16,6 +18,9 @@ type Config struct {
 	SMTPURL     string
 	MailFrom    string
 	Port        int
+	// AllowedOrigins are the other sites that may call the API from a browser, in
+	// the form in which browsers send them.
+	AllowedOrigins []string
 }
 
 // Load reads and checks the settings. It reports all problems at once, and never
@@ -67,8 +72,43 @@ func Load(getenv func(string) string) (Config, error) {
 		c.Port = port
 	}
 
+	if v := strings.TrimSpace(getenv("ALLOWED_ORIGINS")); v != "" {
+		for i, entry := range strings.Split(v, ",") {
+			origin, ok := parseOrigin(entry)
+			switch {
+			case !ok:
+				problem(fmt.Sprintf("ALLOWED_ORIGINS: entry %d must be one exact origin, such as https://app.example.com, with no path and no *", i+1))
+			case c.Env == "production" && !strings.HasPrefix(origin, "https://"):
+				problem(fmt.Sprintf("ALLOWED_ORIGINS: entry %d must start with https:// in production", i+1))
+			}
+			c.AllowedOrigins = append(c.AllowedOrigins, origin)
+		}
+	}
+
 	if len(problems) > 0 {
 		return Config{}, errors.Join(problems...)
 	}
 	return c, nil
+}
+
+// originPattern holds a scheme, a host name or IPv6 address, and maybe a port.
+// Browsers send international names in their ASCII form, so only that can match.
+var originPattern = regexp.MustCompile(`^(https?)://([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::([1-9][0-9]{0,4}))?$`)
+
+// parseOrigin returns the origin in the form in which browsers send it: in lower
+// case, and without the port if it is the usual one.
+func parseOrigin(s string) (string, bool) {
+	m := originPattern.FindStringSubmatch(strings.ToLower(strings.TrimSpace(s)))
+	if m == nil {
+		return "", false
+	}
+	scheme, host, port := m[1], m[2], m[3]
+	if n, _ := strconv.Atoi(port); n > 65535 {
+		return "", false
+	}
+	origin := scheme + "://" + host
+	if port != "" && port != map[string]string{"http": "80", "https": "443"}[scheme] {
+		origin += ":" + port
+	}
+	return origin, true
 }

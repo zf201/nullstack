@@ -61,3 +61,25 @@ const (
 	// PageSize is how many entries a list returns at a time.
 	PageSize = 50
 )
+
+// Other addresses from which the web app may load, besides its own, such as
+// "https://cdn.example.com". Browsers block everything else.
+var (
+	ExtraScriptSources  []string
+	ExtraStyleSources   []string
+	ExtraFontSources    []string
+	ExtraImageSources   []string
+	ExtraConnectSources []string // for fetch and WebSocket
+)
+
+// Browser protections
+const (
+	// HSTSMaxAge is how long browsers remember to use only https for this host, in
+	// production. It cannot be taken back sooner, so a host must keep https.
+	HSTSMaxAge = 365 * 24 * time.Hour
+	// CORSAllowedHeaders are the request headers that sites in ALLOWED_ORIGINS may
+	// send, besides those that browsers always allow.
+	CORSAllowedHeaders = "Content-Type"
+	// CORSMaxAge is how long browsers may remember what such a site may do.
+	CORSMaxAge = 10 * time.Minute
+)

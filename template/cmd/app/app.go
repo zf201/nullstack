@@ -39,9 +39,9 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, l *slog.L
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
-	api := httpx.NewAPI(mux, version, authenticator(cfg.Env), l)
+	api := httpx.NewAPI(mux, version, cfg.AllowedOrigins, authenticator(cfg.Env), l)
 	customers.RegisterHTTP(api, customerService)
-	return mux, jobClient, nil
+	return httpx.SecurityHeaders(cfg.Env == "production", mux), jobClient, nil
 }
 
 // serve writes the log to stdout, and also mail if there is no mail server.

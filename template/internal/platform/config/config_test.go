@@ -1,6 +1,8 @@
 package config
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -39,7 +41,7 @@ func TestLoadDefaults(t *testing.T) {
 		MailFrom:    "app@example.com",
 		Port:        8080,
 	}
-	if c != want {
+	if !reflect.DeepEqual(c, want) {
 		t.Errorf("Load = %+v, want %+v", c, want)
 	}
 }
@@ -83,6 +85,49 @@ func TestLoadRejectsBadEnvAndPort(t *testing.T) {
 		_, err := Load(valid(map[string]string{"ENV": env, "PORT": "70000"}))
 		wantError(t, err, "ENV must be development, test or production")
 		wantError(t, err, "PORT")
+	}
+}
+
+func TestLoadAllowedOrigins(t *testing.T) {
+	for value, want := range map[string][]string{
+		"":                        nil,
+		"  ":                      nil,
+		"https://app.example.com": {"https://app.example.com"},
+		" https://App.Example.com , HTTPS://b.example.com:8443": {"https://app.example.com", "https://b.example.com:8443"},
+		"http://localhost:5173,http://[::1]:5173":               {"http://localhost:5173", "http://[::1]:5173"},
+		// Browsers leave the usual port out.
+		"https://a.example.com:443,http://b.example.com:80,http://c.example.com:443": {"https://a.example.com", "http://b.example.com", "http://c.example.com:443"},
+	} {
+		c, err := Load(valid(map[string]string{"ALLOWED_ORIGINS": value}))
+		if err != nil || !slices.Equal(c.AllowedOrigins, want) {
+			t.Errorf("%q = %q, %v; want %q", value, c.AllowedOrigins, err, want)
+		}
+	}
+}
+
+func TestLoadRejectsInexactOrigins(t *testing.T) {
+	for _, origin := range []string{
+		"*", "null", "https://*", "https://*.example.com", "app.example.com", "//app.example.com", "ftp://app.example.com",
+		"https://", "https://app.example.com/", "https://app.example.com/path", "https://app.example.com?q", "https://app.example.com#",
+		"https://user@app.example.com", "https://app.example.com:", "https://app.example.com:0", "https://app.example.com:0443",
+		"https://app.example.com:65536", "https://app.example.com https://b.example.com", "https://žan.example.com",
+	} {
+		_, err := Load(valid(map[string]string{"ALLOWED_ORIGINS": "https://good.example.com," + origin, "PORT": "x"}))
+		wantError(t, err, "ALLOWED_ORIGINS: entry 2 must be")
+		wantError(t, err, "PORT") // listed with the others
+		if err != nil && strings.Contains(err.Error(), "good.example.com") {
+			t.Errorf("error shows the value: %v", err)
+		}
+	}
+	_, err := Load(valid(map[string]string{"ALLOWED_ORIGINS": "https://good.example.com,"}))
+	wantError(t, err, "ALLOWED_ORIGINS: entry 2 must be")
+}
+
+func TestLoadAllowsHTTPOriginsOnlyOutsideProduction(t *testing.T) {
+	_, err := Load(valid(map[string]string{"ENV": "production", "ALLOWED_ORIGINS": "https://a.example.com,http://b.example.com"}))
+	wantError(t, err, "ALLOWED_ORIGINS: entry 2 must start with https:// in production")
+	if _, err := Load(valid(map[string]string{"ENV": "test", "ALLOWED_ORIGINS": "http://b.example.com"})); err != nil {
+		t.Errorf("http outside production: %v", err)
 	}
 }
 

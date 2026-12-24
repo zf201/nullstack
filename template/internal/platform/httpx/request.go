@@ -46,7 +46,12 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	}()
 	defer recoverPanic(answer, l)
 
-	if err := a.crossSite.Check(r); err != nil {
+	allowed := a.cors.allow(w.Header(), r)
+	if allowed && isPreflight(r) {
+		answerPreflight(answer)
+		return
+	}
+	if err := a.crossSite.Check(r); err != nil && !allowed {
 		p := newProblem(http.StatusForbidden, "Cross-site request refused")
 		p.Code = "cross_site"
 		writeProblem(answer, p)

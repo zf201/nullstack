@@ -35,9 +35,14 @@ type thingOutput struct{ Body thing }
 
 // newAPI returns an API, the handler that serves it, and what it logs.
 func newAPI(auth httpx.Authenticator) (*httpx.API, http.Handler, *bytes.Buffer) {
+	return newAPIAllowing(nil, auth)
+}
+
+// newAPIAllowing also lets browsers call the API from sites on origins.
+func newAPIAllowing(origins []string, auth httpx.Authenticator) (*httpx.API, http.Handler, *bytes.Buffer) {
 	var logged bytes.Buffer
 	mux := http.NewServeMux()
-	return httpx.NewAPI(mux, "v1", auth, log.New(&logged)), mux, &logged
+	return httpx.NewAPI(mux, "v1", origins, auth, log.New(&logged)), mux, &logged
 }
 
 func operation(method, path string) huma.Operation {

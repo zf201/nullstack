@@ -53,6 +53,54 @@ func TestHandlerAnswersHealth(t *testing.T) {
 	}
 }
 
+func TestSecurityHeaders(t *testing.T) {
+	pool := testkit.Database(t)
+	for env, hsts := range map[string]string{"production": "max-age=31536000", "development": "", "test": ""} {
+		client := testkit.Client(t, newTestApp(t, env, pool))
+		for _, c := range []struct {
+			method, path string
+			status       int
+		}{
+			{"GET", "/health", http.StatusOK},
+			{"GET", "/nope", http.StatusNotFound},
+			{"GET", "/api/nope", http.StatusNotFound},
+			{"GET", "/api//nope", http.StatusTemporaryRedirect},
+			{"POST", "/health", http.StatusMethodNotAllowed},
+		} {
+			header := client.Do(c.method, c.path, nil).Want(c.status).Header
+			if got := header.Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self';") {
+				t.Errorf("%s %s %s: policy = %q", env, c.method, c.path, got)
+			}
+			for name, want := range map[string]string{
+				"X-Content-Type-Options":    "nosniff",
+				"Referrer-Policy":           "strict-origin-when-cross-origin",
+				"Strict-Transport-Security": hsts,
+			} {
+				if got := header.Get(name); got != want {
+					t.Errorf("%s %s %s: %s = %q, want %q", env, c.method, c.path, name, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestAllowedOriginsReachTheAPI(t *testing.T) {
+	cfg := config.Config{Env: "test", MailFrom: "app@example.com", AllowedOrigins: []string{"https://app.example.com"}}
+	h, _, err := newApp(cfg, testkit.Database(t), mail.NewConsole(io.Discard), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"/api/customers": "https://app.example.com", "/health": ""} {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Origin", "https://app.example.com")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != want {
+			t.Errorf("%s: allowed origin = %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestHandlerServesCustomers(t *testing.T) {
 	h := newTestApp(t, "development", testkit.Database(t))
 	client := testkit.Client(t, h)

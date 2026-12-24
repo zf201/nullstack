@@ -24,6 +24,7 @@ type API struct {
 	routes     *http.ServeMux
 	auth       Authenticator
 	crossSite  *http.CrossOriginProtection
+	cors       cors
 	log        *slog.Logger
 	operations []OperationInfo
 }
@@ -36,8 +37,9 @@ type OperationInfo struct {
 	Access Access
 }
 
-// NewAPI answers everything under /api/ on mux.
-func NewAPI(mux *http.ServeMux, version string, auth Authenticator, l *slog.Logger) *API {
+// NewAPI answers everything under /api/ on mux. Browsers may also call it from
+// sites on allowedOrigins, which must look as config.Load returns them.
+func NewAPI(mux *http.ServeMux, version string, allowedOrigins []string, auth Authenticator, l *slog.Logger) *API {
 	config := huma.DefaultConfig("API", version)
 	config.OpenAPIPath, config.DocsPath, config.SchemasPath = "", "", ""
 	config.CreateHooks = nil // the default one adds $schema and Link to answers
@@ -50,6 +52,7 @@ func NewAPI(mux *http.ServeMux, version string, auth Authenticator, l *slog.Logg
 		routes:    routes,
 		auth:      auth,
 		crossSite: http.NewCrossOriginProtection(),
+		cors:      cors{allowedOrigins},
 		log:       l,
 	}
 	mux.HandleFunc(prefix, a.serve)
