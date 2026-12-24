@@ -9,7 +9,7 @@ const invalid = {
     { field: "email", message: "is not an email address" },
     { field: "email", message: "is too long" },
     { field: "nickname", message: "is taken" },
-    { field: "", message: "expected object" },
+    { field: "", message: "must be an object" },
   ],
 };
 
@@ -32,12 +32,12 @@ describe("messageFor", () => {
   });
 
   test("includes the errors of fields that are not shown elsewhere", () => {
-    expect(messageFor(invalid, ["email"])).toBe("Validation failed: nickname is taken; expected object");
+    expect(messageFor(invalid, ["email"])).toBe("Validation failed: nickname is taken; must be an object");
     expect(messageFor({ ...invalid, errors: [invalid.errors[0]] })).toBe("Validation failed: email is not an email address");
   });
 
   test("leaves out errors that are shown at their field, and is then empty if there is no other", () => {
-    expect(messageFor(invalid, ["email", "nickname"])).toBe("Validation failed: expected object");
+    expect(messageFor(invalid, ["email", "nickname"])).toBe("Validation failed: must be an object");
     expect(messageFor({ ...invalid, errors: invalid.errors.slice(0, 3) }, ["email", "nickname"])).toBe("");
   });
 

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -116,10 +115,6 @@ func problemWith(status int, message string, details []error) *Problem {
 	return p
 }
 
-// missing finds the name of a missing field in Huma's message. The location is
-// then only the object that lacks it.
-var missing = regexp.MustCompile(`^expected (?:required )?property (\S+) to be present`)
-
 // fieldError reports false for an error that is not meant for the caller. It
 // leaves out the value, which Huma would send back.
 func fieldError(err error) (FieldError, bool) {
@@ -131,13 +126,14 @@ func fieldError(err error) (FieldError, bool) {
 		return FieldError{}, false
 	}
 	detail := detailer.ErrorDetail()
-	location := detail.Location
-	if m := missing.FindStringSubmatch(detail.Message); m != nil {
-		location += "." + m[1]
+	location, message := detail.Location, replaceFixed(detail.Message)
+	if name, text, ok := replaceMissing(message); ok {
+		// The location is only the object that lacks the field.
+		location, message = location+"."+name, text
 	}
 	// The location starts with where the field is: body, path, query or header.
 	_, field, _ := strings.Cut(location, ".")
-	return FieldError{Field: field, Message: detail.Message}, true
+	return FieldError{Field: field, Message: message}, true
 }
 
 // expected returns the answer for an error that a handler returned on purpose,

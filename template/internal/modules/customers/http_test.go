@@ -96,6 +96,15 @@ func TestHTTPRefusals(t *testing.T) {
 		wantField(t, client.Post("/api/customers", body{"name": c.name, "email": c.email}).Problem(422), c.field)
 	}
 
+	for want, in := range map[string]body{
+		"must not be empty": {"name": "", "email": email},
+		"is required":       {"email": email},
+	} {
+		if p := client.Post("/api/customers", in).Problem(422); len(p.Errors) != 1 || p.Errors[0].Message != want {
+			t.Errorf("%v: %+v, want %q", in, p, want)
+		}
+	}
+
 	client.Post("/api/customers", body{"name": "Ana", "email": email}).Want(201)
 	if p := client.Post("/api/customers", body{"name": "Other", "email": strings.ToUpper(email)}).Problem(409); p.Code != "email_taken" {
 		t.Errorf("duplicate email: %+v", p)

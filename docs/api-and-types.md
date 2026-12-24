@@ -100,6 +100,8 @@ Every failed call has the same form, `Problem`:
 {"status":422,"title":"Validation failed","code":"invalid","errors":[{"field":"name","message":"must not be blank"}]}
 ```
 
+What a tag refuses gets a text such as `must have at least 3 characters`, `must be an email address, such as ana@example.com` or `is required`. All of these texts are in `internal/platform/httpx/messages.go`. For a `pattern`, say what fits with `patternDescription:"three capital letters"`, which gives `must be three capital letters`; without it the text is only `has the wrong format`.
+
 In a service, return one of these from `internal/platform/apperr`:
 
 | In Go | Answer |

@@ -76,11 +76,11 @@ test("shows errors of fields it does not have as the general message", async () 
   serve(() =>
     problem(422, "invalid", "Validation failed", [
       { field: "nickname", message: "is taken" },
-      { field: "", message: "expected object" },
+      { field: "", message: "must be an object" },
     ]),
   );
   await submit();
-  expect((await screen.findByRole("alert")).textContent).toBe("Validation failed: nickname is taken; expected object");
+  expect((await screen.findByRole("alert")).textContent).toBe("Validation failed: nickname is taken; must be an object");
   expectValuesKept();
 });
 
