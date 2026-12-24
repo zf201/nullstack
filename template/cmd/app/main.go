@@ -7,13 +7,19 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const usage = "usage: app <command>\n\ncommands:\n  serve   run the web server"
+const usage = `usage: app <command>
+
+commands:
+  serve              run the web server
+  migrate            apply the pending database migrations
+  migrate --status   list the pending database migrations`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -23,11 +29,19 @@ func main() {
 
 // run executes one subcommand and returns the exit code.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 || args[0] != "serve" {
+	var err error
+	switch {
+	case slices.Equal(args, []string{"serve"}):
+		err = serve(ctx, stdout)
+	case slices.Equal(args, []string{"migrate"}):
+		err = migrate(ctx, stdout, stderr)
+	case slices.Equal(args, []string{"migrate", "--status"}):
+		err = migrationStatus(ctx, stdout)
+	default:
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	if err := serve(ctx, stdout); err != nil {
+	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"example.com/app/internal/platform/config"
+	"example.com/app/internal/platform/testkit"
 )
 
 func TestHandlerAnswersHealth(t *testing.T) {
@@ -33,7 +34,7 @@ func TestHandlerAnswersHealth(t *testing.T) {
 }
 
 func TestRunRejectsUnknownCommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"migrate", "--nope"}} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), args, &bytes.Buffer{}, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "serve") {
@@ -51,16 +52,7 @@ func TestRunServeExitsZeroWhenCancelled(t *testing.T) {
 	_, port, _ := net.SplitHostPort(addr)
 	l.Close()
 
-	t.Chdir(t.TempDir()) // keeps a developer's .env out of the test
-	for name, value := range map[string]string{
-		"ENV":          "test",
-		"PORT":         port,
-		"DATABASE_URL": "postgres://app:app@127.0.0.1:55432/app",
-		"BASE_URL":     "http://" + addr,
-		"MAIL_FROM":    "app@example.com",
-	} {
-		t.Setenv(name, value)
-	}
+	setEnv(t, "PORT", port)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -86,6 +78,57 @@ func TestRunServeExitsZeroWhenCancelled(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("serve did not stop")
+	}
+}
+
+func TestRunMigrate(t *testing.T) {
+	url := testkit.EmptyDatabase(t)
+	setEnv(t, "DATABASE_URL", url)
+	command := func(args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := run(context.Background(), args, &stdout, &stderr); code != 0 {
+			t.Fatalf("run(%q) = %d, %q; want 0", args, code, stderr.String())
+		}
+		return stdout.String()
+	}
+
+	pending := command("migrate", "--status")
+	if !strings.HasPrefix(pending, "00001_base.sql\nriver 001\n") {
+		t.Errorf("status = %q, want one pending name per line", pending)
+	}
+	if applied := command("migrate"); applied != pending {
+		t.Errorf("migrate printed %q, want %q", applied, pending)
+	}
+	if out := command("migrate"); out != "nothing to apply\n" {
+		t.Errorf("second migrate printed %q", out)
+	}
+	if out := command("migrate", "--status"); out != "" {
+		t.Errorf("status after migrate = %q, want nothing", out)
+	}
+}
+
+func TestRunMigrateExitsOneWhenItFails(t *testing.T) {
+	setEnv(t, "DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/app?sslmode=disable")
+	var stderr bytes.Buffer
+	code := run(context.Background(), []string{"migrate"}, io.Discard, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "cannot reach the database") || strings.Contains(stderr.String(), "s3cret") {
+		t.Errorf("run = %d, %q; want 1 and the reason without the password", code, stderr.String())
+	}
+}
+
+// setEnv gives the app valid settings, apart from a developer's .env.
+func setEnv(t *testing.T, name, value string) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	for k, v := range map[string]string{
+		"ENV":          "test",
+		"DATABASE_URL": "postgres://app:app@127.0.0.1:55432/app",
+		"BASE_URL":     "http://127.0.0.1:8080",
+		"MAIL_FROM":    "app@example.com",
+		name:           value,
+	} {
+		t.Setenv(k, v)
 	}
 }
 

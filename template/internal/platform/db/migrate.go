@@ -1,0 +1,162 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"path"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivermigrate"
+
+	appdb "example.com/app/db"
+)
+
+// migrationLock is the advisory lock that lets one process migrate at a time.
+const migrationLock int64 = 0x6d696772617465 // "migrate"
+
+// Migrate applies the app's migrations and then River's, and returns the names of
+// those it applied, also when a later one fails.
+func Migrate(ctx context.Context, url string, l *slog.Logger) (applied []string, err error) {
+	return migrate(ctx, url, appdb.Migrations, l)
+}
+
+func migrate(ctx context.Context, url string, fsys fs.FS, l *slog.Logger) ([]string, error) {
+	if err := refuseNoTransaction(fsys); err != nil {
+		return nil, err
+	}
+	pool, err := Open(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	unlock, err := lock(ctx, pool)
+	if err != nil {
+		return nil, fmt.Errorf("waiting for another migration: %w", err)
+	}
+	defer unlock()
+
+	applied, err := migrateApp(ctx, pool, fsys, l)
+	if err != nil {
+		return applied, err
+	}
+	river, err := migrateRiver(ctx, pool, l, nil)
+	return append(applied, river...), err
+}
+
+// Pending returns the names of the migrations that Migrate would apply.
+func Pending(ctx context.Context, url string) ([]string, error) {
+	pool, err := Open(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer sqlDB.Close()
+	provider, err := newProvider(sqlDB, appdb.Migrations, slog.New(slog.DiscardHandler))
+	if err != nil {
+		return nil, err
+	}
+	statuses, err := provider.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var pending []string
+	for _, s := range statuses {
+		if s.State == goose.StatePending {
+			pending = append(pending, path.Base(s.Source.Path))
+		}
+	}
+	river, err := migrateRiver(ctx, pool, slog.New(slog.DiscardHandler), &rivermigrate.MigrateOpts{DryRun: true})
+	return append(pending, river...), err
+}
+
+// refuseNoTransaction keeps every migration all-or-nothing: goose runs a file
+// outside a transaction when it carries this annotation.
+func refuseNoTransaction(fsys fs.FS) error {
+	names, err := fs.Glob(fsys, "*.sql")
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		content, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return err
+		}
+		for line := range strings.Lines(string(content)) {
+			// Read the annotation the way goose does, in any letter case.
+			comment, found := strings.CutPrefix(strings.TrimSpace(line), "--")
+			annotation := strings.TrimSpace(strings.Replace(strings.ReplaceAll(comment, "--", ""), "+goose", "", 1))
+			if found && strings.Contains(comment, "+goose") && strings.EqualFold(annotation, "NO TRANSACTION") {
+				return fmt.Errorf("migration %s: NO TRANSACTION is not allowed, a failed migration must leave nothing behind", name)
+			}
+		}
+	}
+	return nil
+}
+
+// lock takes a session lock on a connection of its own. Closing that connection
+// is what releases the lock, so it cannot go back to the pool.
+func lock(ctx context.Context, pool *pgxpool.Pool) (unlock func(), err error) {
+	pooled, err := pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	conn := pooled.Hijack()
+	unlock = func() { _ = conn.Close(context.WithoutCancel(ctx)) }
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLock); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+func newProvider(sqlDB *sql.DB, fsys fs.FS, l *slog.Logger) (*goose.Provider, error) {
+	return goose.NewProvider(goose.DialectPostgres, sqlDB, fsys,
+		goose.WithSlog(l), goose.WithDisableGlobalRegistry(true))
+}
+
+func migrateApp(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS, l *slog.Logger) ([]string, error) {
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer sqlDB.Close()
+	provider, err := newProvider(sqlDB, fsys, l)
+	if err != nil {
+		return nil, err
+	}
+	results, err := provider.Up(ctx)
+	var partial *goose.PartialError
+	if errors.As(err, &partial) {
+		results = partial.Applied
+		err = fmt.Errorf("migration %s: %w", path.Base(partial.Failed.Source.Path), partial.Err)
+	}
+	var applied []string
+	for _, r := range results {
+		applied = append(applied, path.Base(r.Source.Path))
+	}
+	return applied, err
+}
+
+// migrateRiver creates the job queue's tables. With opts.DryRun it only reports.
+func migrateRiver(ctx context.Context, pool *pgxpool.Pool, l *slog.Logger, opts *rivermigrate.MigrateOpts) ([]string, error) {
+	migrator, err := rivermigrate.New(riverpgxv5.New(pool), &rivermigrate.Config{Logger: l})
+	if err != nil {
+		return nil, err
+	}
+	result, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, opts)
+	if err != nil {
+		return nil, fmt.Errorf("river migration: %w", err)
+	}
+	var names []string
+	for _, v := range result.Versions {
+		names = append(names, fmt.Sprintf("river %03d", v.Version))
+	}
+	return names, nil
+}

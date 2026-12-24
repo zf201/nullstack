@@ -1,0 +1,4 @@
+-- +goose Up
+-- One ordered list for the whole app. IDs are uuid DEFAULT gen_random_uuid(), times are timestamptz.
+-- Every migration must work while the previous version of the app still runs on the new schema.
+-- There are no down migrations.

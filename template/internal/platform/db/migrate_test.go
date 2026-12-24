@@ -1,0 +1,193 @@
+package db_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"example.com/app/internal/platform/db"
+	"example.com/app/internal/platform/log"
+	"example.com/app/internal/platform/testkit"
+)
+
+var quiet = log.New(io.Discard)
+
+func files(contents ...string) fstest.MapFS {
+	fsys := fstest.MapFS{}
+	for i, content := range contents {
+		name := []string{"00001_first.sql", "00002_second.sql"}[i]
+		fsys[name] = &fstest.MapFile{Data: []byte(content)}
+	}
+	return fsys
+}
+
+func open(t *testing.T, url string) *pgxpool.Pool {
+	t.Helper()
+	pool, err := db.Open(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func tableExists(t *testing.T, pool *pgxpool.Pool, name string) bool {
+	t.Helper()
+	var exists bool
+	err := pool.QueryRow(context.Background(), "SELECT to_regclass($1) IS NOT NULL", name).Scan(&exists)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exists
+}
+
+func TestMigrateListsWhatIsPending(t *testing.T) {
+	ctx := context.Background()
+	url := testkit.EmptyDatabase(t)
+
+	pending, err := db.Pending(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) < 2 || pending[0] != "00001_base.sql" || pending[1] != "river 001" {
+		t.Fatalf("Pending = %q, want the app's files and then River's migrations", pending)
+	}
+
+	applied, err := db.Migrate(ctx, url, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(applied, pending) {
+		t.Errorf("Migrate applied %q, want %q", applied, pending)
+	}
+
+	if pending, err = db.Pending(ctx, url); err != nil || len(pending) != 0 {
+		t.Errorf("Pending after Migrate = %q, %v; want nothing", pending, err)
+	}
+	if applied, err = db.Migrate(ctx, url, quiet); err != nil || len(applied) != 0 {
+		t.Errorf("second Migrate = %q, %v; want nothing", applied, err)
+	}
+}
+
+func TestMigrateTwiceAtOnce(t *testing.T) {
+	ctx := context.Background()
+	url := testkit.EmptyDatabase(t)
+
+	var both sync.WaitGroup
+	for range 2 {
+		both.Go(func() {
+			if _, err := db.Migrate(ctx, url, quiet); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	both.Wait()
+
+	pool := open(t, url)
+	var versions, rows int
+	err := pool.QueryRow(ctx, "SELECT count(DISTINCT version_id), count(*) FROM goose_db_version").Scan(&versions, &rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if versions != rows {
+		t.Errorf("goose_db_version has %d rows for %d versions, want each once", rows, versions)
+	}
+	if !tableExists(t, pool, "river_job") {
+		t.Error("table river_job is missing")
+	}
+}
+
+// On an empty database goose's own retry can keep the two apart, so this one
+// makes them meet on a slow migration.
+func TestOnlyOneProcessMigratesAtATime(t *testing.T) {
+	ctx := context.Background()
+	url := testkit.EmptyDatabase(t)
+	first := "-- +goose Up\nCREATE TABLE first (id int);"
+	if _, err := db.MigrateFiles(ctx, url, files(first), quiet); err != nil {
+		t.Fatal(err)
+	}
+	fsys := files(first, "-- +goose Up\nSELECT pg_sleep(0.3);\nCREATE TABLE second (id int);")
+
+	var both sync.WaitGroup
+	for range 2 {
+		both.Go(func() {
+			if _, err := db.MigrateFiles(ctx, url, fsys, quiet); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	both.Wait()
+}
+
+func TestFailedMigrationLeavesNothing(t *testing.T) {
+	ctx := context.Background()
+	url := testkit.EmptyDatabase(t)
+	broken := files(
+		"-- +goose Up\nCREATE TABLE first (id int);",
+		"-- +goose Up\nCREATE TABLE second (id int);\nSELECT 1/0;",
+	)
+
+	applied, err := db.MigrateFiles(ctx, url, broken, quiet)
+	if err == nil || !strings.Contains(err.Error(), "00002_second.sql") {
+		t.Errorf("error = %v, want it to name 00002_second.sql", err)
+	}
+	if !slices.Equal(applied, []string{"00001_first.sql"}) {
+		t.Errorf("applied = %q, want the first file only", applied)
+	}
+	pool := open(t, url)
+	if !tableExists(t, pool, "first") {
+		t.Error("table of the first migration is gone")
+	}
+	if tableExists(t, pool, "second") {
+		t.Error("table of the failed migration stayed")
+	}
+
+	// A lock left behind would make this wait until the deadline.
+	again, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := db.MigrateFiles(again, url, files("-- +goose Up\nSELECT 1;"), quiet); err != nil {
+		t.Errorf("migrate after a failure: %v", err)
+	}
+}
+
+func TestMigrateRefusesNoTransaction(t *testing.T) {
+	url := testkit.EmptyDatabase(t)
+	fsys := files(
+		"-- +goose Up\nCREATE TABLE first (id int);",
+		"-- +goose no transaction\n-- +goose Up\nCREATE TABLE second (id int);",
+	)
+
+	_, err := db.MigrateFiles(context.Background(), url, fsys, quiet)
+	if err == nil || !strings.Contains(err.Error(), "00002_second.sql") || !strings.Contains(err.Error(), "NO TRANSACTION") {
+		t.Errorf("error = %v, want a refusal that names the file", err)
+	}
+	if tableExists(t, open(t, url), "first") {
+		t.Error("a migration was applied before the refusal")
+	}
+}
+
+func TestMigrateStopsWaitingForTheLock(t *testing.T) {
+	url := testkit.EmptyDatabase(t)
+	holder, err := open(t, url).Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Release()
+	if _, err := holder.Exec(context.Background(), "SELECT pg_advisory_lock($1)", db.MigrationLock); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := db.Migrate(ctx, url, quiet); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Migrate = %v, want it to give up with the context", err)
+	}
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 
 	"example.com/app/internal/platform/config"
+	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/httpx"
 	"example.com/app/internal/platform/log"
 )
@@ -21,16 +23,51 @@ func newHandler(version string) http.Handler {
 }
 
 func serve(ctx context.Context, logOutput io.Writer) error {
-	dotEnv, err := config.ReadDotEnv(".env")
-	if err != nil {
-		return err
-	}
-	cfg, err := config.Load(withFallback(dotEnv))
+	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port))
 	return httpx.Serve(ctx, addr, newHandler(version), log.New(logOutput))
+}
+
+// migrate prints what it applied to stdout, and logs to stderr.
+func migrate(ctx context.Context, stdout, stderr io.Writer) error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	applied, err := db.Migrate(ctx, cfg.DatabaseURL, log.New(stderr))
+	printLines(stdout, applied)
+	if err == nil && len(applied) == 0 {
+		fmt.Fprintln(stdout, "nothing to apply")
+	}
+	return err
+}
+
+func migrationStatus(ctx context.Context, stdout io.Writer) error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	pending, err := db.Pending(ctx, cfg.DatabaseURL)
+	printLines(stdout, pending)
+	return err
+}
+
+func printLines(w io.Writer, lines []string) {
+	for _, line := range lines {
+		fmt.Fprintln(w, line)
+	}
+}
+
+// loadConfig reads the settings from the environment and the .env file.
+func loadConfig() (config.Config, error) {
+	dotEnv, err := config.ReadDotEnv(".env")
+	if err != nil {
+		return config.Config{}, err
+	}
+	return config.Load(withFallback(dotEnv))
 }
 
 // withFallback reads the environment first, and fallback only for unset names.
