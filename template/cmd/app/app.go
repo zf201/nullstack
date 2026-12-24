@@ -26,8 +26,8 @@ import (
 )
 
 // newApp connects the modules, and serves files as the web app. It returns every
-// route, so tests can call the app
-// without a port, and the jobs, which the caller may start.
+// route, so tests can call the app without a port, and the jobs, which the caller
+// may start.
 func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, files fs.FS, l *slog.Logger) (http.Handler, *jobs.Client, error) {
 	// Services save jobs, and jobs call services. So the client is made first,
 	// with a registry that is still empty, then the services, and last the

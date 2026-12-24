@@ -2,8 +2,10 @@ import { useLocation } from "preact-iso";
 import { useCallback } from "preact/hooks";
 import { CustomerForm } from "../features/customers/CustomerForm";
 import { CustomerList } from "../features/customers/CustomerList";
+import { useTitle } from "../lib/title";
 
 export function CustomersPage() {
+  useTitle("Customers");
   const { path, query, route } = useLocation();
   const search = useCallback(
     // Replaces the address, so that Back does not go through every search.

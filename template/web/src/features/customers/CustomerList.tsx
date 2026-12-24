@@ -4,7 +4,7 @@ import type { Customer } from "../../api";
 import { listCustomersInfiniteOptions } from "../../api/@tanstack/preact-query.gen";
 import { messageFor } from "../../lib/problem";
 
-const searchDelay = 300; // milliseconds without typing
+export const searchDelay = 300; // milliseconds without typing
 
 type Props = {
   search: string;
@@ -23,18 +23,16 @@ export function CustomerList({ search, onSearch }: Props) {
     placeholderData: (previous) => previous,
   });
   const customers = list.data?.pages.flatMap((page) => page.items) ?? [];
-  // Until a new search is answered, the rows of the one before stay. But having
-  // had none says nothing about the new one.
+  // Until a new search is answered, the rows of the one before stay.
   const isEmpty = customers.length === 0;
   const isWaiting = list.isPending || list.isPlaceholderData;
 
   return (
     <section class="space-y-4">
-      <SearchInput value={search} onChange={onSearch} />
-      {isEmpty && isWaiting && <p role="status">Loading…</p>}
+      <SearchInput value={search} onChange={onSearch} isLoading={isWaiting} />
       {isEmpty && list.isSuccess && !isWaiting && <p>{search ? `No customers match “${search}”.` : "No customers yet."}</p>}
       {!isEmpty && (
-        <ul class="divide-y divide-gray-200 border-y border-gray-200">
+        <ul aria-busy={isWaiting} class="divide-y divide-gray-200 border-y border-gray-200">
           {customers.map((customer) => (
             <CustomerRow key={customer.id} customer={customer} />
           ))}
@@ -45,8 +43,10 @@ export function CustomerList({ search, onSearch }: Props) {
           <p class="text-red-700">{messageFor(list.error)}</p>
           <button
             type="button"
-            disabled={list.isFetching}
-            onClick={() => void (list.isFetchNextPageError ? list.fetchNextPage() : list.refetch())}
+            aria-disabled={list.isFetching}
+            onClick={() => {
+              if (!list.isFetching) void (list.isFetchNextPageError ? list.fetchNextPage() : list.refetch());
+            }}
             class={buttonClass}
           >
             Try again
@@ -55,7 +55,14 @@ export function CustomerList({ search, onSearch }: Props) {
       )}
       {list.hasNextPage && !list.isError && (
         // Not while the list is refreshed, which loading more would cut short.
-        <button type="button" disabled={list.isFetching} onClick={() => void list.fetchNextPage()} class={buttonClass}>
+        <button
+          type="button"
+          aria-disabled={list.isFetching}
+          onClick={() => {
+            if (!list.isFetching) void list.fetchNextPage();
+          }}
+          class={buttonClass}
+        >
           Load more
         </button>
       )}
@@ -63,7 +70,8 @@ export function CustomerList({ search, onSearch }: Props) {
   );
 }
 
-const buttonClass = "rounded border border-gray-400 px-4 py-2 disabled:opacity-50";
+// With aria-disabled, because disabled would drop the keyboard focus.
+const buttonClass = "rounded border border-gray-400 px-4 py-2 aria-disabled:opacity-50";
 
 function CustomerRow({ customer }: { customer: Customer }) {
   return (
@@ -79,7 +87,9 @@ function CustomerRow({ customer }: { customer: Customer }) {
 
 const localTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-function SearchInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+type SearchInputProps = { value: string; onChange: (value: string) => void; isLoading: boolean };
+
+function SearchInput({ value, onChange, isLoading }: SearchInputProps) {
   const id = useId();
   const [text, setText] = useState(value);
   // The value that this input knows of. Another one comes from outside, such as
@@ -104,9 +114,12 @@ function SearchInput({ value, onChange }: { value: string; onChange: (value: str
 
   return (
     <div>
-      <label for={id} class="block text-sm font-medium">
-        Search
-      </label>
+      <div class="flex justify-between text-sm">
+        <label for={id} class="font-medium">
+          Search
+        </label>
+        <p role="status">{isLoading && "Loading…"}</p>
+      </div>
       <input
         id={id}
         type="search"

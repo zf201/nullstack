@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/preact-query";
 import type { InputHTMLAttributes, SubmitEventHandler } from "preact";
-import { useId, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 import type { NewCustomer } from "../../api";
 import { createCustomerMutation, listCustomersInfiniteQueryKey } from "../../api/@tanstack/preact-query.gen";
 import { fieldErrors, messageFor } from "../../lib/problem";
@@ -13,8 +13,9 @@ export function CustomerForm() {
   const sending = useRef(false); // known at once, unlike isPending
   const create = useMutation({
     ...createCustomerMutation(),
-    onSuccess: () => {
-      setValues(empty);
+    onSuccess: (_, { body: sent }) => {
+      // The fields stay open while sending, so keep what was typed since.
+      setValues((current) => (current.name === sent.name && current.email === sent.email ? empty : current));
       void queryClient.invalidateQueries({ queryKey: listCustomersInfiniteQueryKey() });
     },
     onSettled: () => {
@@ -24,29 +25,38 @@ export function CustomerForm() {
   const errors = fieldErrors(create.error);
   const message = create.isError ? messageFor(create.error, Object.keys(empty)) : "";
 
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    form.current?.querySelector<HTMLInputElement>("[aria-invalid=true]")?.focus();
+  }, [create.error]);
+
   const submit: SubmitEventHandler<HTMLFormElement> = (event) => {
     event.preventDefault();
     if (sending.current) return;
     sending.current = true;
-    create.mutate({ body: values });
+    // From the form, because values may lack what was filled in just before.
+    const data = new FormData(event.currentTarget);
+    create.mutate({ body: { name: String(data.get("name")), email: String(data.get("email")) } });
   };
 
   return (
-    <form onSubmit={submit} class="space-y-4 rounded border border-gray-300 p-4">
+    <form ref={form} onSubmit={submit} class="space-y-4 rounded border border-gray-300 p-4">
       <div class="grid gap-4 sm:grid-cols-2">
         <Field
           label="Name"
+          name="name"
           error={errors.name}
           value={values.name}
-          onInput={(event) => setValues({ ...values, name: event.currentTarget.value })}
+          onValue={(name) => setValues((current) => ({ ...current, name }))}
           maxLength={200}
         />
         <Field
           label="Email"
+          name="email"
           type="email"
           error={errors.email}
           value={values.email}
-          onInput={(event) => setValues({ ...values, email: event.currentTarget.value })}
+          onValue={(email) => setValues((current) => ({ ...current, email }))}
           maxLength={254}
         />
       </div>
@@ -55,16 +65,27 @@ export function CustomerForm() {
           {message}
         </p>
       )}
-      <button type="submit" disabled={create.isPending} class="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50">
-        Add customer
-      </button>
+      <div class="flex items-center gap-4">
+        {/* Not disabled while sending, because that would drop the keyboard focus. */}
+        <button type="submit" aria-disabled={create.isPending} class="rounded bg-blue-700 px-4 py-2 text-white aria-disabled:opacity-50">
+          Add customer
+        </button>
+        {/* Always there, because screen readers announce only what changes in it. */}
+        <p role="status" class="min-w-0 text-sm wrap-anywhere">
+          {create.isSuccess && `${create.data.name} was added.`}
+        </p>
+      </div>
     </form>
   );
 }
 
-type FieldProps = InputHTMLAttributes<HTMLInputElement> & { label: string; error: string | undefined };
+type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
+  label: string;
+  error: string | undefined;
+  onValue: (value: string) => void;
+};
 
-function Field({ label, error, ...input }: FieldProps) {
+function Field({ label, error, onValue, ...input }: FieldProps) {
   const id = useId();
   const errorId = `${id}-error`;
   return (
@@ -74,6 +95,7 @@ function Field({ label, error, ...input }: FieldProps) {
       </label>
       <input
         {...input}
+        onInput={(event) => onValue(event.currentTarget.value)}
         id={id}
         required
         autocomplete="off"

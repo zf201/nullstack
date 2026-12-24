@@ -17,12 +17,14 @@ test("leads from / to the customers", async () => {
   open("/");
   await screen.findByRole("heading", { name: "Customers" });
   expect(location.pathname).toBe("/customers");
+  expect(document.title).toBe("Customers");
 });
 
 test("says that a page does not exist", async () => {
   open("/nope");
   await screen.findByRole("heading", { name: "Page not found" });
   expect(screen.getByRole("link").getAttribute("href")).toBe("/customers");
+  expect(document.title).toBe("Page not found");
 });
 
 test("keeps the search in the address", async () => {
