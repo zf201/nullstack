@@ -100,13 +100,30 @@ func TestCreateCleansInput(t *testing.T) {
 	}
 }
 
-func TestCreateRefusesBlankName(t *testing.T) {
+// Jobs and imports call the service without HTTP, so it cannot rely on the
+// checks there.
+func TestCreateRefusesBadInput(t *testing.T) {
 	s, pool := newService(t)
-	_, err := s.Create(t.Context(), customers.NewCustomer{Name: "   ", Email: "ana@example.com"})
-	wantError(t, err, apperr.KindInvalid, "invalid", "name")
+	const domain = "@example.com"
+	for _, c := range []struct{ name, email, field string }{
+		{"   ", "ana" + domain, "name"},
+		{strings.Repeat("š", 201), "ana" + domain, "name"},
+		{"Ana", "", "email"},
+		{"Ana", "   ", "email"},
+		{"Ana", strings.Repeat("a", 243) + domain, "email"},
+		{"Ana", "ana", "email"},
+		{"Ana", "Ana <ana" + domain + ">", "email"},
+		{"Ana", "ana" + domain + ", boris" + domain, "email"},
+		{"Ana", "ana" + domain + "\r\nBcc: boris" + domain, "email"},
+	} {
+		_, err := s.Create(t.Context(), customers.NewCustomer{Name: c.name, Email: c.email})
+		wantError(t, err, apperr.KindInvalid, "invalid", c.field)
+	}
 	if n := count(t, pool); n != 0 {
 		t.Errorf("%d customers stored, want none", n)
 	}
+	// The longest values that are allowed.
+	create(t, s, " "+strings.Repeat("š", 200)+" ", strings.Repeat("a", 242)+domain)
 }
 
 func TestCreateDuplicateEmail(t *testing.T) {
@@ -252,7 +269,7 @@ func TestListPages(t *testing.T) {
 	}{
 		"empty":     {0, []int{0}},
 		"full page": {settings.PageSize, []int{settings.PageSize}},
-		"three":     {2*settings.PageSize + 20, []int{settings.PageSize, settings.PageSize, 20}},
+		"three":     {2*settings.PageSize + 1, []int{settings.PageSize, settings.PageSize, 1}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, pool := newService(t)

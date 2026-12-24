@@ -54,8 +54,9 @@ func (q *Queries) GetCustomer(ctx context.Context, id uuid.UUID) (Customer, erro
 const listCustomers = `-- name: ListCustomers :many
 SELECT id, name, email, created_at FROM customers
 WHERE (name ILIKE $1 OR email ILIKE $1)
-  AND ($2::timestamptz IS NULL
-    OR (created_at, id) < ($2::timestamptz, $3::uuid))
+  AND (created_at, id) < (
+    coalesce($2::timestamptz, 'infinity'),
+    coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'))
 ORDER BY created_at DESC, id DESC
 LIMIT $4
 `
@@ -67,7 +68,8 @@ type ListCustomersParams struct {
 	MaxRows        int32
 }
 
-// Without a position the list starts at the newest customer.
+// Without a position the list starts at the newest customer. An "IS NULL OR"
+// would say the same, but then Postgres reads every newer row to reach a page.
 func (q *Queries) ListCustomers(ctx context.Context, arg ListCustomersParams) ([]Customer, error) {
 	rows, err := q.db.Query(ctx, listCustomers,
 		arg.Pattern,

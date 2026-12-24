@@ -21,6 +21,7 @@ import (
 	"example.com/app/internal/platform/httpx"
 	"example.com/app/internal/platform/log"
 	"example.com/app/internal/platform/testkit"
+	"example.com/app/internal/settings"
 )
 
 type thing struct {
@@ -314,8 +315,9 @@ func TestBodyLimit(t *testing.T) {
 	httpx.Register(api, httpx.Public(), operation("POST", "/api/things"), echo)
 	client := testkit.Client(t, h)
 
-	client.Post("/api/things", thing{Name: strings.Repeat("a", 1_000_000)}).Want(http.StatusOK)
-	if p := client.Post("/api/things", thing{Name: strings.Repeat("a", 2_000_000)}).Problem(http.StatusRequestEntityTooLarge); p.Code != "too_large" {
+	longest := strings.Repeat("a", settings.MaxBodyBytes-len(`{"name":""}`))
+	client.Post("/api/things", thing{Name: longest}).Want(http.StatusOK)
+	if p := client.Post("/api/things", thing{Name: longest + "a"}).Problem(http.StatusRequestEntityTooLarge); p.Code != "too_large" {
 		t.Errorf("code = %q, want too_large", p.Code)
 	}
 }
@@ -326,7 +328,7 @@ func TestUploadLimit(t *testing.T) {
 	httpx.Register(api, httpx.Public(), operation("POST", "/api/things"),
 		func(context.Context, *upload) (*struct{}, error) { return nil, nil })
 
-	for size, want := range map[int]int{1000: http.StatusNoContent, 2_000_000: http.StatusRequestEntityTooLarge} {
+	for size, want := range map[int]int{settings.MaxBodyBytes / 2: http.StatusNoContent, settings.MaxBodyBytes: http.StatusRequestEntityTooLarge} {
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
 		file, err := form.CreateFormFile("filename", "a.txt")

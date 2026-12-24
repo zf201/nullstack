@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"net/mail"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -103,6 +105,12 @@ func (s *Service) List(ctx context.Context, search, after string) (Page, error) 
 
 const unreadable = "contains unreadable characters"
 
+// The limits in characters, the same as in NewCustomer and in the table.
+const (
+	maxName  = 200
+	maxEmail = 254
+)
+
 // clean returns the input as it is stored, or says what is wrong with it.
 func clean(in NewCustomer) (NewCustomer, error) {
 	// First, because ToLower hides invalid UTF-8.
@@ -114,10 +122,26 @@ func clean(in NewCustomer) (NewCustomer, error) {
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
-	if in.Name == "" {
+	switch {
+	case in.Name == "":
 		return in, apperr.Invalid("name", "must not be blank")
+	case utf8.RuneCountInString(in.Name) > maxName:
+		return in, apperr.Invalid("name", fmt.Sprintf("must not be longer than %d characters", maxName))
+	case in.Email == "":
+		return in, apperr.Invalid("email", "must not be blank")
+	case utf8.RuneCountInString(in.Email) > maxEmail:
+		return in, apperr.Invalid("email", fmt.Sprintf("must not be longer than %d characters", maxEmail))
+	case !isAddress(in.Email):
+		return in, apperr.Invalid("email", "is not an email address")
 	}
 	return in, nil
+}
+
+// isAddress reports whether s is an email address and nothing else, such as a
+// name in front of it.
+func isAddress(s string) bool {
+	address, err := mail.ParseAddress(s)
+	return err == nil && address.Address == s
 }
 
 // readable reports whether s is text that Postgres accepts. U+FFFD, which

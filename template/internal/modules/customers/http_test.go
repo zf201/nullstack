@@ -103,7 +103,7 @@ func TestHTTPRefusals(t *testing.T) {
 }
 
 // The web client's types come from this document.
-func TestDocumentSaysItemsIsNeverNull(t *testing.T) {
+func TestDocument(t *testing.T) {
 	api := httpx.NewAPI(http.NewServeMux(), "test", testkit.Authenticator{}, slog.New(slog.DiscardHandler))
 	customers.RegisterHTTP(api, customers.NewService(nil, ignore))
 	encoded, err := api.OpenAPI()
@@ -116,14 +116,21 @@ func TestDocumentSaysItemsIsNeverNull(t *testing.T) {
 				Page struct {
 					Properties struct{ Items struct{ Type any } }
 				}
+				Customer struct {
+					Properties struct{ ID struct{ Type, Format any } }
+				}
 			}
 		}
 	}
 	if err := json.Unmarshal(encoded, &document); err != nil {
 		t.Fatal(err)
 	}
-	if got := document.Components.Schemas.Page.Properties.Items.Type; got != "array" {
-		t.Errorf("type of items = %v, want array", got)
+	schemas := document.Components.Schemas
+	if got := schemas.Page.Properties.Items.Type; got != "array" {
+		t.Errorf("type of items = %v, want array and never null", got)
+	}
+	if got := schemas.Customer.Properties.ID; got.Type != "string" || got.Format != "uuid" {
+		t.Errorf("id = %+v, want a string in the format uuid", got)
 	}
 }
 
