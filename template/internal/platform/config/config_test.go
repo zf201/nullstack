@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"reflect"
 	"slices"
 	"strings"
@@ -73,11 +74,42 @@ func TestLoadProductionNeedsHTTPS(t *testing.T) {
 }
 
 func TestLoadNeedsALongAppKey(t *testing.T) {
-	for _, key := range []string{"s3cret", "c2VjcmV0", "0123456789abcdef0123456789abcde", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZQ=="} {
+	for _, key := range []string{"s3cret", "c2VjcmV0", "0123456789abcdef0123456789abcde", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZQ==",
+		strings.Repeat("A", 44), base64.StdEncoding.EncodeToString([]byte(strings.Repeat("changeme", 5)))} {
 		_, err := Load(valid(map[string]string{"APP_KEY": key}))
 		wantError(t, err, "openssl rand -base64 32")
 		if err != nil && strings.Contains(err.Error(), key) {
 			t.Errorf("error shows the value: %v", err)
+		}
+	}
+}
+
+func TestBaseURLIsAnOrigin(t *testing.T) {
+	for address, want := range map[string]string{
+		"https://App.example.com/": "https://app.example.com", "https://app.example.com:443": "https://app.example.com", "https://app.example.com:8443": "https://app.example.com:8443",
+	} {
+		c, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": address}))
+		if err != nil || c.BaseURL != want {
+			t.Errorf("%s: BaseURL = %q, %v; want %q", address, c.BaseURL, err, want)
+		}
+	}
+	for _, address := range []string{"https://app.example.com/shop", "https://app.example.com?a=b", "https://ana@app.example.com", "https://", "app.example.com", "ftp://app.example.com"} {
+		_, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": address}))
+		wantError(t, err, "BASE_URL must be")
+	}
+}
+
+// Development prints codes, and has a user whom everybody knows.
+func TestOnlyProductionIsForOthers(t *testing.T) {
+	for _, env := range []string{"development", "test"} {
+		for _, address := range []string{"http://localhost:5173", "http://127.0.0.1", "http://[::1]:5173", "http://shop.localhost"} {
+			if _, err := Load(valid(map[string]string{"ENV": env, "BASE_URL": address})); err != nil {
+				t.Errorf("%s at %s: %v", env, address, err)
+			}
+		}
+		for _, address := range []string{"https://app.example.com", "http://192.0.2.1", "http://localhost.example.com"} {
+			_, err := Load(valid(map[string]string{"ENV": env, "BASE_URL": address}))
+			wantError(t, err, "a server needs ENV=production")
 		}
 	}
 }

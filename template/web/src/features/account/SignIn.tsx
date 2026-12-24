@@ -21,8 +21,13 @@ const storedAs = "sign-in";
 const longest = 30 * 60_000; // milliseconds, after which nobody waits for a code any more
 
 function lastSent(isNew: boolean): Sent | null {
-  const sent = JSON.parse(rememberedInTab(storedAs) ?? "null") as Sent | null;
-  return sent?.isNew === isNew && Date.now() - sent.at < longest ? sent : null;
+  try {
+    const sent = JSON.parse(rememberedInTab(storedAs) ?? "null") as Partial<Sent> | null;
+    if (sent?.isNew !== isNew || typeof sent.email !== "string" || typeof sent.at !== "number" || Date.now() - sent.at > longest) return null;
+    return { name: String(sent.name ?? ""), email: sent.email, isNew, at: sent.at };
+  } catch {
+    return null; // somebody else's
+  }
 }
 
 /** Both steps of signing in, or of signing up if isNew: asking for a code, and typing it. */

@@ -57,6 +57,28 @@ func TestCrossSiteRefused(t *testing.T) {
 	}
 }
 
+// A browser that does not send Sec-Fetch-Site, behind a web server that changes Host.
+func TestOwnOriginIsTrusted(t *testing.T) {
+	api, h, _ := newAPI(testkit.Authenticator{})
+	httpx.Register(api, httpx.Public(), operation("POST", "/api/things"), ok)
+	call := func(origin string) int {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:8080/api/things", nil)
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if got := call("https://app.example.com"); got != http.StatusForbidden {
+		t.Errorf("before = %d, want 403", got)
+	}
+	if err := api.TrustOrigin("https://app.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if own, other := call("https://app.example.com"), call("https://evil.example.net"); own != http.StatusOK || other != http.StatusForbidden {
+		t.Errorf("own origin = %d, another = %d; want 200 and 403", own, other)
+	}
+}
+
 func TestEveryRequestIsLoggedWithoutPersonalData(t *testing.T) {
 	type input struct {
 		ID   string `path:"id"`

@@ -19,6 +19,8 @@ test("leads only to pages of this app, and not to the sign-in", () => {
     "/.//evil.example.net",
     "\t//evil.example.net",
     "javascript:alert(1)",
+    `blob:${location.origin}/orders`,
+    "orders",
   ];
   for (const address of [...refused, "http://", "", null, "/sign-in", "/sign-up?a=b", "/sign-in/"]) expect(pageInApp(address), String(address)).toBe("/");
 });

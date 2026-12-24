@@ -71,9 +71,17 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache 
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
 	api := httpx.NewAPI(mux, version, cfg.AllowedOrigins, users.NewAuthenticator(pool, cfg.HTTPS()), l)
+	if err := api.TrustOrigin(cfg.BaseURL); err != nil {
+		return nil, nil, fmt.Errorf("BASE_URL: %w", err)
+	}
 	addModules(api, parts{cfg, pool, jobClient, sender, appCache, l})
 	mux.Handle("/", httpx.Web(files))
-	return httpx.SecurityHeaders(cfg.Env == "production", mux), jobClient, nil
+	inProduction := cfg.Env == "production"
+	var handler http.Handler = mux
+	if inProduction {
+		handler = httpx.WarnUnforwarded(l, mux)
+	}
+	return httpx.SecurityHeaders(inProduction, handler), jobClient, nil
 }
 
 // serve writes the log to LOG_FILE, or to stdout without it, and mail to stdout

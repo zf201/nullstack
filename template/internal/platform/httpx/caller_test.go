@@ -1,6 +1,7 @@
 package httpx_test
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"example.com/app/internal/platform/httpx"
+	"example.com/app/internal/platform/log"
 	"example.com/app/internal/platform/testkit"
 )
 
@@ -52,5 +54,27 @@ func TestCaller(t *testing.T) {
 		if network != c.want || cookie != "sweet" {
 			t.Errorf("from %s with %q: network = %q, cookie = %q; want %q and sweet", c.remote, c.forwarded, network, cookie, c.want)
 		}
+	}
+}
+
+// Without the header all callers share the limits, and only a log can tell.
+func TestWarnUnforwarded(t *testing.T) {
+	var logged bytes.Buffer
+	h := httpx.WarnUnforwarded(log.New(&logged), http.NotFoundHandler())
+	call := func(path string, forwarded ...string) string {
+		logged.Reset()
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header["X-Forwarded-For"] = forwarded
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		return logged.String()
+	}
+	if got := call("/health") + call("/api/things", "nonsense, 203.0.113.7"); got != "" {
+		t.Errorf("log = %s, want nothing", got)
+	}
+	if got := call("/api/things", "203.0.113.7, nonsense"); !strings.Contains(got, "X-Forwarded-For") || !strings.Contains(got, "ERROR") {
+		t.Errorf("log = %s, want an error about the header", got)
+	}
+	if got := call("/api/things"); got != "" {
+		t.Errorf("log = %s, want it only once", got)
 	}
 }

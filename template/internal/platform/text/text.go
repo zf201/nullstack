@@ -35,14 +35,18 @@ func Lines(field, s string, minLength, maxLength int) (string, error) {
 	return s, err
 }
 
-// Email returns an email address in lower case. It must be the address alone,
-// without a name in front of it.
+// Email returns an email address in lower case. It must be the address alone, without
+// a name in front of it, at a domain with a dot, and without characters that nobody sees.
 func Email(field, s string) (string, error) {
 	s, err := Line(field, s, 1, 254)
 	if err != nil {
 		return s, err
 	}
-	if address, err := mail.ParseAddress(s); err != nil || address.Address != s {
+	address, err := mail.ParseAddress(s)
+	_, domain, _ := strings.Cut(s, "@")
+	name, end, hasDot := strings.Cut(domain, ".")
+	if err != nil || address.Address != s || !hasDot || name == "" || end == "" || strings.HasSuffix(end, ".") ||
+		strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Cf, r) || strings.ContainsRune(`[]" `, r) }) {
 		return s, apperr.Invalid(field, "is not an email address")
 	}
 	return strings.ToLower(s), nil

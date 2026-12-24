@@ -37,7 +37,7 @@ var builtWeb = fstest.MapFS{
 
 func newTestApp(t *testing.T, env string, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
-	cfg := config.Config{Env: env, MailFrom: "app@example.com"}
+	cfg := config.Config{Env: env, BaseURL: "http://127.0.0.1:8080", MailFrom: "app@example.com"}
 	h, _, err := newApp(cfg, pool, mail.NewConsole(io.Discard), testCache(t), builtWeb, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestSecurityHeaders(t *testing.T) {
 }
 
 func TestAllowedOriginsReachTheAPI(t *testing.T) {
-	cfg := config.Config{Env: "test", MailFrom: "app@example.com", AllowedOrigins: []string{"https://app.example.com"}}
+	cfg := config.Config{Env: "test", BaseURL: "http://127.0.0.1:8080", MailFrom: "app@example.com", AllowedOrigins: []string{"https://app.example.com"}}
 	h, _, err := newApp(cfg, testkit.Database(t), mail.NewConsole(io.Discard), testCache(t), builtWeb, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)

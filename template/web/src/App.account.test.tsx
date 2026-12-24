@@ -94,6 +94,12 @@ test("the code page survives a reload", async () => {
   await screen.findByText(/We sent a code to eva@example.com/);
 });
 
+test.each(["{", "7", "[]", '{"isNew":false}', '{"isNew":false,"at":"x","email":7}'])("a stored %s does not break the page", async (stored) => {
+  sessionStorage.setItem("sign-in", stored);
+  open("/sign-in");
+  await screen.findByRole("heading", { name: "Sign in" });
+});
+
 test("the code page belongs to its own page, and is forgotten after signing in", async () => {
   const { unmount } = open("/sign-in");
   await askForCode();

@@ -235,7 +235,7 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 			"✓ .env ", []string{"valid", "The environment wins over .env for SMTP_URL"}, 0},
 		"BASE_URL of another project": {func(t *testing.T, h healthy) { h.setting(t, "BASE_URL", "http://localhost:18460") },
 			"✗ WEB_PORT ", []string{"BASE_URL has port 18460", "links in mails", "fix: change BASE_URL in .env\n"}, 1},
-		"BASE_URL elsewhere": {func(t *testing.T, h healthy) { h.setting(t, "BASE_URL", "http://app.example.com") },
+		"BASE_URL elsewhere": {func(t *testing.T, h healthy) { h.setting(t, "BASE_URL", "http://shop.localhost") },
 			"✓ WEB_PORT ", nil, 0},
 		"another DATABASE_URL": {func(t *testing.T, h healthy) { t.Setenv("DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/blog") },
 			"✗ database ", []string{"blog on 127.0.0.1:1 in the environment", "fix: unset DATABASE_URL"}, 1},
