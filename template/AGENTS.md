@@ -78,7 +78,7 @@ A new module also needs a block in `sqlc.yaml` and lines in `addModules` in
 - **Data of another module:** `REFERENCES` and an index; `db.IsMissing` for an unknown
   ID. For names in a list, its service gets a method that takes all IDs of a page.
 - **A daily job:** `jobs.Daily(j, "07:00", worker)` in `RegisterJobs`; or `jobs.Every`.
-  It also runs at its first start. Weekly or monthly: check `day.Today()` in the worker.
+  It also runs at its first start. Weekly or monthly: check `jobs.PlannedDay(job)`.
 - **A job now:** `go run ./cmd/app job run <kind>`; in a test `testkit.RunJob`.
 
 ## Go

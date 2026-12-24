@@ -76,19 +76,22 @@ jobs.Every(j, time.Hour, &cleanupWorker{service: s})
 
 The time zone is `TimeZone` in `internal/settings/settings.go`. It is `Europe/Ljubljana` until you change it.
 
-Each time gives one job, also if several copies of the app run or if the app is started again. If no app ran at that time, the job runs at the next start, once. So a new job, or one whose `Kind` you changed, also runs once at its first start, whatever the hour. Changing only its time does not run it twice on one day.
+Each time gives one job, also if several copies of the app run or if the app is started again. If no app ran at that time, the job runs at the next start, once. So a new job, or one whose `Kind` you changed, also runs once at its first start, whatever the hour.
 
 For a job on some days only, use `jobs.Daily` and leave early on the others:
 
 ```go
-if day.Today().Day() != 1 { // or Weekday() != time.Monday
+planned := jobs.PlannedDay(job)
+if planned.Day() != 1 { // or Weekday() != time.Monday
 	return nil
 }
 ```
 
-If no app runs on that whole day, the job is not made up for.
+Do not use today's date for this: a job that is made up for, or repeated after midnight, runs later than the day it was planned for. If you save what was already sent, save the planned day with it.
 
-What day it is depends on the time zone too. `day.Today()` in `internal/platform/day` gives the right one, for example to find what is overdue.
+Only the last missed time is made up for. So if no app runs from that time on the 1st until the same time on the 2nd, nothing is sent that month. If you run the job by hand, the planned day is today.
+
+For what depends on now, such as what is overdue, use `day.Today()` in `internal/platform/day`. It gives the day in your time zone.
 
 ## Run a job now
 

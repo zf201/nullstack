@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"example.com/app/internal/platform/day"
 	"example.com/app/internal/platform/jobs"
 	"example.com/app/internal/platform/testkit"
 )
@@ -101,13 +102,53 @@ func TestRegularJobsAreNotRepeatedByAStart(t *testing.T) {
 	}
 }
 
-func TestDailyRunsOnceADayWhenItsTimeChanges(t *testing.T) {
+func TestDailyPlansEachDayOnceWhenItsTimeChanges(t *testing.T) {
 	t.Parallel()
 	pool := testkit.Database(t)
 	startAgain(t, pool, func(c *jobs.Client) { jobs.Daily(c, "00:00", worker(nothing)) })
 	startAgain(t, pool, func(c *jobs.Client) { jobs.Daily(c, "00:01", worker(nothing)) })
 	if n := ticks(t, pool); n != 1 {
 		t.Errorf("%d jobs, want 1", n)
+	}
+}
+
+func TestPlannedDay(t *testing.T) {
+	t.Parallel()
+	const week = 7 * 24 * time.Hour
+	byItself := func(t *testing.T, c *jobs.Client) { start(t, c) }
+	for name, test := range map[string]struct {
+		register func(*jobs.Client, river.Worker[tickArgs])
+		run      func(*testing.T, *jobs.Client)
+		want     func() time.Time
+	}{
+		// The last 23:59 was yesterday, or in the last minute of a day today.
+		"daily, made up for on the next day": {
+			func(c *jobs.Client, w river.Worker[tickArgs]) { jobs.Daily(c, "23:59", w) }, byItself,
+			func() time.Time { return day.Of(time.Now().Add(time.Minute)).AddDate(0, 0, -1) },
+		},
+		"every": {
+			func(c *jobs.Client, w river.Worker[tickArgs]) { jobs.Every(c, week, w) }, byItself,
+			func() time.Time { return day.Of(time.Now().Truncate(week)) },
+		},
+		"by hand": {
+			func(c *jobs.Client, w river.Worker[tickArgs]) { jobs.Daily(c, "23:59", w) },
+			func(t *testing.T, c *jobs.Client) { testkit.RunJob(t, c, "test.tick") },
+			day.Today,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			client := testkit.Jobs(t, testkit.Database(t))
+			planned := make(chan time.Time, 1)
+			test.register(client, river.WorkFunc(func(_ context.Context, job *river.Job[tickArgs]) error {
+				planned <- jobs.PlannedDay(job)
+				return nil
+			}))
+			test.run(t, client)
+			if got, want := receive(t, planned), test.want(); !got.Equal(want) {
+				t.Errorf("planned for %v, want %v", got, want)
+			}
+		})
 	}
 }
 
