@@ -151,3 +151,37 @@ func TestOpenTakesAnEncodedPassword(t *testing.T) {
 		t.Errorf("error = %v, want an attempt to reach the database", err)
 	}
 }
+
+func setting(t *testing.T, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, name string) string {
+	t.Helper()
+	var value string
+	if err := q.QueryRow(t.Context(), "SELECT current_setting($1)", name).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func TestStatementsHaveATimeLimit(t *testing.T) {
+	pool := open(t, testkit.EmptyDatabase(t))
+	if got := setting(t, pool, "statement_timeout"); got != "30s" {
+		t.Errorf("statement_timeout = %s, want 30s", got)
+	}
+	// Work that takes longer can ask for more, for its own transaction.
+	err := db.InTx(t.Context(), pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), "SET LOCAL statement_timeout = '5min'"); err != nil {
+			return err
+		}
+		if got := setting(t, tx, "statement_timeout"); got != "5min" {
+			t.Errorf("statement_timeout in the transaction = %s, want 5min", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Error(err)
+	}
+	if got := setting(t, pool, "statement_timeout"); got != "30s" {
+		t.Errorf("statement_timeout after the transaction = %s, want 30s", got)
+	}
+}

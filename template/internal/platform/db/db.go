@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -62,8 +63,18 @@ func CheckAddress(address string) error {
 	return nil
 }
 
-// Open returns a pool for the database at url, after checking that it answers.
+// Open returns a pool for the database at url, after checking that it answers. No
+// statement on it may take longer than DatabaseStatementTimeout.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	return open(ctx, url, "statement_timeout", settings.DatabaseStatementTimeout)
+}
+
+// open gives every connection a time limit of the server. It does so with SET and
+// not while connecting, because a connection pooler such as PgBouncer refuses
+// parameters there that it does not know. The pooler has to keep one server
+// connection for each of ours (session mode), which the jobs and the migrations
+// need anyway: with others the limit would reach connections of other clients.
+func open(ctx context.Context, url, setting string, limit time.Duration) (*pgxpool.Pool, error) {
 	if err := CheckAddress(url); err != nil {
 		return nil, err
 	}
@@ -73,6 +84,10 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	}
 	config.MaxConns = settings.DatabaseConns
 	config.ConnConfig.ConnectTimeout = settings.DatabaseConnectTimeout
+	config.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, fmt.Sprintf("SET %s = %d", setting, limit.Milliseconds()))
+		return err
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, settings.DatabaseConnectTimeout)
 	defer cancel()

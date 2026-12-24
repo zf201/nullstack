@@ -25,6 +25,15 @@ const (
 	DatabaseConns = 5
 	// DatabaseConnectTimeout is how long the app waits for the database to answer.
 	DatabaseConnectTimeout = 10 * time.Second
+	// DatabaseStatementTimeout is how long one SQL statement of the app may take,
+	// so that a slow one does not hold a connection for good. It is not for
+	// migrations. A job that needs longer runs SET LOCAL statement_timeout first, in
+	// its transaction. River rebuilds its indexes each night under this limit too.
+	DatabaseStatementTimeout = 30 * time.Second
+	// DatabaseLockTimeout is how long a migration waits for a table that is in use.
+	// Meanwhile everyone else who wants the table waits behind it, so the migration
+	// gives up and is undone.
+	DatabaseLockTimeout = 5 * time.Second
 	// DatabaseCloseTimeout is how long the app waits at its end for connections
 	// that a request or job has not given back.
 	DatabaseCloseTimeout = 2 * time.Second

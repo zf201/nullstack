@@ -18,6 +18,7 @@ import (
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/log"
 	"example.com/app/internal/platform/testkit"
+	"example.com/app/internal/settings"
 )
 
 var quiet = log.New(io.Discard)
@@ -201,6 +202,74 @@ func TestMigrateStopsWaitingForTheLock(t *testing.T) {
 	defer cancel()
 	if _, err := db.Migrate(ctx, url, quiet); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Migrate = %v, want it to give up with the context", err)
+	}
+}
+
+func TestMigrationsHaveNoTimeLimitButGiveUpOnLocks(t *testing.T) {
+	url := testkit.EmptyDatabase(t)
+	_, err := db.MigrateFiles(t.Context(), url, files(
+		"-- +goose Up\nCREATE TABLE limits AS SELECT current_setting('statement_timeout') AS statement, current_setting('lock_timeout') AS lock;"), quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var statement, lock string
+	if err := open(t, url).QueryRow(t.Context(), "SELECT statement, lock FROM limits").Scan(&statement, &lock); err != nil {
+		t.Fatal(err)
+	}
+	if statement != "0" || lock != "5s" {
+		t.Errorf("statement_timeout = %s, lock_timeout = %s; want 0 and 5s", statement, lock)
+	}
+}
+
+// While ALTER TABLE waits for a table, all others wait behind it.
+func TestMigrationGivesUpOnATableInUse(t *testing.T) {
+	t.Parallel() // it is slow
+	url := testkit.EmptyDatabase(t)
+	first := "-- +goose Up\nCREATE TABLE first (id int);"
+	if _, err := db.MigrateFiles(t.Context(), url, files(first), quiet); err != nil {
+		t.Fatal(err)
+	}
+	pool := open(t, url)
+	user, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer user.Rollback(context.Background())
+	if _, err := user.Exec(t.Context(), "SELECT * FROM first"); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	fsys := files(first, "-- +goose Up\nALTER TABLE first ADD COLUMN name text;")
+	_, err = db.MigrateFiles(ctx, url, fsys, quiet)
+	if err == nil || !strings.Contains(err.Error(), "00002_second.sql") || !strings.Contains(err.Error(), "run migrate again") {
+		t.Errorf("error = %v, want the file and what to do", err)
+	}
+	if err := user.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := db.MigrateFiles(ctx, url, fsys, quiet); err != nil || len(applied) != 1 {
+		t.Errorf("migrate again = %q, %v; want the second file", applied, err)
+	}
+}
+
+// A migration may take long, and the next process has to wait for all of it.
+func TestMigrationWaitsLongerForAnotherMigration(t *testing.T) {
+	t.Parallel() // it is slow
+	url := testkit.EmptyDatabase(t)
+	holder, err := open(t, url).Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Release()
+	if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_lock($1)", db.MigrationLock); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), settings.DatabaseLockTimeout+time.Second)
+	defer cancel()
+	if _, err := db.Migrate(ctx, url, quiet); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Migrate = %v, want it to wait until the context ends", err)
 	}
 }
 

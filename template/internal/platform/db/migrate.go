@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -17,6 +18,7 @@ import (
 	"github.com/riverqueue/river/rivermigrate"
 
 	appdb "example.com/app/db"
+	"example.com/app/internal/settings"
 )
 
 // migrationLock is the advisory lock that lets one process migrate at a time.
@@ -32,7 +34,7 @@ func migrate(ctx context.Context, url string, fsys fs.FS, l *slog.Logger) ([]str
 	if err := refuseNoTransaction(fsys); err != nil {
 		return nil, err
 	}
-	pool, err := Open(ctx, url)
+	pool, err := open(ctx, url, "lock_timeout", settings.DatabaseLockTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -45,20 +47,29 @@ func migrate(ctx context.Context, url string, fsys fs.FS, l *slog.Logger) ([]str
 
 	applied, err := migrateApp(ctx, pool, fsys, l)
 	if err != nil {
-		return applied, err
+		return applied, explainLock(err)
 	}
 	// River commits each version alone and reports nothing when a later one
 	// fails, so it is asked for one at a time.
 	for {
 		river, err := migrateRiver(ctx, pool, l, &rivermigrate.MigrateOpts{MaxSteps: 1})
 		if err != nil || len(river) == 0 {
-			return applied, err
+			return applied, explainLock(err)
 		}
 		applied = append(applied, river...)
 	}
 }
 
-// Pending returns the names of the migrations that Migrate would apply.
+func explainLock(err error) error {
+	const lockNotAvailable = "55P03"
+	if e, ok := errors.AsType[*pgconn.PgError](err); ok && e.Code == lockNotAvailable {
+		return fmt.Errorf("%w; the table is in use, so run migrate again, best when there is little traffic", err)
+	}
+	return err
+}
+
+// Pending returns the names of the migrations that Migrate would apply. In a
+// database without it, it creates goose's table goose_db_version.
 func Pending(ctx context.Context, url string) ([]string, error) {
 	pool, err := Open(ctx, url)
 	if err != nil {
@@ -119,7 +130,12 @@ func lock(ctx context.Context, pool *pgxpool.Pool) (unlock func(), err error) {
 	}
 	conn := pooled.Hijack()
 	unlock = func() { _ = conn.Close(context.WithoutCancel(ctx)) }
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLock); err != nil {
+	// The limit is for tables. Another migration may rightly take longer.
+	_, err = conn.Exec(ctx, "SET lock_timeout = 0")
+	if err == nil {
+		_, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLock)
+	}
+	if err != nil {
 		unlock()
 		return nil, err
 	}

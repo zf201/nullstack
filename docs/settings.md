@@ -84,7 +84,7 @@ The tests read these from the environment, not from `.env`:
 | Group | Holds |
 |---|---|
 | Web server | the size of a request, the time to finish requests when the app stops |
-| Database | how many connections, how long to wait for them |
+| Database | how many connections, how long to wait for them, how long a statement may take, how long a migration waits for a table in use |
 | Jobs | how many run at a time, and for how long |
 | Cache | limits in memory, time to wait, how often to clean up |
 | Mail | how long sending may take |
