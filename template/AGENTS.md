@@ -43,10 +43,10 @@ internal/modules/<name>/ one business area each; customers is the example
   internal/db/             generated from queries.sql
 api/openapi.json         generated from the operations
 web/src/api/             generated from openapi.json
-web/src/pages/           one per address, listed in App.tsx
+web/src/pages/           one per address, listed in App.tsx and nav.ts
 web/src/features/<name>/ the parts of the pages
-web/src/layouts/         frames that pages share, once one is needed
-web/src/ui/              parts without business meaning, once one is needed
+web/src/layouts/         whole pages and dialogs: ListPage, DetailPage, FormDialog
+web/src/ui/              components; README.md there is the index of all of them
 web/src/lib/             shared helpers
 web/src/test/            helpers for web tests
 ```
@@ -54,7 +54,7 @@ web/src/test/            helpers for web tests
 ## A change, step by step
 
 1. Look for something to reuse: `internal/platform`, the other modules,
-   `web/src/lib` and `web/src/features`. Extend it rather than write it again.
+   `web/src/ui/README.md`. Extend it rather than write it again.
 2. Migration in `db/migrations`, SQL in the module's `queries.sql`, `null gen`.
 3. Service with its tests, then `http.go` with its tests.
 4. `null gen` again, then the web with the generated client, and its tests.
@@ -114,11 +114,11 @@ A new module also needs lines in `addModules` in `cmd/app/app.go`. A test fails 
 
 ## Web
 
-- Imports go one way: `pages` → `features` → `layouts` → `ui`. All use `lib`,
-  and only pages and features call the API.
-- Call the API with what `src/api/@tanstack/preact-query.gen.ts` has, not with `fetch`.
-- Show errors with `messageFor` and `fieldErrors` from `lib/problem.ts`. The server
-  decides what is valid; checks in the browser only help.
+- Imports go one way: `pages` → `features` → `layouts` → `ui`. All use `lib`. Only pages
+  and features call the API, with `src/api/@tanstack/preact-query.gen.ts`, not `fetch`.
+- Build from `src/ui/README.md`; `/dev/ui` shows it all. The linter refuses raw controls
+  and colours that are not in `src/styles.css`. `features/customers` is the example.
+- `ListPage` and `useForm` show the server's errors; elsewhere use `messageFor`.
 - There is no `preact/compat`, so libraries made for React do not work.
 - Tests answer requests with `serve` from `src/test/server.ts`.
 
