@@ -14,12 +14,14 @@
 
 - Everything below lives in `template/` unless the path starts with `cli/`, `docs/` or `.github/`. Go module path: `example.com/app`.
 - Go `1.27.5` in `go.mod` (sqlc needs it). TypeScript `6.0.3`: typescript-eslint does not support 7 yet.
-- Exact versions: huma v2.41.0, pgx v5.13.0, goose v3.30.2, river v0.51.3, sqlc v1.32.0, go-mail v0.8.2, golangci-lint v2.16.0; preact 11.3.0, vite 8.4.6, vitest 5.1.2, tailwindcss 4.3.5, @tanstack/preact-query 5.108.9, preact-iso 2.12.2, @hey-api/openapi-ts 0.99.0. No `^` or `~` in `package.json`.
+- Exact versions: huma v2.41.0, pgx v5.13.0, goose v3.30.2, river v0.51.3, sqlc v1.32.0, go-mail v0.8.2, golangci-lint v2.16.0; preact 11.3.0, vite 8.4.4, vitest 5.1.2, tailwindcss 4.3.5, @tanstack/preact-query 5.108.7, preact-iso 2.12.2, @hey-api/openapi-ts 0.99.0. No `^` or `~` in `package.json`.
+- No npm package, direct or transitive, is younger than 7 days: attacks usually sit in fresh releases.
 - `.npmrc`: `ignore-scripts=true`, `save-exact=true`. Lockfiles committed.
 - All SQL runs on Postgres 13. The development database is Postgres 13, so newer syntax fails early.
 - IDs are UUIDs made by `gen_random_uuid()`. Times are `timestamptz`, UTC.
 - `platform` never imports `modules`. Modules import only each other's root package.
 - Generated files are committed and never edited by hand.
+- Values a project may want to change, and that are the same on every server, are constants in `internal/settings/settings.go`, grouped and each with a one-line comment. Values that differ per server, and secrets, come from the environment through `platform/config`. Values nobody would tune stay next to their code. `settings` imports nothing from the app; the wiring in `cmd/app` or the package itself reads it, and tests pass their own smaller values instead of changing it.
 - Development ports: API 8080, web 5173, Postgres 55432. The app listens on `127.0.0.1` only.
 - Runtime dependencies beyond the spec's list need a decision record. `github.com/google/uuid` is allowed.
 - No client names, server names or personal data anywhere: the repository is public.
@@ -40,6 +42,7 @@ template/
   cmd/app/main.go              subcommands: serve, migrate, openapi
   cmd/app/app.go               wires config, db, modules, jobs, http
   cmd/dev/                     main.go check.go gen.go db.go dev.go run.go
+  internal/settings/           settings.go: limits, sizes and times, the same on every server
   internal/platform/config/    typed settings from environment and .env
   internal/platform/log/       slog JSON, email masking
   internal/platform/db/        pool, transactions, migrate
@@ -88,7 +91,7 @@ func Health(version string) http.Handler // {"ok":true,"version":"..."}; Cache-C
   - `TestLogEscapesLineBreaks`: logging a path with `"\n{\"level\":\"ERROR\"}"` writes exactly one line.
   - `TestServeFinishesOpenRequests`: handler sleeps 300 ms; cancel ctx after 50 ms; the client still gets 200 and `Serve` returns nil.
 - [ ] **Step 2:** `go test ./...` → FAIL, undefined names.
-- [ ] **Step 3: Implement.** `PORT` defaults to 8080, `ENV` to `development`. `SMTP_URL` is required only in production. Listen on `127.0.0.1`.
+- [ ] **Step 3: Implement.** `PORT` defaults to 8080. `ENV` is required: a server that forgot it must not behave like development. `SMTP_URL` is required only in production. Listen on `127.0.0.1`.
 - [ ] **Step 4:** `go test ./...` → PASS. `go run ./cmd/app serve` with `.env.example` values, `curl 127.0.0.1:8080/health` → `{"ok":true,"version":"dev"}`.
 - [ ] **Step 5:** Commit `Add app that starts, answers health and stops cleanly`.
 
@@ -121,21 +124,23 @@ func Database(t testing.TB) *pgxpool.Pool // own migrated database, dropped afte
 
 ### Task 3: API registration that is closed by default
 
-**Files:** Create `internal/platform/httpx/{api,access,problem}.go`, `internal/platform/testkit/client.go`. Modify `cmd/app/app.go`.
+**Files:** Create `internal/platform/apperr/apperr.go`, `internal/platform/httpx/{api,access,problem,request}.go`, `internal/platform/testkit/client.go`. Modify `cmd/app/app.go`.
 
 **Interfaces — Produces:**
 ```go
 package httpx
-type User struct { ID uuid.UUID; Email, Role string }
+type User struct { ID uuid.UUID; Email string }
 type Authenticator interface { User(r *http.Request) (*User, error) } // nil, nil: not signed in
 func CurrentUser(ctx context.Context) *User
 type Access struct{ /* unexported */ }
-func Public() Access; func SignedIn() Access; func Role(roles ...string) Access
+func Public() Access; func SignedIn() Access
 type API struct{ /* wraps huma.API */ }
-func NewAPI(mux *http.ServeMux, version string, auth Authenticator) *API
+func NewAPI(mux *http.ServeMux, version string, auth Authenticator, l *slog.Logger) *API
 func Register[I, O any](a *API, access Access, op huma.Operation, h func(context.Context, *I) (*O, error))
 func (a *API) OpenAPI() ([]byte, error)       // indented JSON, same bytes every time
 func (a *API) Operations() []OperationInfo    // Method, Path, ID, Access: used by tests and `null routes`
+
+package apperr // no HTTP: services return these, httpx turns them into problems
 func NotFound(what string) error
 func Conflict(code, message string) error
 func Invalid(field, message string) error     // 422 with a field error
@@ -147,19 +152,21 @@ Problem body: `{"status","title","code","errors":[{"field","message"}]}`, conten
 
 - [ ] **Step 1: Write failing tests**
   - `TestRegisterWithoutAccessPanics`: `Register(a, Access{}, op, h)` panics with the operation ID in the message.
-  - `TestAccess`, table: Public / SignedIn / Role("admin") against anonymous / member / admin → 200,200,200 / 401,200,200 / 401,403,200.
+  - `TestAccess`, table: Public / SignedIn against anonymous / signed in → 200,200 / 401,200.
   - `TestValidationProblem`: a missing required `name` gives 422, code `invalid`, `errors[0].field == "name"`.
   - `TestUnexpectedErrorIsHidden`: a handler returning `errors.New("password=x")` gives 500, body without `password`, and the log has the error.
   - `TestBodyLimit`: a 2 MB body gives 413.
   - `TestCrossSiteRefused`: POST with `Sec-Fetch-Site: cross-site` gives 403.
 - [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3: Implement** with `humago` and `http.CrossOriginProtection`. Body limit 1 MB. Real sign-in is milestone 4: until then `cmd/app` uses `devAuth`, which returns a fixed admin `dev@example.com` when `Env == "development"`, and in production an authenticator that always answers "not signed in". Test both.
+- [ ] **Step 3: Implement** with `humago` and `http.CrossOriginProtection`. Body limit 1 MB. Real sign-in is milestone 4: until then `cmd/app` uses `devAuth`, which returns a fixed user `dev@example.com` when `Env == "development"`, and in production an authenticator that always answers "not signed in". Test both.
 - [ ] **Step 4:** Run → PASS.
 - [ ] **Step 5:** Commit `Add API registration with required access rules`.
 
 ### Task 4: The customers module, end to end in Go
 
-**Files:** Create `db/migrations/00002_customers.sql`, `sqlc.yaml`, `tools/go.mod`, `internal/modules/customers/{customers,service,http,policy}.go`, `queries.sql`, `internal/db/` (generated), `service_test.go`, `http_test.go`.
+**First, in its own commit `Collect tunable values in settings.go`:** create `internal/settings/settings.go` and move there what tasks 1 to 3 hard-coded and a project may want to change: request body limit, shutdown time, database connections and connect timeout. The page size of this task joins them. No behaviour changes; existing tests stay green.
+
+**Files:** Create `db/migrations/00002_customers.sql`, `sqlc.yaml`, `tools/go.mod`, `internal/modules/customers/{customers,service,http}.go`, `queries.sql`, `internal/db/` (generated), `service_test.go`, `http_test.go`.
 
 **Interfaces — Produces:**
 ```go
@@ -177,7 +184,7 @@ func RegisterHTTP(a *httpx.API, s *Service)
 | Operation ID | Route | Access |
 |---|---|---|
 | `list-customers` | `GET /api/customers?search=&after=` | SignedIn |
-| `create-customer` | `POST /api/customers` → 201 | Role admin |
+| `create-customer` | `POST /api/customers` → 201 | SignedIn |
 | `get-customer` | `GET /api/customers/{id}` | SignedIn |
 
 Table `customers`: `id`, `name`, `email`, `created_at`; unique index on `lower(email)`.
@@ -188,7 +195,7 @@ Table `customers`: `id`, `name`, `email`, `created_at`; unique index on `lower(e
   - `TestCreateDuplicateEmail`: second create, different capitals → Conflict, code `email_taken`.
   - `TestSearchIsLiteral`: names `100% Cotton` and `Other`; searching `%` finds only the first; same for `_`.
   - `TestListPages`: 120 rows with the same `created_at`; following `next` returns 50, 50, 20, no duplicates.
-  - HTTP: unknown ID → 404; `not-a-uuid` → 422; bad `after` → 422; member creating → 403.
+  - HTTP: unknown ID → 404; `not-a-uuid` → 422; bad `after` → 422; anonymous → 401 on every route.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3: Implement.** sqlc output goes to `internal/modules/customers/internal/db`, one block per module in `sqlc.yaml`, `uuid` mapped to `uuid.UUID`. Page position is `created_at, id`, base64url. Escape `\ % _` before `ILIKE`. Run sqlc with `go tool -modfile=tools/go.mod sqlc generate`.
 - [ ] **Step 4:** Run → PASS.
@@ -229,16 +236,19 @@ Job `customers.created` with only `{"customerId"}`: loads the customer and sends
 
 ### Task 6: Generated client and the first screen
 
-**Files:** Create `web/` (`package.json`, `.npmrc`, `vite.config.ts`, `tsconfig.json`, `openapi-ts.config.ts`, `index.html`, `public/.gitkeep`, `embed.go`, `src/main.tsx`, `src/styles.css`, `src/lib/problem.ts`, `src/api/` generated, `src/features/customers/{CustomerList,CustomerForm}.tsx`, `src/pages/CustomersPage.tsx`, tests), `api/openapi.json`, `internal/platform/httpx/web.go`. Modify `cmd/app/main.go`, `cmd/app/app.go`.
+**Files:** Create `web/` (`package.json`, `.npmrc`, `vite.config.ts`, `tsconfig.json`, `openapi-ts.config.ts`, `index.html`, `public/.gitkeep`, `embed.go`, `src/main.tsx`, `src/styles.css`, `src/lib/problem.ts`, `src/api/` generated, `src/features/customers/{CustomerList,CustomerForm}.tsx`, `src/pages/CustomersPage.tsx`, tests), `api/openapi.json`, `internal/platform/httpx/{web,cors}.go`. Modify `cmd/app/main.go`, `cmd/app/app.go`.
 
 **Interfaces — Produces:**
 - `app openapi` prints the OpenAPI document without a database or settings.
 - `npm run gen` writes `web/src/api/` from `api/openapi.json`: types, fetch client, `@tanstack/preact-query` options.
 - `fieldErrors(error: unknown): Record<string, string>` and `messageFor(error: unknown): string` in `lib/problem.ts`.
-- `func Web(files fs.FS) http.Handler`: files under `/assets/` cached for a year; other paths get `index.html` with `no-store`; `/api/*` never falls back to HTML. Sets a Content-Security-Policy allowing only own sources, and `X-Content-Type-Options: nosniff`.
+- `func Web(files fs.FS) http.Handler`: files under `/assets/` cached for a year; other paths get `index.html` with `no-store`; `/api/*` never falls back to HTML. Sets a Content-Security-Policy allowing only own sources plus `settings.ExtraScriptSources`, `ExtraStyleSources`, `ExtraFontSources`, `ExtraImageSources`, `ExtraConnectSources` (all empty), `X-Content-Type-Options: nosniff`, no framing by other sites, `Referrer-Policy: strict-origin-when-cross-origin`, and HSTS in production.
+- `ALLOWED_ORIGINS` in the environment, comma-separated exact origins, empty by default. Empty: no CORS headers at all. An allowed origin gets CORS headers with credentials, `Vary: Origin`, preflight answers before the access check, and is trusted by the cross-site check. `*`, a path, and `http://` in production are settings errors. In `httpx/cors.go`, wired through `NewAPI`.
 
 - [ ] **Step 1: Write failing tests**
   - Go: `/customers` → 200 HTML; `/api/nope` → 404 problem JSON; `/assets/missing.js` → 404; `app openapi` twice gives identical bytes.
+  - Go, `TestCORS`: an allowed origin, one that is not allowed, the look-alike `https://app.example.com.evil.example`, and `null`; preflight for a sign-in route answers 204 without sign-in; POST from an allowed origin on another site passes the cross-site check, from any other gets 403; with an empty list no answer has a CORS header.
+  - Go, `TestSecurityHeaders`: on HTML, API and error answers.
   - Web, `CustomerForm`: on a 422 for `email`, the message is tied to the email input with `aria-describedby`, and both typed values are still there. On a network failure a general message shows and the values stay.
   - Web, `CustomerList`: loading, empty, error with a retry button, and rows.
 - [ ] **Step 2:** Run → FAIL.
@@ -260,7 +270,7 @@ Job `customers.created` with only `{"customerId"}`: loads the customer and sends
 | `db up`, `migrate`, `reset`, `shell` | local database only: refuses any host except localhost |
 | `routes` | method, path, operation, access |
 
-`check` runs first `gen` into a temporary folder and compares, then in parallel: gofmt, golangci-lint, `go test ./...`, `tsc --noEmit`, ESLint, Prettier, Vitest.
+`check` runs first `gen` into a temporary folder and compares, then in parallel: gofmt, golangci-lint, `go test ./...`, `tsc --noEmit`, ESLint, Prettier, Vitest. When `web/package-lock.json` differs from the main branch, and always in CI, it also checks the publish date of every package in it: younger than 7 days fails, naming the package, its age and the newest version old enough. Without a network this is a warning locally and a failure in CI.
 ```go
 type Step struct { Name, Dir string; Cmd []string; Fix string } // Fix: the command that repairs it
 func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed int) // success: one line each; failure: full output and Fix
@@ -270,6 +280,7 @@ func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed int) // su
   - `TestRunSteps`: one passing and one failing step → 1; output has the failing command's text and its `Fix`, and not the passing one's output.
   - `TestResetRefusesRemote`: `DATABASE_URL` on host `db.example.com` → error `only works on a local database`.
   - `TestStaleGeneratedFiles`: a changed byte in a copy of `api/openapi.json` is reported by name with `null gen`.
+  - `TestPackageAge`: with a fake registry, a transitive package 6 days old fails and is named, one of 8 days passes; an unreachable registry warns locally and fails with `CI=true`.
   - `TestUnknownCommand`: `chek` → suggests `check`, exit code 2.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3: Implement** with the standard library. No colour when not in a terminal.
@@ -351,6 +362,81 @@ func Update(ctx context.Context, g Go, w io.Writer, current, running string, che
 - [ ] **Step 3: Implement.** Never set `GONOSUMDB`, `GONOSUMCHECK`, `GOFLAGS=-insecure` or `GOPRIVATE`: Go's checksum verification must stay on. Only the CLI updates itself; projects are never changed.
 - [ ] **Step 4:** Tests → PASS. A real update is confirmed after the first two releases, which need the owner's go-ahead.
 - [ ] **Step 5:** Commit `Add null version and null update`.
+
+### Task 12: Cache with three drivers
+
+**Files:** Create `internal/platform/cache/{cache,memory,postgres,redis}.go`, `cache_test.go`, a migration `cache_entries`, `docs/decisions/0001-cache.md`. Modify `config.go`, `cmd/app/app.go`, `compose.yaml`, `.env.example`, `.github/workflows/ci.yml`, `AGENTS.md`.
+
+**Interfaces — Produces:**
+```go
+package cache
+type Store interface {
+	Get(ctx context.Context, key string) (value []byte, found bool, err error)
+	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error // ttl <= 0 is an error
+	Delete(ctx context.Context, key string) error
+}
+func New(url string, p *pgxpool.Pool) (Store, io.Closer, error) // memory | postgres | redis:// | rediss://
+type Cache struct{ /* Store, logger, key prefix */ }
+func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duration, load func(context.Context) (T, error)) (T, error)
+func (c *Cache) Forget(ctx context.Context, key string)
+```
+Setting `CACHE_URL`, default `postgres`. Library: `github.com/redis/go-redis/v9`, recorded in the decision.
+
+- [ ] **Step 1: Write failing tests.** One suite runs against all three drivers: set then get; missing key; expired entry is not found; overwrite; delete; binary values; a 300-character key; two goroutines on one key under `-race`. Plus:
+  - `TestMemoryIsBounded`: at most 10,000 entries and 64 MB; the least recently used go first.
+  - `TestRememberSurvivesBrokenStore`: a store that always fails still returns the loaded value, logs one warning, and calls `load` once.
+  - `TestRememberDoesNotCacheErrors`: a failed `load` is returned and tried again next time.
+  - `TestRememberBadData`: stored bytes that are not valid JSON for `T` count as a miss.
+  - `TestCacheURLErrors`: `mysql://x` names the allowed values; a password in the URL is never shown.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3: Implement.** The memory limits and the 500 ms go in `settings.go`. Postgres: an `UNLOGGED` table, expired rows removed by an hourly job. Store calls get at most 500 ms. Redis runs in `compose.yaml` under the profile `redis` and in CI; without `TEST_REDIS_URL` its tests are skipped with a message, and CI always sets it.
+- [ ] **Step 4:** Run → PASS with all three drivers.
+- [ ] **Step 5:** Commit `Add cache with memory, Postgres and Redis drivers`.
+
+Cached data must be recomputable. Sessions, sign-in codes and rate limits stay in database tables; `AGENTS.md` says so.
+
+### Task 13: Log files that rotate
+
+**Files:** Create `internal/platform/log/file.go`, `file_test.go`. Modify `config.go`, `cmd/app/app.go`, `.env.example`, `.gitignore`, `AGENTS.md`.
+
+**Interfaces — Produces:**
+```go
+package log
+func OpenFile(path string, maxSize int64, maxFiles int) (io.WriteCloser, error)
+
+package settings
+const LogFileSize = 5 << 20 // 5 MB
+const LogFiles = 3          // app.log, app.log.1, app.log.2
+```
+Setting `LOG_FILE`, optional. Set: `serve` logs to that file. Empty: standard output, as in development.
+
+- [ ] **Step 1: Write failing tests** (with small sizes)
+  - `TestRotates`: after writing five files' worth, exactly three files exist, none over the limit, and the newest lines are in `app.log`.
+  - `TestLinesStayWhole`: every line in every file is complete JSON; a line never spans two files.
+  - `TestTwoProcesses`: two writers on one path, writing at once across several rotations, as in a deploy overlap: no broken line, at most three files, and each writer's last line is present.
+  - `TestContinuesAfterRestart`: opening an existing file appends to it and counts its size.
+  - `TestLongLine`: a single entry over the limit is written whole to a fresh file.
+  - `TestWriteFailureKeepsAppRunning`: when the file cannot be written, the line goes to standard error and the caller gets no panic.
+  - `TestPrivate`: files are created with mode 0600.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3: Implement** with the standard library. Rotation takes a lock on a separate lock file and checks that the open file is still the one at the path, because the other process may have rotated already.
+- [ ] **Step 4:** Run with `-race` → PASS.
+- [ ] **Step 5:** Commit `Add rotating log files`.
+
+### Task 14: README, docs and `llms.txt`
+
+**Files:** Rewrite `README.md`. Create `docs/assets/banner-{light,dark}.svg`, `docs/README.md` and one page each: `getting-started`, `structure`, `commands`, `settings`, `api-and-types`, `jobs-and-mail`, `cache`, `logs`, `security`; `llms.txt`; `template/README.md`; `template/web/public/robots.txt`; a link check in `cli/`, run by CI.
+
+- `README.md`, one screen: banner through `<picture>`, one sentence on what nullstack is, install, `null new`, `null dev`, six short points on what is included, links to the docs. The banner is plain SVG in the 2null1 cyan `#69eff1`, without external fonts, images or scripts, and with alt text.
+- Docs describe only what exists. Deployment and sign-in are named as coming, on one line each. Settings and commands match the code.
+- `llms.txt` in the root, in the llmstxt.org format: what nullstack is, then every docs page and `template/AGENTS.md` with an absolute raw link and one line on when to read it.
+- `robots.txt` in the template allows everything except `/api/`.
+
+- [ ] **Step 1: Write failing tests:** `TestDocsLinks` (every relative link and anchor in `README.md`, `docs/*.md`, `llms.txt` and `template/README.md` exists), `TestLlmsListsEveryPage` (each docs page is listed exactly once), `TestSettingsAreDocumented` (every name in `.env.example` appears in `docs/settings.md`).
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3: Write** the pages. Run every command shown once, in a fresh project.
+- [ ] **Step 4:** Tests → PASS. Look at the README rendered in light and dark.
+- [ ] **Step 5:** Commit `Add README, docs and llms.txt`.
 
 ## Finished when
 

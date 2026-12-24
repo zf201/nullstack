@@ -1,0 +1,112 @@
+# Run: go tool -modfile=tools/go.mod golangci-lint run
+# The layers are described in AGENTS.md. cmd/dev/lint_test.go proves that these
+# rules report; a new rule needs a sample there. One rule needs no linter:
+# internal/platform/boundaries_test.go.
+version: "2"
+
+run:
+  # The test of this file runs the linter while null check does.
+  allow-parallel-runners: true
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - depguard
+    - errcheck
+    - errorlint
+    - forbidigo
+    - gosec
+    - govet
+    - ineffassign
+    - nolintlint
+    - rowserrcheck
+    - sqlclosecheck
+    - staticcheck
+    - unused
+
+  settings:
+    depguard:
+      rules:
+        platform:
+          files: ["${config-path}/internal/platform/**"]
+          deny:
+            - pkg: "example.com/app/internal/modules"
+              desc: platform knows no business area, so give platform what it needs through a parameter or an interface that the module or cmd/app fills
+        settings:
+          files: ["${config-path}/internal/settings/**"]
+          deny:
+            - pkg: "example.com/app/"
+              desc: settings holds only constants, so move this code next to the code that uses the constants
+        sql:
+          files: ["${config-path}/internal/modules/**"]
+          deny:
+            - pkg: database/sql$ # database/sql/driver is for types of columns
+              desc: SQL run through database/sql passes the other rules, so put it in the module's queries.sql, run null gen and call internal/db
+        http:
+          files:
+            - $all
+            - "!$test"
+            - "!${config-path}/internal/modules/*/http.go"
+            - "!${config-path}/internal/platform/httpx/**"
+            - "!${config-path}/internal/platform/testkit/**"
+            - "!${config-path}/cmd/**"
+          deny:
+            - pkg: net/http
+              desc: only a module's http.go knows HTTP, so move this to http.go (or to platform/httpx if every module needs it) and let services return apperr errors
+            - pkg: github.com/danielgtaylor/huma
+              desc: only a module's http.go knows Huma, so move this to http.go (or to platform/httpx if every module needs it) and let services return apperr errors
+
+    errcheck:
+      exclude-functions:
+        - io.WriteString # output for a person, or a hash, which cannot fail
+
+    forbidigo:
+      # Calls are recognised by the declared type. An embedded *pgxpool.Pool, a
+      # type such as "type T pgx.Tx" or a module's own interface with QueryRow
+      # pass unnoticed.
+      analyze-types: true # so that any variable name is recognised
+      forbid:
+        - pkg: ^github\.com/jackc/pgx/v5(/pgxpool|/pgconn)?$
+          pattern: ^(pgxpool\.(Pool|Conn|Tx)|pgx\.(Conn|Tx)|pgconn\.PgConn)\.(Query|QueryRow|Exec|ExecParams|SendBatch|CopyFrom)$
+          msg: &sql put the SQL in the module's queries.sql, run null gen and call the generated method of internal/db
+        # What sqlc takes, a pool or a transaction.
+        - pkg: /internal/modules/[^/]+/internal/db$
+          pattern: ^db\.DBTX\.(Query|QueryRow|Exec|SendBatch|CopyFrom)$
+          msg: *sql
+
+    gosec:
+      excludes:
+        - G104 # unchecked errors, which errcheck reports
+        - G204 # a program with variable arguments, which cmd/dev is for
+        - G301 # folders others may read, which project files are
+        - G306 # files others may read, which project files are
+        - G304 # a file name from a variable, which is normal
+        - G703 # a file name from a variable, which is normal
+        - G704 # requests to an address from a variable, which is normal
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+    rowserrcheck:
+      packages:
+        - github.com/jackc/pgx/v5
+
+  exclusions:
+    generated: strict
+    presets:
+      - std-error-handling # Close, Remove, Setenv and printing
+    rules:
+      # Where SQL may be written by hand.
+      - path: ^internal/platform/|^internal/modules/[^/]+/internal/db/|_test\.go$
+        linters: [forbidigo]
+      # Tests make their own input and clean up after themselves.
+      - path: _test\.go$
+        linters: [bodyclose, errcheck, gosec]
+
+issues:
+  # Show everything at once.
+  uniq-by-line: false
+  max-issues-per-linter: 0
+  max-same-issues: 0

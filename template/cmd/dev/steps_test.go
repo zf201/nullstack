@@ -1,0 +1,117 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestRunSteps(t *testing.T) {
+	var out bytes.Buffer
+	failed := RunSteps(t.Context(), &out, []Step{
+		{Name: "good", Cmd: []string{"sh", "-c", "echo all is well"}, Fix: "null nothing"},
+		{Name: "bad", Dir: t.TempDir(), Cmd: []string{"sh", "-c", "echo line one; echo line two >&2; exit 3"}, Fix: "null repair"},
+	})
+	if failed != 1 {
+		t.Errorf("failed = %d, want 1", failed)
+	}
+	for _, want := range []string{"good", "bad", "line one\n", "line two\n", "null repair"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q: %s", want, out.String())
+		}
+	}
+	for _, unwanted := range []string{"all is well\n", "null nothing", "\x1b"} {
+		if strings.Contains(out.String(), unwanted) {
+			t.Errorf("output has %q: %s", unwanted, out.String())
+		}
+	}
+}
+
+func TestRunStepsWithFunctions(t *testing.T) {
+	var out bytes.Buffer
+	failed := RunSteps(t.Context(), &out, []Step{
+		{Name: "unsure", Run: func(context.Context, io.Writer) error { return warning("could not look") }},
+		{Name: "broken", Run: func(_ context.Context, w io.Writer) error {
+			fmt.Fprintln(w, "found this")
+			return errors.New("no good")
+		}},
+		{Name: "absent", Cmd: []string{"no-such-program"}},
+	})
+	if failed != 2 {
+		t.Errorf("failed = %d, want 2: a warning is not a failure", failed)
+	}
+	for _, want := range []string{"could not look", "found this", "no good", "no-such-program"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q: %s", want, out.String())
+		}
+	}
+}
+
+func TestRunStepsLeavesNoProcessWhenStopped(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() {
+		// The grandchild ignores the signal and would live on alone.
+		done <- RunSteps(ctx, io.Discard, []Step{{Name: "slow", Cmd: []string{
+			"sh", "-c", `sh -c 'trap "" TERM; echo $$ > "` + pidFile + `"; while :; do sleep 0.1; done' & wait`,
+		}}})
+	}()
+	pid := waitForPID(t, pidFile)
+	cancel()
+	select {
+	case failed := <-done:
+		if failed != 1 {
+			t.Errorf("failed = %d, want 1", failed)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("RunSteps did not return")
+	}
+	waitUntilGone(t, pid)
+}
+
+func waitForPID(t *testing.T, path string) int {
+	t.Helper()
+	var pid int
+	eventually(t, "a process to start", func() bool {
+		content, _ := os.ReadFile(path)
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(content)))
+		return pid > 0
+	})
+	return pid
+}
+
+func waitUntilGone(t *testing.T, pid int) {
+	t.Helper()
+	eventually(t, "a process to end", func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
+}
+
+func eventually(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("gave up waiting for " + what)
+		}
+	}
+}
+
+func TestPanicFailsOnlyItsStep(t *testing.T) {
+	var out bytes.Buffer
+	failed := RunSteps(t.Context(), &out, []Step{
+		{Name: "broken", Run: func(context.Context, io.Writer) error { panic("oh no") }},
+		{Name: "good", Cmd: []string{"true"}},
+	})
+	if failed != 1 || !strings.Contains(out.String(), "oh no") || !strings.Contains(out.String(), "steps_test.go") || !strings.Contains(out.String(), "✓ good") {
+		t.Errorf("failed = %d, %s; want the panic, where it was, and the other step", failed, out.String())
+	}
+}

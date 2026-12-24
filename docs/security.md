@@ -1,0 +1,51 @@
+# Security
+
+This page says what a new project protects, how, and what is still missing.
+
+## What is missing
+
+**There is no sign-in yet.** What happens depends on [`ENV`](settings.md#env):
+
+| `ENV` | Who is signed in |
+|---|---|
+| not set | the app does not start |
+| `development` | everyone on this computer, as the same user, without a password |
+| `test`, `production` | nobody |
+
+So an app in production starts and shows its pages, but every operation that needs a signed-in user answers `401`. Only operations marked `Public()` work. `ENV=development` is only for your own computer: the app refuses to start with it unless `BASE_URL` is at `localhost`, a name under `.localhost`, or a loopback address such as `127.0.0.1`. It also signs nobody in when a request names another host, or has a header that a proxy adds (`X-Forwarded-For`, `X-Forwarded-Host` or `Forwarded`). The log says so once.
+
+**There are no roles.** Once there is sign-in, anyone who can sign in sees and changes everything, until your project adds permissions. The service is the place to check them. It does not know the user by itself: `http.go` reads it with `httpx.CurrentUser(ctx)` and passes it on.
+
+**Also missing:** limits on how often someone may call the API, a record of who changed what, and a CI workflow in new projects. Run `null check` in your own CI.
+
+## What is protected
+
+- **Every operation says who may call it.** Without `httpx.SignedIn()` or `httpx.Public()`, the app does not start. `null routes` shows the list.
+- **Input is checked twice**: by the tags on the Go types, and by the service. The database has limits of its own. A request may have 1 MB.
+- **SQL is never put together from text.** The generated code sends the values separately from the SQL.
+- **Other sites cannot change data for your user.** When a page of another site sends a request that can change data (POST, PUT, PATCH, DELETE), it is refused, unless [`ALLOWED_ORIGINS`](settings.md#allowed_origins) lists that site. So you need no CSRF tokens, as long as you follow one rule: **never change data in a GET operation**. A GET from another site does run, although that site cannot read the answer.
+- **The browser loads only from your own app.** A Content Security Policy blocks other addresses and all inline scripts and styles. Other sites cannot show your app in a frame. This holds for the built app: under `null dev` the pages come from Vite, without this policy, so try the built app before you rely on something from another address. To allow an address, see [Settings](settings.md#constants-in-settingsgo).
+- **HTTPS.** In production, `BASE_URL` must be `https://`, and browsers are told to use only HTTPS for a year. The app itself listens on `127.0.0.1`, so a web server with a certificate goes in front of it.
+- **Errors do not tell secrets.** The answer only says "Internal Server Error", and the reason is [in the log](logs.md). Messages about wrong settings never show a password.
+- **Search engines** are asked to leave the API alone, by `web/public/robots.txt`. That is a request, not a protection.
+
+## Packages
+
+Attacks through npm usually sit in a release of the last few days, and are found quickly. So:
+
+- An npm package must be at least 7 days old, also one that another package brings along.
+- npm itself picks only versions of that age when you install or update a package (`min-release-age` in `web/.npmrc`). npm 11.10 and later knows this setting; an older one ignores it, some with a warning.
+- Install scripts of packages do not run (`web/.npmrc`).
+- Versions are exact, and lock files are committed.
+
+`null check` looks up the age in the npm registry when `web/package-lock.json` is not the one of the main branch, and always in CI. If a package is too young, it fails and names an older version. Without a network it only warns; in CI it fails.
+
+Go has no such check. Go does compare every module with a public list of checksums, and runs no code of a module when it is downloaded.
+
+## Secrets
+
+Secrets are in the environment, and on your computer in `.env`, which git ignores. The password in `compose.yaml` is committed on purpose. It is only for the database on your computer, which nobody else can reach.
+
+## Report a problem
+
+Please [open an issue](https://github.com/zf201/nullstack/issues) that only says that you found a security problem in nullstack, without any details. We will then agree on a private way to send them.

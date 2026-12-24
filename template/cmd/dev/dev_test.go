@@ -1,0 +1,198 @@
+package main
+
+import (
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"example.com/app/internal/platform/testkit"
+)
+
+func TestStopKillsWhatIgnoresTheSignal(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	p, err := start(&testkit.Buffer{}, "sh", "-c", `trap "" TERM; (trap "" TERM; while :; do sleep 0.1; done) & echo $! > "`+pidFile+`"; while :; do sleep 0.1; done`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grandchild := waitForPID(t, pidFile)
+	p.stop(200*time.Millisecond, nil)
+	waitUntilGone(t, p.cmd.Process.Pid)
+	waitUntilGone(t, grandchild)
+}
+
+func TestStopWaitsForACleanEnd(t *testing.T) {
+	ready := filepath.Join(t.TempDir(), "ready")
+	var out testkit.Buffer
+	p, err := start(&out, "sh", "-c", `trap 'sleep 0.3; echo cleaned up; exit 0' TERM; echo $$ > "`+ready+`"; while :; do sleep 0.05; done`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForPID(t, ready)
+	p.stop(10*time.Second, nil)
+	if !strings.Contains(out.String(), "cleaned up") {
+		t.Errorf("output = %q, want the process to finish by itself", out.String())
+	}
+}
+
+func TestScanSeesOnlyTheAppsFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a.go", "x/q.sql", "go.mod"} {
+		write(t, root, name, "1")
+	}
+	first := scan(root)
+	for _, name := range []string{"web/node_modules/p/x.go", "web/dist/x.go", ".git/x.go", "web/src/app.ts", "notes.txt"} {
+		write(t, root, name, "1")
+	}
+	if !first.same(scan(root)) {
+		t.Error("a file that is not part of the app counts as a change")
+	}
+	for what, change := range map[string]func(){
+		"a longer file": func() { write(t, root, "a.go", "12") },
+		"a later file":  func() { os.Chtimes(filepath.Join(root, "x/q.sql"), time.Time{}, time.Now().Add(time.Hour)) },
+		"a new file":    func() { write(t, root, "y/b.go", "") },
+		"a lost file":   func() { os.Remove(filepath.Join(root, "go.mod")) },
+	} {
+		before := scan(root)
+		change()
+		if before.same(scan(root)) {
+			t.Errorf("%s does not count as a change", what)
+		}
+	}
+}
+
+const fakeApp = `package main
+
+import (
+	"fmt"
+	"os"
+	"time"
+)
+
+func main() {
+	if os.Args[1] == "migrate" {
+		fmt.Println("nothing to apply")
+		return
+	}
+	fmt.Println("serving VERSION")
+	time.Sleep(time.Hour)
+}
+`
+
+func TestFailedBuildKeepsTheOldAPI(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module x\n\ngo 1.27\n")
+	write(t, root, "cmd/app/main.go", strings.Replace(fakeApp, "VERSION", "one", 1))
+	t.Chdir(root)
+	var out testkit.Buffer
+	api := &apiServer{out: &out, bin: t.TempDir(), grace: time.Second}
+	defer api.stop(nil)
+
+	api.rebuild(t.Context(), nil)
+	eventually(t, "the first version", func() bool { return strings.Contains(out.String(), "serving one") })
+	first := api.process
+
+	write(t, root, "cmd/app/main.go", "package main\n\nfunc main() { oops }\n")
+	api.rebuild(t.Context(), nil)
+	if api.process != first || first.ended() || !strings.Contains(out.String(), "undefined: oops") {
+		t.Errorf("the old version still runs = %t; output %s", !first.ended(), out.String())
+	}
+
+	write(t, root, "cmd/app/main.go", strings.Replace(fakeApp, "VERSION", "two", 1))
+	api.rebuild(t.Context(), nil)
+	eventually(t, "the second version", func() bool { return strings.Contains(out.String(), "serving two") })
+	if !first.ended() {
+		t.Error("the old version still runs beside the new one")
+	}
+
+	second := api.process
+	write(t, root, "cmd/app/main_test.go", "package main\n")
+	api.rebuild(t.Context(), nil)
+	if api.process != second {
+		t.Error("the app was restarted although nothing in it changed")
+	}
+}
+
+func TestTakenPort(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	n, _ := strconv.Atoi(port)
+	err = portFree("WEB_PORT", n)
+	if err == nil || !strings.Contains(err.Error(), port) || !strings.Contains(err.Error(), "WEB_PORT") {
+		t.Errorf("error = %v, want the port and the setting", err)
+	}
+	l.Close()
+	if err := portFree("WEB_PORT", n); err != nil {
+		t.Errorf("error = %v for a free port", err)
+	}
+}
+
+func TestWebPort(t *testing.T) {
+	for value, want := range map[string]int{"": 5173, "3000": 3000, "x": 0, "70000": 0} {
+		got, err := webPort(func(string) string { return value })
+		if got != want || (err != nil) != (want == 0) {
+			t.Errorf("webPort(%q) = %d, %v; want %d", value, got, err, want)
+		}
+	}
+}
+
+func TestLabelledLinesStayWhole(t *testing.T) {
+	var out strings.Builder
+	c := &console{w: &out}
+	api, web := c.labelled("api"), c.labelled("web")
+	api.Write([]byte("one\ntw"))
+	web.Write([]byte("three\n"))
+	api.Write([]byte("o\nlast"))
+	api.flush()
+	if want := "api │ one\nweb │ three\napi │ two\napi │ last\n"; out.String() != want {
+		t.Errorf("output = %q, want %q", out.String(), want)
+	}
+}
+
+func TestConsoleTellsWhenNobodyReads(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	defer w.Close()
+	stopped := false
+	c := &console{w: w, closed: func() { stopped = true }}
+	c.Write([]byte("x"))
+	if !stopped {
+		t.Error("a closed output did not stop the command")
+	}
+}
+
+func TestLastWordsOfTheAPIAreShown(t *testing.T) {
+	for name, end := range map[string]func(a *apiServer){
+		"stopped": func(a *apiServer) { a.stop(nil) },
+		"crashed": func(a *apiServer) { <-a.ended(); a.reportEnd() },
+	} {
+		script := "printf 'last words'"
+		if name == "stopped" {
+			script += "; while :; do sleep 0.05; done"
+		}
+		out := &testkit.Buffer{}
+		label := (&console{w: out}).labelled("api")
+		p, err := start(label, "sh", "-c", script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the output", func() bool {
+			label.mu.Lock()
+			defer label.mu.Unlock()
+			return len(label.partial) > 0
+		})
+		end(&apiServer{out: label, process: p, grace: time.Second})
+		if !strings.Contains(out.String(), "api │ last words\n") {
+			t.Errorf("%s: output = %q, want the unfinished line", name, out.String())
+		}
+	}
+}

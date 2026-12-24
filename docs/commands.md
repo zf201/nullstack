@@ -1,0 +1,141 @@
+# Commands
+
+This page lists every command: those of `null`, those of a project, and those of the app itself.
+
+In a terminal, `null` lists the commands of the project you are in, and `null check --help` says more about one of them.
+
+## Everywhere
+
+`null` handles these itself, also outside a project.
+
+### `null new`
+
+Makes a project: a copy of the template with its own names, its own database and ports, a `.env`, a git repository and a first commit.
+
+```sh
+null new shop --module github.com/you/shop
+```
+
+| Flag | Meaning |
+|---|---|
+| `--module <path>` | the path of the Go code; without it, the name of the project |
+| `--from <folder>` | copy this template folder instead of downloading the one of your version of `null` |
+
+A name has 3 to 40 lower-case letters, digits and single `-`, and starts with a letter. The version of nullstack that a project came from is in its `.nullstack-version`. Projects do not follow later versions.
+
+Inside another git repository, `null new` makes no repository and no commit, and says so.
+
+### `null version`
+
+Prints the version of `null`. `null --version` does the same.
+
+### `null update`
+
+Installs the newest release of `null`. It never changes a project.
+
+| Flag | Meaning |
+|---|---|
+| `--check` | only say whether there is a newer release |
+
+## In a project
+
+These belong to the project, in its `cmd/dev`, so each project keeps the commands it was made with. They work in every folder of the project. Without `null`, use `go run ./cmd/dev check` in the project's main folder.
+
+`null` runs code of the project you are in, so use it only in projects you trust.
+
+### `null dev`
+
+Runs the database, the API and the web app. It applies new migrations and reloads when you save a file. When a build fails, the old API keeps running.
+
+```sh
+null dev
+```
+
+Ctrl+C stops everything but the database. `null dev` also stops when its shell ends; `nohup null dev &` keeps it running.
+
+### `null check`
+
+Compares the generated files with their sources, then runs the linters and all tests, and tries to build the web app. It changes no file, so the build that `web/dist` holds stays as it is. The database must run.
+
+| Flag | Meaning |
+|---|---|
+| `--fast` | test only the Go packages that your uncommitted changes can affect, and skip the web app if nothing in `web/` or `api/` changed |
+
+If `web/package-lock.json` is not the one of the main branch, it also checks [the age of the packages](security.md#packages).
+
+### `null gen`
+
+Writes the generated files: the Go code for your SQL, `api/openapi.json` and the web client. Run it after you change a migration, a `queries.sql` or an operation of the API.
+
+The first run builds the tools, which can take minutes.
+
+### `null routes`
+
+Lists the operations of the API, and who may call them.
+
+```text
+GET    /api/customers        list-customers    signed in
+POST   /api/customers        create-customer   signed in
+GET    /api/customers/{id}   get-customer      signed in
+```
+
+### `null db up`
+
+Starts the database in Docker, unless one already answers at `DATABASE_URL`. It also removes old test databases, left by tests that were stopped.
+
+### `null db migrate`
+
+Applies the migrations that the database does not have yet. `null dev` does this too.
+
+### `null db reset`
+
+Deletes the database, creates it again and applies all migrations. **All local data is lost.** It works only on a database on your computer, and says which one it deleted.
+
+| Flag | Meaning |
+|---|---|
+| `--yes` | do not ask first; without a terminal it is required |
+
+### `null db shell`
+
+Opens `psql`, or runs the SQL that it gets:
+
+```sh
+echo 'SELECT count(*) FROM customers' | null db shell
+```
+
+## The app itself
+
+The binary of a project has its own commands. While you develop, the commands above call them for you. To build and start it by hand, in the project's main folder:
+
+```sh
+npm run build --prefix web
+go build ./cmd/app
+./app migrate
+./app serve
+```
+
+It listens on `127.0.0.1` only, at `PORT`. In front of it goes a web server that handles HTTPS.
+
+### `app serve`
+
+Runs the web server and the jobs.
+
+| Flag | Meaning |
+|---|---|
+| `--no-jobs` | save jobs but do not run them |
+
+### `app migrate`
+
+Applies the migrations that the database does not have yet.
+
+| Flag | Meaning |
+|---|---|
+| `--status` | only list them |
+
+### `app openapi`
+
+Prints the API as an OpenAPI document. `null gen` saves it as `api/openapi.json`.
+
+### `app routes`
+
+Prints the list that `null routes` shows.

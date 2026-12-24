@@ -1,0 +1,5 @@
+node_modules
+# The build. go:embed needs the folder to exist, so .gitkeep is committed; the
+# build brings it back from public/.
+/dist/*
+!/dist/.gitkeep

@@ -1,0 +1,35 @@
+name: "nullstack-nullapp"
+
+# The development and test database. Postgres 13 is the oldest version the app must run on.
+services:
+  postgres:
+    image: postgres:13-alpine
+    environment:
+      POSTGRES_USER: "nullapp"
+      # In git for everyone to see: it only keeps projects from using the wrong
+      # database by mistake.
+      POSTGRES_PASSWORD: "nullapp-password"
+      POSTGRES_DB: "nullapp"
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # -h asks over TCP, which the temporary server of the first start does not answer.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "nullapp", "-d", "nullapp"]
+      interval: 1s
+      retries: 30
+
+  # Only for CACHE_URL=redis://127.0.0.1:55379 and the Redis tests, with
+  # TEST_REDIS_URL set to it: docker compose --profile redis up -d redis
+  redis:
+    image: redis:8-alpine
+    profiles: [redis]
+    # A cache: nothing is written to disk, and when full the least recently used
+    # entries go.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "127.0.0.1:55379:6379"
+
+volumes:
+  postgres-data:

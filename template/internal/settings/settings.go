@@ -1,0 +1,130 @@
+// Package settings holds the values a project may want to change and that are the
+// same on every server. Values that differ per server, and secrets, come from the
+// environment: see platform/config.
+package settings
+
+import "time"
+
+// Stopping the app takes at most ShutdownTimeout for requests, then
+// JobShutdownTimeout and JobInterruptTimeout for jobs, then DatabaseCloseTimeout:
+// 17 seconds in all. What starts the app must wait longer than that before it
+// kills it.
+
+// Web server
+const (
+	// MaxBodyBytes limits a request body, unless the operation sets its own limit.
+	MaxBodyBytes = 1 << 20 // 1 MB
+	// ShutdownTimeout is how long open requests may take to finish when the app stops.
+	ShutdownTimeout = 8 * time.Second
+)
+
+// Database
+const (
+	// DatabaseConns is the most connections the app holds, besides one on which it
+	// hears of new jobs; shared hosting allows few.
+	DatabaseConns = 5
+	// DatabaseConnectTimeout is how long the app waits for the database to answer.
+	DatabaseConnectTimeout = 10 * time.Second
+	// DatabaseStatementTimeout is how long one SQL statement of the app may take,
+	// so that a slow one does not hold a connection for good. It is not for
+	// migrations. A job that needs longer runs SET LOCAL statement_timeout first, in
+	// its transaction. With a very large job table it also cuts off the nightly rebuild
+	// of River's indexes. River then logs "Found reindex artifact" each night, and
+	// skips that index until the leftover one, which ends in _ccnew, is dropped.
+	DatabaseStatementTimeout = 30 * time.Second
+	// DatabaseLockTimeout is how long a migration waits for a table that is in use.
+	// Meanwhile everyone else who wants the table waits behind it, so the migration
+	// gives up and is undone.
+	DatabaseLockTimeout = 5 * time.Second
+	// DatabaseCloseTimeout is how long the app waits at its end for connections
+	// that a request or job has not given back.
+	DatabaseCloseTimeout = 2 * time.Second
+)
+
+// Jobs
+const (
+	// JobWorkers is how many jobs run at the same time. Each may hold a database
+	// connection, and requests need some too.
+	JobWorkers = 2
+	// JobTimeout is how long one attempt at a job may take.
+	JobTimeout = time.Minute
+	// JobRescueAfter is how old an attempt must be before its job counts as left
+	// behind by an app that crashed. It has to be longer than JobTimeout, or jobs
+	// that still run would be started twice. River looks for such jobs every 30
+	// seconds and needs up to 7 more to start one again. So after a crash a job
+	// waits at most about 130 seconds, or longer if it had failed before.
+	JobRescueAfter = JobTimeout + 30*time.Second
+	// JobShutdownTimeout is how long running jobs may take to finish when the app
+	// stops. After it they are interrupted, to run again later.
+	JobShutdownTimeout = 5 * time.Second
+	// JobInterruptTimeout is how long interrupted jobs may take to return.
+	JobInterruptTimeout = 2 * time.Second
+)
+
+// Cache
+const (
+	// CacheTimeout is how long one call of the cache's store may take.
+	CacheTimeout = 500 * time.Millisecond
+	// CacheMemoryEntries and CacheMemoryBytes limit the memory cache, which counts
+	// keys and values. The least recently used entries go first.
+	CacheMemoryEntries = 10_000
+	CacheMemoryBytes   = 64 << 20 // 64 MB
+	// CacheRedisConns is the most connections the app holds to Redis; shared
+	// hosting allows few, and each takes memory.
+	CacheRedisConns = 5
+	// CacheCleanInterval is how often expired entries are removed from Postgres,
+	// and CacheCleanBatch how many rows one statement removes.
+	CacheCleanInterval = time.Hour
+	CacheCleanBatch    = 1000
+	// CacheWarnInterval is how often at most a failing cache is logged.
+	CacheWarnInterval = time.Minute
+)
+
+// Mail
+const (
+	// MailTimeout is how long sending one message may take.
+	MailTimeout = 30 * time.Second
+)
+
+// Log file, when LOG_FILE is set. It takes at most LogFileSize * LogFiles of disk.
+const (
+	// LogFileSize is how large the file may get before a new one is started.
+	LogFileSize = 5 << 20 // 5 MB
+	// LogFiles is how many files are kept: app.log, app.log.1 and app.log.2.
+	LogFiles = 3
+)
+
+// Lists
+const (
+	// PageSize is how many entries a list returns at a time.
+	PageSize = 50
+)
+
+// Other addresses from which the web app may load, besides its own, such as
+// "https://cdn.example.com". Browsers block everything else.
+var (
+	ExtraScriptSources  []string
+	ExtraStyleSources   []string
+	ExtraFontSources    []string
+	ExtraImageSources   []string
+	ExtraConnectSources []string // for fetch and WebSocket
+)
+
+// Browser protections
+const (
+	// HSTSMaxAge is how long browsers remember to use only https for this host, in
+	// production. It cannot be taken back sooner, so a host must keep https.
+	HSTSMaxAge = 365 * 24 * time.Hour
+	// CORSAllowedHeaders are the request headers that sites in ALLOWED_ORIGINS may
+	// send, besides those that browsers always allow.
+	CORSAllowedHeaders = "Content-Type"
+	// CORSMaxAge is how long browsers may remember what such a site may do.
+	CORSMaxAge = 10 * time.Minute
+)
+
+// Development
+const (
+	// MinPackageAge is how old an npm package must be, also one that another brings
+	// along. Attacks usually sit in fresh releases.
+	MinPackageAge = 7 * 24 * time.Hour
+)
