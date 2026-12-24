@@ -44,8 +44,7 @@ func OpenFile(path string, maxSize int64, maxFiles int) (io.WriteCloser, error) 
 	if maxSize < 1 || maxFiles < 1 {
 		return nil, errors.New("a log file needs a size and a number of files above zero")
 	}
-	// An earlier run may have left a part of a line.
-	f := &file{path: path, maxSize: maxSize, maxFiles: maxFiles, lockWait: lockWait, errOut: os.Stderr, torn: true}
+	f := &file{path: path, maxSize: maxSize, maxFiles: maxFiles, lockWait: lockWait, errOut: os.Stderr}
 	// Taken now, so that a lock which cannot work shows at the start and not at
 	// the first rotation. One that another process holds works: that process is
 	// rotating, or hangs while it does, and must not keep this one from starting.
@@ -74,7 +73,6 @@ type file struct {
 	log     *os.File    // nil when it has to be opened again
 	opened  os.FileInfo // of log, to tell whether it is still the file at path
 	stuck   bool        // the lock was not to be had, so do not wait for it again
-	torn    bool        // the file may end with a part of a line
 	failing bool        // the failure has been explained
 	closed  bool
 }
@@ -111,34 +109,40 @@ func (f *file) append(p []byte) error {
 		return err
 	}
 	if f.full(size, p) {
-		if err := f.rotate(p); err != nil {
+		if size, err = f.rotate(p); err != nil {
 			return err
 		}
 	}
-	// A part of a line is never cut off, because the other process may have
-	// written after it. The next line starts on a new one instead.
-	if f.torn && endsWithinLine(f.path) {
+	// A full disk can take a part of a line, of this process or of the other one.
+	// It is not cut off, because the other one may have written after it: the
+	// next line starts on a new one instead.
+	if f.endsWithinLine(size) {
 		p = append([]byte{'\n'}, p...)
 	}
-	n, err := f.log.Write(p)
-	f.torn = err != nil && (f.torn || n > 0)
+	_, err = f.log.Write(p)
 	return err
 }
 
-// endsWithinLine reports whether the last line of the file at path is not ended.
-func endsWithinLine(path string) bool {
-	file, err := os.Open(path)
-	if err != nil {
-		return false
+// endsWithinLine reports whether the last line of the file, of the given size, is
+// not ended. size is 0 for a new file.
+//
+// Linux can show the other process's write while it is half done. So a line
+// counts as unfinished only if the file has not grown a moment later. Should
+// that write take longer than that, the file gets an empty line.
+func (f *file) endsWithinLine(size int64) bool {
+	var last [1]byte
+	for size > 0 {
+		if _, err := f.log.ReadAt(last[:], size-1); err != nil || last[0] == '\n' {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+		info, err := f.log.Stat()
+		if err != nil || info.Size() == size {
+			return err == nil
+		}
+		size = info.Size()
 	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || info.Size() == 0 {
-		return false
-	}
-	last := make([]byte, 1)
-	_, err = file.ReadAt(last, info.Size()-1)
-	return err == nil && last[0] != '\n'
+	return false
 }
 
 // current makes sure that the open file is the one at path, which another process
@@ -169,7 +173,7 @@ func (f *file) open() error {
 	if info, err := os.Stat(f.path); err == nil && !info.Mode().IsRegular() {
 		return &fs.PathError{Op: "open", Path: f.path, Err: errNotRegular}
 	}
-	log, err := os.OpenFile(f.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	log, err := os.OpenFile(f.path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -183,16 +187,17 @@ func (f *file) open() error {
 }
 
 // rotate makes every file one number older, which drops the oldest, and opens a
-// new one for p. Another process may have done so meanwhile.
-func (f *file) rotate(p []byte) error {
+// new one for p, whose size it returns. Another process may have done so
+// meanwhile.
+func (f *file) rotate(p []byte) (int64, error) {
 	lock, err := f.acquire()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer lock.Close() // which releases the lock
 	size, err := f.current()
 	if err != nil || !f.full(size, p) {
-		return err
+		return size, err
 	}
 	name := func(age int) string {
 		if age == 0 {
@@ -202,15 +207,15 @@ func (f *file) rotate(p []byte) error {
 	}
 	if f.maxFiles == 1 {
 		if err := os.Remove(f.path); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	for age := f.maxFiles - 1; age > 0; age-- {
 		if err := os.Rename(name(age-1), name(age)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+			return 0, err
 		}
 	}
-	return f.open()
+	return 0, f.open()
 }
 
 // acquire takes the lock under which path is rotated; closing the file releases

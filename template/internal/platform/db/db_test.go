@@ -3,6 +3,8 @@ package db_test
 import (
 	"context"
 	"errors"
+	"net"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -63,5 +65,88 @@ func TestInTxCommitsOnlyWithoutError(t *testing.T) {
 	}
 	if bodies != "kept" {
 		t.Errorf("rows = %q, want only the committed one", bodies)
+	}
+}
+
+// Errors of Open end up on standard error and in the log file. An address with a
+// special character that is not percent-encoded is split in the wrong place, and
+// what is left of the password then looks like a host, a port or a database.
+func TestOpenNeverShowsThePassword(t *testing.T) {
+	server, err := url.Parse(testkit.ServerURL())
+	if err != nil {
+		t.Fatal("TEST_DATABASE_URL is not a valid URL")
+	}
+	// The real server, so that what it says about an address is tested too.
+	at := server.Host
+	host, port, err := net.SplitHostPort(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	specials := []string{"/", "?", "#", ":", "@", "%", "%zz", "%41", "&", "=", " ", ",", "[", "]", "@/", "/@", "?x=", "#@", "&Wvut="}
+	var passwords []string
+	for _, c := range specials {
+		for _, lead := range []string{"48151", "Hbnm"} {
+			passwords = append(passwords, lead+c+"Zqxw", lead+c+"Zqxw"+c+"Jvkp", c+lead, lead+c)
+		}
+	}
+	// What the server is sent only after it let the client in: a password that is
+	// cut right after the server's own.
+	real, _ := server.User.Password()
+	passwords = append(passwords, real+"&Zqxw=1", real+" Zqxw=1")
+	forms := map[string]func(password string) string{
+		"before the @": func(p string) string { return "postgres://app:" + p + "@" + at + "/app?sslmode=disable" },
+		"without a user": func(p string) string {
+			return "postgresql://:" + p + "@" + at + "/app?sslmode=disable"
+		},
+		"in the query": func(p string) string {
+			return "postgres://" + at + "/app?sslmode=disable&user=" + server.User.Username() + "&password=" + p
+		},
+		"key=value": func(p string) string {
+			return "host=" + host + " port=" + port + " sslmode=disable dbname=app user=" + server.User.Username() + " password=" + p
+		},
+	}
+	// Neither leading digits, which can pass for a port, nor the rest.
+	parts := []string{"48151", "hbnm", "zqxw", "jvkp", "wvut"}
+	for form, address := range forms {
+		t.Run(form, func(t *testing.T) {
+			t.Parallel()
+			for _, password := range passwords {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				pool, err := db.Open(ctx, address(password))
+				cancel()
+				if err == nil {
+					pool.Close()
+					continue
+				}
+				for _, part := range parts {
+					if strings.Contains(strings.ToLower(err.Error()), part) {
+						t.Errorf("password %q: the error shows a part of it: %v", password, err)
+						break
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestOpenSaysHowToWriteTheAddress(t *testing.T) {
+	for _, address := range []string{
+		"postgres://app:12/s3cret@127.0.0.1:1/app",
+		"postgres://app:s3@cret@127.0.0.1:1/app",
+		"postgres://127.0.0.1:1/app?user=app&password=s3cret",
+		"host=127.0.0.1 port=1 password=s3cret",
+	} {
+		_, err := db.Open(context.Background(), address)
+		if err == nil || !strings.Contains(err.Error(), "percent-encoded") || strings.Contains(err.Error(), "s3") {
+			t.Errorf("Open(%s) = %v, want how to write it", address, err)
+		}
+	}
+}
+
+// Encoded, every character works: the address is taken apart where it should be.
+func TestOpenTakesAnEncodedPassword(t *testing.T) {
+	_, err := db.Open(context.Background(), "postgres://app:12%2Fs3%40cret%3F%23@127.0.0.1:1/my%40db?sslmode=disable")
+	if err == nil || !strings.Contains(err.Error(), "cannot reach the database") || !strings.Contains(err.Error(), "database=my@db") {
+		t.Errorf("error = %v, want an attempt to reach the database", err)
 	}
 }

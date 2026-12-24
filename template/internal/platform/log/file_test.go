@@ -696,3 +696,22 @@ func TestOneFile(t *testing.T) {
 		t.Errorf("files = %q, want only app.log with the newest line", got)
 	}
 }
+
+// The other writer knows nothing of the part that a write of this one left.
+func TestOtherWriterStartsAfterAPartialLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	failed, _ := openTest(t, path, 1000, 3)
+	other, _ := openTest(t, path, 1000, 3)
+	write(t, other, line("b", 1, 100))
+	// What a full disk leaves of a line of failed.
+	half := line("a", 1, 100)[:50]
+	if _, err := failed.(*file).log.WriteString(half); err != nil {
+		t.Fatal(err)
+	}
+	write(t, other, line("b", 2, 100))
+	write(t, other, line("b", 3, 100))
+	want := line("b", 1, 100) + half + "\n" + line("b", 2, 100) + line("b", 3, 100)
+	if got := read(t, path); got != want {
+		t.Errorf("app.log = %q, want %q", got, want)
+	}
+}

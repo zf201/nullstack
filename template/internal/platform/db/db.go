@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,10 +16,49 @@ import (
 
 // errInvalidURL replaces the parser's own error, which can quote the address,
 // password included.
-var errInvalidURL = errors.New("the database address is not a valid Postgres URL")
+var errInvalidURL = errors.New("the database address is not a valid postgres:// URL; special characters in it, " +
+	"above all in the password, must be percent-encoded, such as / as %2F and @ as %40")
+
+// CheckAddress refuses an address that pgx would take apart in the wrong place.
+// Parts of the password would then pass for a host, a port, a database or a
+// setting of the server, and errors name those. Call it before pgx gets an
+// address.
+//
+// It only takes URLs, as the key=value form cannot be checked, and a raw "@" only
+// once, after the user and the password: in a database name or a query it has to
+// be written as %40 too.
+func CheckAddress(address string) error {
+	rest, found := strings.CutPrefix(address, "postgres://")
+	if !found {
+		rest, found = strings.CutPrefix(address, "postgresql://")
+	}
+	if !found {
+		return errInvalidURL
+	}
+	// pgx ends the user and the password at the first "@", unless a "/" comes
+	// first.
+	if at := strings.IndexByte(rest, '@'); at >= 0 {
+		if strings.Contains(rest[:at], "/") || strings.Contains(rest[at+1:], "@") {
+			return errInvalidURL
+		}
+		rest = rest[at+1:]
+	}
+	// A "&" in a password in the query would start the next setting.
+	_, query, _ := strings.Cut(rest, "?")
+	for pair := range strings.SplitSeq(query, "&") {
+		key, _, _ := strings.Cut(pair, "=")
+		if key, err := url.QueryUnescape(key); err != nil || strings.Contains(key, "password") {
+			return errInvalidURL
+		}
+	}
+	return nil
+}
 
 // Open returns a pool for the database at url, after checking that it answers.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	if err := CheckAddress(url); err != nil {
+		return nil, err
+	}
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, errInvalidURL

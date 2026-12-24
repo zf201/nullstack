@@ -310,6 +310,7 @@ func TestRunServeLogsWhyItEnded(t *testing.T) {
 		"port taken":        {"PORT", busyPort, "address already in use"},
 		"no database":       {"DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/app?sslmode=disable", "cannot reach the database"},
 		"not migrated":      {"DATABASE_URL", testkit.EmptyDatabase(t), "start jobs"},
+		"bad database URL":  {"DATABASE_URL", "postgres://app:12/s3cret@127.0.0.1:1/app", "percent-encoded"},
 		"wrong mail server": {"SMTP_URL", "smtp://user:s3cret/x@mail.example.com", "SMTP_URL must"},
 	} {
 		t.Run(name, func(t *testing.T) {
