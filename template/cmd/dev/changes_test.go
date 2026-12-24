@@ -61,6 +61,7 @@ func TestFastRunsWhatAChangeCanBreak(t *testing.T) {
 		{"only a test", "tested/tested_test.go", "package tested\n", "x/tested x/above", false},
 		{"a file beside the code", "files/sql", "select 1", "x/files", false},
 		{"test data", "middle/testdata/x y.txt", "", "x/middle x/tested x/top", false},
+		{"text as test data", "middle/testdata/x.md", "", "x/middle x/tested x/top", false},
 		{"a file of no package", "sqlc.yaml", "version: 2", "./...", false},
 		{"the module", "go.mod", "module x\n\ngo 1.27.5\n", "./...", false},
 		{"web", "web/app.ts", "x", "", true},

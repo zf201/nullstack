@@ -23,7 +23,7 @@ func checkSteps(goPackages []string) []Step {
 	return []Step{
 		{Name: "go test", Cmd: append([]string{"go", "test"}, goPackages...)},
 		{Name: "go vet", Cmd: []string{"go", "vet", "./..."}},
-		{Name: "gofmt", Run: gofmt, Fix: "go fmt ./..."},
+		{Name: "gofmt", Run: gofmt},
 		{Name: "web types", Dir: "web", Cmd: []string{"node_modules/.bin/tsc", "--noEmit"}},
 		{Name: "web tests", Dir: "web", Cmd: []string{"node_modules/.bin/vitest", "run"}},
 	}
@@ -101,7 +101,8 @@ func testDatabase(ctx context.Context) error {
 }
 
 func gofmt(_ context.Context, w io.Writer) error {
-	wrong := 0
+	broken := 0
+	fix := "gofmt -w" // not go fmt, which skips testdata
 	err := walkProject(".", func(path string, _ os.DirEntry) error {
 		if filepath.Ext(path) != ".go" {
 			return nil
@@ -112,18 +113,34 @@ func gofmt(_ context.Context, w io.Writer) error {
 		}
 		formatted, err := format.Source(source)
 		if err != nil {
-			wrong++
+			broken++
 			fmt.Fprintf(w, "%s:%v\n", path, err)
 		} else if !bytes.Equal(source, formatted) {
-			wrong++
+			fix += " " + shellQuote(path)
 			fmt.Fprintln(w, path)
 		}
 		return nil
 	})
-	if err == nil && wrong > 0 {
-		err = errors.New("not formatted")
+	switch {
+	case err != nil:
+		return err
+	case fix != "gofmt -w":
+		return fixable{errors.New("not formatted"), fix}
+	case broken > 0:
+		return errors.New("not valid Go")
 	}
-	return err
+	return nil
+}
+
+// shellQuote makes a shell read path as one word.
+func shellQuote(path string) string {
+	plain := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-", r)
+	}
+	if !strings.ContainsFunc(path, func(r rune) bool { return !plain(r) }) {
+		return path
+	}
+	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
 
 // walkProject visits the project's files, without those of others, the builds
@@ -147,6 +164,10 @@ func walkProject(root string, visit func(path string, entry os.DirEntry) error) 
 		if err != nil {
 			return err
 		}
-		return visit(filepath.ToSlash(relative), entry)
+		err = visit(filepath.ToSlash(relative), entry)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // as above, or a link to nowhere, as editors leave them
+		}
+		return err
 	})
 }
