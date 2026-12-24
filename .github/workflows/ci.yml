@@ -145,6 +145,9 @@ jobs:
           git clone . "$RUNNER_TEMP/clone"
           go -C "$RUNNER_TEMP/clone" build ./...
         working-directory: ${{ runner.temp }}/demo-app
+      # GitHub runs the workflow of a project only there, so here it is only read.
+      - name: Its workflow is valid
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml "$RUNNER_TEMP"/demo-app/.github/workflows/*.yml
       - run: npm ci --prefix web
         working-directory: ${{ runner.temp }}/demo-app
       - run: null check

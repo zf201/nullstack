@@ -655,3 +655,54 @@ func TestOnlyTheTemplateIsASource(t *testing.T) {
 		t.Errorf("Create from another project = %v, want a refusal", err)
 	}
 }
+
+// ownWorkflow runs the checks of nullstack itself.
+const ownWorkflow = "../../../.github/workflows/ci.yml"
+
+func TestProjectsHaveAWorkflow(t *testing.T) {
+	src, _, err := FromFolder(t.Context(), templateFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitConfig(t, identity+"[core]\n\texcludesFile = "+filepath.Join(t.TempDir(), "ignore")+"\n")
+	dir, _ := create(t, src, Options{Name: "demo-shop", Module: "github.com/ana/demo-shop"})
+	const file = ".github/workflows/ci.yml"
+	if committed, err := git(t.Context(), dir, "ls-files", ".github"); err != nil || committed != file {
+		t.Errorf("git has %q, %v; want %s only", committed, err, file)
+	}
+	workflow := read(t, dir, file)
+
+	for _, want := range []string{
+		"go run ./cmd/dev check\n", "govulncheck", "image: postgres:",
+		"\npermissions:\n  contents: read\n\n", "\nconcurrency:\n", "persist-credentials: false",
+	} {
+		if !strings.Contains(workflow, want) {
+			t.Errorf("the workflow has no %q", want)
+		}
+	}
+	// It has to work in a new repository, where nobody has set anything.
+	for _, unwanted := range []string{"secrets.", "vars.", "template/", "cli/", "write", "pull_request_target"} {
+		if strings.Contains(workflow, unwanted) {
+			t.Errorf("the workflow has %q", unwanted)
+		}
+	}
+	jobs, limits := regexp.MustCompile(`(?m)^    runs-on: `), regexp.MustCompile(`(?m)^    timeout-minutes: \d+$`)
+	if n, limited := len(jobs.FindAllString(workflow, -1)), len(limits.FindAllString(workflow, -1)); n == 0 || n != limited {
+		t.Errorf("%d of %d jobs have a time limit", limited, n)
+	}
+
+	// The same versions as here, so that one update is not forgotten in the other.
+	own := read(t, ownWorkflow)
+	uses := regexp.MustCompile(`(?m)uses: .*$|govulncheck@v[0-9.]+|node-version: .*$`).FindAllString(workflow, -1)
+	if len(uses) < 4 {
+		t.Errorf("found only %q", uses)
+	}
+	for _, use := range uses {
+		if strings.HasPrefix(use, "uses:") && !regexp.MustCompile(`@[0-9a-f]{40} # v\d`).MatchString(use) {
+			t.Errorf("%q is not pinned to a commit", use)
+		}
+		if !strings.Contains(own, use+"\n") {
+			t.Errorf("%q is not in the workflow of nullstack", use)
+		}
+	}
+}

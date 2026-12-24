@@ -28,6 +28,8 @@ null db up
 null check
 ```
 
+On GitHub, `.github/workflows/ci.yml` runs the same check for every pull request.
+
 `null` alone lists all commands. Without it, `go run ./cmd/dev check` does the same as `null check`.
 
 ## Read more
