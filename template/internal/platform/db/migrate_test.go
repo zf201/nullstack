@@ -73,6 +73,9 @@ func TestMigrateListsWhatIsPending(t *testing.T) {
 	if want := append(appFiles(t), "river 001"); len(pending) < len(want) || !slices.Equal(pending[:len(want)], want) {
 		t.Fatalf("Pending = %q, want the app's files and then River's migrations", pending)
 	}
+	if tableExists(t, open(t, url), "goose_db_version") {
+		t.Error("Pending made a table, but it must only look")
+	}
 
 	applied, err := db.Migrate(ctx, url, quiet)
 	if err != nil {

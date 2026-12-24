@@ -103,6 +103,23 @@ func open(ctx context.Context, url, setting string, limit time.Duration) (*pgxpo
 	return pool, nil
 }
 
+// ServerVersion returns the version of Postgres at url, such as 13.23.
+func ServerVersion(ctx context.Context, url string) (string, error) {
+	pool, err := Open(ctx, url)
+	if err != nil {
+		return "", err
+	}
+	defer pool.Close()
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Release()
+	// Some add their own to it: "13.23 (Debian 13.23-1.pgdg120+1)".
+	version, _, _ := strings.Cut(conn.Conn().PgConn().ParameterStatus("server_version"), " ")
+	return version, nil
+}
+
 // InTx runs fn in one transaction, committed only when fn returns nil.
 func InTx(ctx context.Context, p *pgxpool.Pool, fn func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, p, fn)

@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"strings"
@@ -183,5 +184,17 @@ func TestStatementsHaveATimeLimit(t *testing.T) {
 	}
 	if got := setting(t, pool, "statement_timeout"); got != "30s" {
 		t.Errorf("statement_timeout after the transaction = %s, want 30s", got)
+	}
+}
+
+func TestServerVersion(t *testing.T) {
+	url := testkit.EmptyDatabase(t)
+	var number int // such as 130023
+	if err := open(t, url).QueryRow(t.Context(), "SELECT current_setting('server_version_num')::int").Scan(&number); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%d.%d", number/10000, number%10000)
+	if got, err := db.ServerVersion(t.Context(), url); err != nil || got != want {
+		t.Errorf("ServerVersion = %q, %v; want %q", got, err, want)
 	}
 }
