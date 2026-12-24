@@ -6,6 +6,7 @@ import boundaries from "eslint-plugin-boundaries";
 import a11y from "eslint-plugin-jsx-a11y-x";
 import hooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
+import { classes } from "./eslint.classes.js";
 
 /** The folders of src, from the top layer to the bottom one. */
 const layers = [
@@ -29,32 +30,27 @@ const noLazyReact = { selector: "ImportExpression[source.value=/^(react|react-do
 // everywhere. A new element here needs a sample in eslint.test.ts.
 const components = {
   button: 'Use <Button> from ui/Button, with variant="plain" where it needs a look of its own.',
-  input: "Use <Input> from ui/Input, or <Checkbox>, <SearchInput> or <SearchPicker>.",
+  input: "Use <Input> from ui/Input, or <Checkbox>, <FileInput>, <SearchInput> or <SearchPicker>.",
   select: "Use <Select> from ui/Select, or <SearchPicker> for records from the API.",
   textarea: "Use <Textarea> from ui/Textarea.",
   dialog: "Use <Dialog> from ui/Dialog, <FormDialog> from layouts/FormDialog, or confirm from ui/Confirm.",
   table: "Use <Table> from ui/Table, or <ListPage> from layouts/ListPage.",
 };
-const onlyInUi = Object.entries(components).map(([element, message]) => ({ selector: `JSXOpeningElement[name.name="${element}"]`, message }));
+const onlyInUi = Object.entries(components).flatMap(([element, message]) => [
+  { selector: `JSXOpeningElement[name.name="${element}"]`, message },
+  { selector: `CallExpression[callee.name=/^(h|createElement)$/][arguments.0.value="${element}"]`, message },
+]);
 
-// Classes that make no CSS here, or that break one of the two themes.
-const inClasses = (pattern, message) =>
-  ["Literal[value=", "TemplateElement[value.raw="].map((start) => ({ selector: `${start}/(^|[\\s:])${pattern}/]`, message }));
-const properties = "(bg|text|border|border-[trblxyse]|divide|outline|ring|fill|stroke|from|via|to|decoration|accent|caret|placeholder|shadow)";
-const palette =
-  "(black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|primary|muted)";
 const look = [
-  ...inClasses("dark:[a-z\\[]", "A colour of src/styles.css has a value for each theme already, so leave dark: out."),
-  ...inClasses(
-    `${properties}-${palette}(-\\d+)?(\\u002F\\d+)?(\\s|$)`,
-    "This colour does not exist here. Use one of src/styles.css, such as text-ink-2, bg-panel or text-danger-ink.",
-  ),
-  ...inClasses(`${properties}-\\[(#|rgb|hsl|oklch)`, "Colours are only in src/styles.css: use one of them, or add one there with a value for each theme."),
-  ...inClasses(
-    "(text-(lg|[2-9]xl)|rounded-([2-4]xl|xs)|shadow-(2xs|sm|md|lg|xl|2xl))(\\s|$)",
-    "This size does not exist here. The sizes of texts, corners and shadows are in src/styles.css.",
-  ),
-  { selector: 'JSXAttribute[name.name="style"]', message: "Use classes, so that sizes and colours stay those of src/styles.css." },
+  {
+    selector: 'JSXAttribute[name.name="style"]',
+    message:
+      "Use classes, so that sizes and colours stay those of src/styles.css. For a measure from data, such as a progress bar, use <progress> or an <svg>.",
+  },
+  {
+    selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
+    message: "Text from data could run as part of this page: show it as text, or make elements of it.",
+  },
 ];
 
 const of = (categories) => ({ file: { categories } });
@@ -76,7 +72,7 @@ export default defineConfig(
   },
   {
     files: ["src/**/*.{ts,tsx}"],
-    plugins: { boundaries, "react-hooks": hooks, "jsx-a11y-x": a11y },
+    plugins: { boundaries, "react-hooks": hooks, "jsx-a11y-x": a11y, local: { rules: { classes } } },
     settings: {
       "boundaries/files": layers,
       "boundaries/root-path": import.meta.dirname,
@@ -112,6 +108,7 @@ export default defineConfig(
           ],
         },
       ],
+      "local/classes": "error",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
       ...a11y.configs.recommended.rules,
@@ -140,5 +137,9 @@ export default defineConfig(
         { selector: "Program", message: "This folder is no layer: move the file to pages, features/<name>, layouts, ui or lib." },
       ],
     },
+  },
+  {
+    files: ["**/*.test.{ts,tsx}"],
+    rules: { "local/classes": "off" }, // a test is not on the screen
   },
 );
