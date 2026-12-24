@@ -135,7 +135,7 @@ func TestHandlerServesCustomers(t *testing.T) {
 }
 
 func TestRunRejectsUnknownCommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run"}, {"job", "run", "a", "extra"}} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), args, &bytes.Buffer{}, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "serve") {
@@ -282,6 +282,35 @@ func TestRunServeWithoutJobs(t *testing.T) {
 	app = startServe(t)
 	waitFor(t, "the mail", func() bool { return strings.Contains(app.stdout.String(), subject) })
 	app.stop()
+}
+
+func TestRunJob(t *testing.T) {
+	pool := testkit.Database(t)
+	h := newTestApp(t, "development", pool)
+	testkit.Client(t, h).Post("http://localhost/api/customers", map[string]string{"name": "Ana", "email": "ana@example.com"}).Want(http.StatusCreated)
+	setEnv(t, "DATABASE_URL", pool.Config().ConnString())
+	const kind = "customers.created"
+
+	var stdout, stderr testkit.Buffer
+	if code := run(t.Context(), []string{"job", "run", kind}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "ENV=development") {
+		t.Errorf("outside development: run = %d, %q; want 1 and the reason", code, stderr.String())
+	}
+	t.Setenv("ENV", "development")
+	if code := run(t.Context(), []string{"job", "run", "nope"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), kind) {
+		t.Errorf("unknown job: run = %d, %q; want 1 and the jobs there are", code, stderr.String())
+	}
+	if stdout.String() != "" {
+		t.Errorf("output = %q, want none yet", stdout.String())
+	}
+	if code := run(t.Context(), []string{"job", "run", kind}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Subject: New customer: Ana\n") {
+		t.Errorf("run = %d, %q, %q; want 0 and the mail", code, stdout.String(), stderr.String())
+	}
+	wantUntouchedJob(t, pool.Config().ConnString())
+
+	t.Setenv("DATABASE_URL", "postgres://app:app@db.example.com:5432/app")
+	if code := run(t.Context(), []string{"job", "run", kind}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "db.example.com") {
+		t.Errorf("another computer's database: run = %d, %q; want 1 and the reason", code, stderr.String())
+	}
 }
 
 func TestRunServeLogsToTheFile(t *testing.T) {

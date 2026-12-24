@@ -753,36 +753,22 @@ func TestExpiredRowsAreRemovedByAJob(t *testing.T) {
 		}
 	}
 	insertExpired(t, pool, 2*settings.CacheCleanBatch)
-	startCleanup(t, pool)
-	rows := func() (n int) {
-		if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM cache_entries").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
+	testkit.RunJob(t, cleaner(t, pool), "cache.remove_expired")
+	var rows int
+	var unlogged string
+	err = pool.QueryRow(t.Context(), "SELECT count(*), (SELECT relpersistence::text FROM pg_class WHERE relname = 'cache_entries') FROM cache_entries").Scan(&rows, &unlogged)
+	if err != nil || rows != 1 || !has(s, "kept") {
+		t.Errorf("%d rows, %v; want only the one that has not expired", rows, err)
 	}
-	for deadline := time.Now().Add(10 * time.Second); rows() != 1; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d rows, want the expired one gone", rows())
-		}
-	}
-	if !has(s, "kept") {
-		t.Error("the row that has not expired is gone")
-	}
-	var kind, unlogged string
-	err = pool.QueryRow(t.Context(), "SELECT kind, (SELECT relpersistence::text FROM pg_class WHERE relname = 'cache_entries') FROM river_job").Scan(&kind, &unlogged)
-	if err != nil || kind != "cache.remove_expired" || unlogged != "u" {
-		t.Errorf("job %q, table persistence %q, %v; want the cleanup and an unlogged table", kind, unlogged, err)
+	if unlogged != "u" {
+		t.Errorf("table persistence = %q, want an unlogged table", unlogged)
 	}
 }
 
 func TestOtherStoresHaveNoJob(t *testing.T) {
 	pool := testkit.Database(t)
-	registry := jobs.NewRegistry()
-	client, err := jobs.New(pool, registry, log.New(io.Discard))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cache.RegisterJobs(registry, cache.NewCache(newMemory(t), "test", log.New(io.Discard)))
+	client := testkit.Jobs(t, pool)
+	cache.RegisterJobs(client, cache.NewCache(newMemory(t), "test", log.New(io.Discard)))
 	// Without a worker the jobs do not start, and so no queue appears.
 	if err := client.Start(t.Context()); err != nil {
 		t.Fatal(err)
@@ -827,19 +813,8 @@ func TestCleanupKeepsItsProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startCleanup(t, pool)
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var failed bool
-		err := pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM river_job WHERE state = 'discarded')").Scan(&failed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if failed {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the cleanup did not fail")
-		}
+	if err := cleaner(t, pool).Run(t.Context(), "cache.remove_expired"); err == nil {
+		t.Fatal("the cleanup did not fail")
 	}
 	var left int
 	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM cache_entries").Scan(&left); err != nil || left != settings.CacheCleanBatch+1 {
@@ -856,47 +831,21 @@ func TestCleanupStopsAfterTheLastRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startCleanup(t, pool)
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var done bool
-		var statements int
-		err := pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM river_job WHERE state = 'completed'), (SELECT last_value FROM deletes)").Scan(&done, &statements)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if done {
-			if statements != 2 {
-				t.Errorf("%d statements for two batches, the second with one row; want 2", statements)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the cleanup did not finish")
-		}
+	testkit.RunJob(t, cleaner(t, pool), "cache.remove_expired")
+	var statements int
+	if err := pool.QueryRow(t.Context(), "SELECT last_value FROM deletes").Scan(&statements); err != nil || statements != 2 {
+		t.Errorf("%d statements for two batches, the second with one row, %v; want 2", statements, err)
 	}
 }
 
-// startCleanup runs the jobs of a postgres cache in pool until the test ends.
-func startCleanup(t *testing.T, pool *pgxpool.Pool) {
+// cleaner returns the jobs of a postgres cache in pool.
+func cleaner(t *testing.T, pool *pgxpool.Pool) *jobs.Client {
 	t.Helper()
 	s, _, err := cache.New("postgres", pool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := jobs.NewRegistry()
-	client, err := jobs.New(pool, registry, log.New(io.Discard))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cache.RegisterJobs(registry, cache.NewCache(s, "test", log.New(io.Discard)))
-	if err := client.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := client.Stop(ctx); err != nil {
-			t.Error(err)
-		}
-	})
+	client := testkit.Jobs(t, pool)
+	cache.RegisterJobs(client, cache.NewCache(s, "test", log.New(io.Discard)))
+	return client
 }

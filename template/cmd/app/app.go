@@ -33,18 +33,16 @@ import (
 // route, so tests can call the app without a port, and the jobs, which the caller
 // may start.
 func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache *cache.Cache, files fs.FS, l *slog.Logger) (http.Handler, *jobs.Client, error) {
-	// Services save jobs, and jobs call services. So the client is made first,
-	// with a registry that is still empty, then the services, and last the
-	// workers. They only have to be registered before the jobs start.
-	registry := jobs.NewRegistry()
-	jobClient, err := jobs.New(pool, registry, l)
+	// Services save jobs, and jobs call services. So the client is made first, then
+	// the services, and last the workers.
+	jobClient, err := jobs.New(pool, l)
 	if err != nil {
 		return nil, nil, err
 	}
 	customerService := customers.NewService(pool, customers.NewNotifier(jobClient))
-	customers.RegisterJobs(registry, customerService, sender, cfg.MailFrom)
+	customers.RegisterJobs(jobClient, customerService, sender, cfg.MailFrom)
 	// A module that caches gets appCache in its NewService.
-	cache.RegisterJobs(registry, appCache)
+	cache.RegisterJobs(jobClient, appCache)
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
@@ -88,26 +86,12 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) (err error) {
 			}
 		}()
 	}
-	sender, err := newSender(cfg, stdout)
-	if err != nil {
-		return err
-	}
-	pool, err := db.Open(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return err
-	}
 	l := log.New(logs)
-	defer closePool(pool, l)
-	store, closeStore, err := cache.New(cfg.CacheURL, pool)
-	if err != nil {
-		return fmt.Errorf("CACHE_URL %w", err)
-	}
-	defer closeStore.Close()
-	appCache := cache.NewCache(store, cachePrefix(cfg.BaseURL, pool), l)
-	handler, jobClient, err := newApp(cfg, pool, sender, appCache, web.Files(), l)
+	app, err := open(ctx, cfg, stdout, l)
 	if err != nil {
 		return err
 	}
+	defer app.close()
 
 	// Before the jobs start, so that a second instance, which finds the port
 	// taken, never runs any.
@@ -115,22 +99,84 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) (err error) {
 	if err != nil {
 		return err
 	}
-	appCache.Check(ctx)
-	warnPending(ctx, pool, l)
+	app.cache.Check(ctx)
+	warnPending(ctx, app.pool, l)
 	if withJobs {
-		if err := jobClient.Start(ctx); err != nil {
+		if err := app.jobs.Start(ctx); err != nil {
 			listener.Close()
 			return err
 		}
 	}
-	err = httpx.Serve(ctx, listener, handler, l)
+	err = httpx.Serve(ctx, listener, app.handler, l)
 
 	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.JobShutdownTimeout)
 	defer cancel()
-	if err := jobClient.Stop(stop); err != nil {
+	if err := app.jobs.Stop(stop); err != nil {
 		l.Warn("jobs cut off at shutdown", "error", err) // not a failure, as in httpx.Serve
 	}
 	return err
+}
+
+// runJob works one job now, for development. The app may run at the same time.
+func runJob(ctx context.Context, kind string, stdout, stderr io.Writer) error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	if cfg.Env != "development" {
+		return errors.New("app job run works only with ENV=development")
+	}
+	if _, err := db.ParseLocal(cfg.DatabaseURL); err != nil {
+		return err
+	}
+	app, err := open(ctx, cfg, stdout, log.New(stderr))
+	if err != nil {
+		return err
+	}
+	defer app.close()
+	if err := app.jobs.Run(ctx, kind); err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "done:", kind)
+	return nil
+}
+
+// opened is the app with everything it needs.
+type opened struct {
+	handler http.Handler
+	jobs    *jobs.Client
+	cache   *cache.Cache
+	pool    *pgxpool.Pool
+	close   func()
+}
+
+// open connects to the database, the cache and the mail server. Without a mail
+// server, mail goes to stdout.
+func open(ctx context.Context, cfg config.Config, stdout io.Writer, l *slog.Logger) (_ *opened, err error) {
+	sender, err := newSender(cfg, stdout)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	store, closeStore, err := cache.New(cfg.CacheURL, pool)
+	if err != nil {
+		closePool(pool, l)
+		return nil, fmt.Errorf("CACHE_URL %w", err)
+	}
+	closeAll := func() {
+		closeStore.Close()
+		closePool(pool, l)
+	}
+	appCache := cache.NewCache(store, cachePrefix(cfg.BaseURL, pool), l)
+	handler, jobClient, err := newApp(cfg, pool, sender, appCache, web.Files(), l)
+	if err != nil {
+		closeAll()
+		return nil, err
+	}
+	return &opened{handler, jobClient, appCache, pool, closeAll}, nil
 }
 
 // warnPending only warns, so that an old version can still be started after a new

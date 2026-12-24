@@ -7,8 +7,13 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,62 +26,57 @@ import (
 	"example.com/app/internal/settings"
 )
 
-// Registry holds the workers of all modules.
-type Registry struct {
-	workers  *river.Workers
-	empty    bool
-	periodic []*river.PeriodicJob
-}
-
-// NewRegistry returns a registry without workers.
-func NewRegistry() *Registry {
-	return &Registry{workers: river.NewWorkers(), empty: true}
-}
-
-// Add registers the worker for one kind of job. It panics if the kind already
-// has one, which stops the app from starting.
-func Add[A river.JobArgs](r *Registry, w river.Worker[A]) {
-	river.AddWorker(r.workers, w)
-	r.empty = false
-}
-
-// Every registers the worker of a job that nobody saves: it is saved when the
-// jobs start, and then at each interval, by one of the instances if several run.
-// A failed attempt is not repeated, because the next run does the work. Like Add,
-// it panics if the kind already has a worker. It has to be called before Start.
-func Every[A river.JobArgs](r *Registry, interval time.Duration, w river.Worker[A]) {
-	Add(r, w)
-	var args A
-	r.periodic = append(r.periodic, river.NewPeriodicJob(
-		river.PeriodicInterval(interval),
-		func() (river.JobArgs, *river.InsertOpts) { return args, &river.InsertOpts{MaxAttempts: 1} },
-		&river.PeriodicJobOpts{ID: args.Kind(), RunOnStart: true},
-	))
-}
-
 // Client saves jobs and, between Start and Stop, works them.
 type Client struct {
-	river    *river.Client[pgx.Tx]
-	registry *Registry
-	log      *slog.Logger
+	river   *river.Client[pgx.Tx]
+	pool    *pgxpool.Pool
+	log     *slog.Logger
+	workers *river.Workers
+	run     map[string]func(ctx context.Context, args []byte) error // by kind
+	regular map[string]*river.PeriodicJob                           // by kind
 }
 
-// New returns a client that keeps its jobs in p. Workers can be added to r until
-// Start is called, because River looks them up only when it saves or works a job.
-func New(p *pgxpool.Pool, r *Registry, l *slog.Logger) (*Client, error) {
+// New returns a client that keeps its jobs in p. Workers are added to it until
+// Start is called. Without a database, p being nil, that is all it can do.
+func New(p *pgxpool.Pool, l *slog.Logger) (*Client, error) {
+	c := &Client{
+		pool: p, log: l, workers: river.NewWorkers(),
+		run:     map[string]func(context.Context, []byte) error{},
+		regular: map[string]*river.PeriodicJob{},
+	}
+	if p == nil {
+		return c, nil
+	}
 	client, err := river.NewClient(riverpgxv5.New(p), &river.Config{
-		ErrorHandler:         failures{l},
-		JobTimeout:           settings.JobTimeout,
-		Logger:               slog.New(quiet{l.Handler()}),
-		Middleware:           []rivertype.Middleware{river.WorkerMiddlewareFunc(maskErrors)},
-		Queues:               map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: settings.JobWorkers}},
-		RescueStuckJobsAfter: settings.JobRescueAfter,
-		Workers:              r.workers,
+		CompletedJobRetentionPeriod: settings.JobRetention,
+		ErrorHandler:                failures{l},
+		JobTimeout:                  settings.JobTimeout,
+		Logger:                      slog.New(quiet{l.Handler()}),
+		Middleware:                  []rivertype.Middleware{river.WorkerMiddlewareFunc(maskErrors)},
+		Queues:                      map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: settings.JobWorkers}},
+		RescueStuckJobsAfter:        settings.JobRescueAfter,
+		Workers:                     c.workers,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &Client{river: client, registry: r, log: l}, nil
+	c.river = client
+	return c, nil
+}
+
+// Add registers the worker for one kind of job. It panics if the kind already
+// has one, which stops the app from starting.
+func Add[A river.JobArgs](c *Client, w river.Worker[A]) {
+	river.AddWorker(c.workers, w)
+	var kind A
+	c.run[kind.Kind()] = func(ctx context.Context, encoded []byte) error {
+		var args A
+		if err := json.Unmarshal(encoded, &args); err != nil {
+			return err
+		}
+		row := &rivertype.JobRow{Kind: args.Kind(), EncodedArgs: encoded, Attempt: 1, MaxAttempts: 1, CreatedAt: time.Now()}
+		return w.Work(ctx, &river.Job[A]{JobRow: row, Args: args})
+	}
 }
 
 // InsertTx saves a job in tx. It fails if no worker for the job is registered.
@@ -90,11 +90,11 @@ func (c *Client) InsertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs) er
 // Start begins to work jobs. They go on when ctx ends, until Stop is called.
 // Without any worker there is nothing to start.
 func (c *Client) Start(ctx context.Context) error {
-	if c.registry.empty {
+	if len(c.run) == 0 {
 		return nil
 	}
-	if _, err := c.river.PeriodicJobs().AddManySafely(c.registry.periodic); err != nil {
-		return fmt.Errorf("start periodic jobs: %w", err)
+	if _, err := c.river.PeriodicJobs().AddManySafely(slices.Collect(maps.Values(c.regular))); err != nil {
+		return fmt.Errorf("start regular jobs: %w", err)
 	}
 	if err := c.river.Start(context.WithoutCancel(ctx)); err != nil {
 		return fmt.Errorf("start jobs: %w", err)
@@ -116,6 +116,27 @@ func (c *Client) Stop(ctx context.Context) error {
 		return fmt.Errorf("jobs still running: %w", err)
 	}
 	return nil
+}
+
+// Run works a job of this kind at once, in this process, without saving it. It is
+// for development and tests. It takes the arguments of the newest saved job of the
+// kind; a regular job needs none.
+func (c *Client) Run(ctx context.Context, kind string) error {
+	run, ok := c.run[kind]
+	if !ok {
+		return fmt.Errorf("there is no job %q, only: %s", kind, strings.Join(slices.Sorted(maps.Keys(c.run)), ", "))
+	}
+	args := []byte("{}")
+	if _, regular := c.regular[kind]; !regular {
+		err := c.pool.QueryRow(ctx, "SELECT args FROM river_job WHERE kind = $1 ORDER BY id DESC LIMIT 1", kind).Scan(&args)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("no job %s was saved yet, so there are no arguments to run it with", kind)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return run(ctx, args)
 }
 
 // maskErrors hides email addresses in what a job fails with. River saves that

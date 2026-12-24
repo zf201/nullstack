@@ -34,8 +34,8 @@ func (n jobNotifier) CustomerCreated(ctx context.Context, tx pgx.Tx, id uuid.UUI
 
 // RegisterJobs adds the module's workers. News of customers is sent to the
 // address to.
-func RegisterJobs(r *jobs.Registry, s *Service, sender mail.Sender, to string) {
-	jobs.Add(r, &createdWorker{service: s, sender: sender, to: to})
+func RegisterJobs(j *jobs.Client, s *Service, sender mail.Sender, to string) {
+	jobs.Add(j, &createdWorker{service: s, sender: sender, to: to})
 }
 
 type createdWorker struct {

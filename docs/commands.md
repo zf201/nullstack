@@ -176,6 +176,10 @@ Applies the migrations that the database does not have yet.
 |---|---|
 | `--status` | only list them |
 
+### `app job`
+
+`app job run customers.created` runs one job now, waits for it, and shows its error if it fails. It works only with `ENV=development` and a database on your computer. See [Run a job now](jobs-and-mail.md#run-a-job-now).
+
 ### `app openapi`
 
 Prints the API as an OpenAPI document. `null gen` saves it as `api/openapi.json`.

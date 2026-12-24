@@ -58,13 +58,35 @@ One attempt may take a minute, and two jobs run at a time. Both are [constants](
 
 ## Run a job at regular times
 
-Register it with `jobs.Every` instead of `jobs.Add`. It runs when the app starts, and then at each interval:
+Such a job needs no arguments: `type reminderJob struct{}`. In `RegisterJobs`, use one of these instead of `jobs.Add`:
 
 ```go
-jobs.Every(r, time.Hour, &cleanupWorker{service: s})
+jobs.Daily(j, "07:00", &reminderWorker{service: s, sender: sender})
+jobs.Every(j, time.Hour, &cleanupWorker{service: s})
 ```
 
-If several copies of the app run, only one of them plans the job, so it still runs once per interval. After a restart, it can run sooner than the interval says, so it must do no harm when it runs more often. A failed run is not repeated, because the next one does the work.
+| | `jobs.Daily` | `jobs.Every` |
+|---|---|---|
+| runs | each day at this time, also when the clocks change | once in each interval, such as each full hour |
+| after a failure | tries again, for about four hours | waits for the next time |
+
+The time zone is `TimeZone` in `internal/settings/settings.go`. It is `Europe/Ljubljana` until you change it.
+
+Each time gives one job, also if several copies of the app run or if the app is started again. If no app ran at that time, the job runs at the next start, once. A new job therefore also runs at its first start.
+
+What day it is depends on the time zone too. `day.Today()` in `internal/platform/day` gives the right one, for example to find what is overdue.
+
+## Run a job now
+
+While you develop, do not wait until 7:00:
+
+```sh
+go run ./cmd/app job run customers.created
+```
+
+It runs the job at once and prints its mail and its error in this terminal. A job that is saved with data, such as this one, runs again with the data of the newest one. It works only in development.
+
+In a test, `testkit.RunJob(t, client, "customers.created")` does the same.
 
 ## Send mail
 

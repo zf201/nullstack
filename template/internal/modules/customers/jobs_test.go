@@ -3,7 +3,6 @@ package customers_test
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -26,13 +25,9 @@ func (f send) Send(_ context.Context, m mail.Message) error { return f(m) }
 func newJobs(t *testing.T, f send) (*customers.Service, *jobs.Client, *pgxpool.Pool) {
 	t.Helper()
 	pool := testkit.Database(t)
-	registry := jobs.NewRegistry()
-	client, err := jobs.New(pool, registry, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := testkit.Jobs(t, pool)
 	s := customers.NewService(pool, customers.NewNotifier(client))
-	customers.RegisterJobs(registry, s, f, "app@example.com")
+	customers.RegisterJobs(client, s, f, "app@example.com")
 	return s, client, pool
 }
 
