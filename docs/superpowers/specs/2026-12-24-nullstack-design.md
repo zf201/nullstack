@@ -161,7 +161,7 @@ Email code is the only sign-in method.
 - The code works only in the browser that asked for it. **(call)**
 - Send limits per email and per IP, stored in Postgres. The answer is the same whether or not the account exists.
 - Sessions: random token, stored hashed, `__Host-` cookie, HttpOnly, Secure, SameSite=Lax. End after 7 idle days or 30 days in total **(call)**. Can be revoked.
-- Cross-site requests are rejected with Go's `http.CrossOriginProtection`.
+- Cross-site requests are rejected with Go's `http.CrossOriginProtection`. Other origins are allowed only by listing them exactly in `ALLOWED_ORIGINS`; by default there are none and CORS is off.
 - Anyone can sign up with a name and an email address, then types the emailed code. Signing up with an address that already has an account sends a normal sign-in code.
 - Every user is simply a user: no roles, admins or invitations, as in the Laravel starters. Projects add permissions when they need them. Until then, anyone who signs up sees what every signed-in user sees, so a project with private data limits this before it goes live.
 

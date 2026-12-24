@@ -235,16 +235,19 @@ Job `customers.created` with only `{"customerId"}`: loads the customer and sends
 
 ### Task 6: Generated client and the first screen
 
-**Files:** Create `web/` (`package.json`, `.npmrc`, `vite.config.ts`, `tsconfig.json`, `openapi-ts.config.ts`, `index.html`, `public/.gitkeep`, `embed.go`, `src/main.tsx`, `src/styles.css`, `src/lib/problem.ts`, `src/api/` generated, `src/features/customers/{CustomerList,CustomerForm}.tsx`, `src/pages/CustomersPage.tsx`, tests), `api/openapi.json`, `internal/platform/httpx/web.go`. Modify `cmd/app/main.go`, `cmd/app/app.go`.
+**Files:** Create `web/` (`package.json`, `.npmrc`, `vite.config.ts`, `tsconfig.json`, `openapi-ts.config.ts`, `index.html`, `public/.gitkeep`, `embed.go`, `src/main.tsx`, `src/styles.css`, `src/lib/problem.ts`, `src/api/` generated, `src/features/customers/{CustomerList,CustomerForm}.tsx`, `src/pages/CustomersPage.tsx`, tests), `api/openapi.json`, `internal/platform/httpx/{web,cors}.go`. Modify `cmd/app/main.go`, `cmd/app/app.go`.
 
 **Interfaces — Produces:**
 - `app openapi` prints the OpenAPI document without a database or settings.
 - `npm run gen` writes `web/src/api/` from `api/openapi.json`: types, fetch client, `@tanstack/preact-query` options.
 - `fieldErrors(error: unknown): Record<string, string>` and `messageFor(error: unknown): string` in `lib/problem.ts`.
-- `func Web(files fs.FS) http.Handler`: files under `/assets/` cached for a year; other paths get `index.html` with `no-store`; `/api/*` never falls back to HTML. Sets a Content-Security-Policy allowing only own sources, and `X-Content-Type-Options: nosniff`.
+- `func Web(files fs.FS) http.Handler`: files under `/assets/` cached for a year; other paths get `index.html` with `no-store`; `/api/*` never falls back to HTML. Sets a Content-Security-Policy allowing only own sources plus `settings.ExtraScriptSources`, `ExtraStyleSources`, `ExtraFontSources`, `ExtraImageSources`, `ExtraConnectSources` (all empty), `X-Content-Type-Options: nosniff`, no framing by other sites, `Referrer-Policy: strict-origin-when-cross-origin`, and HSTS in production.
+- `ALLOWED_ORIGINS` in the environment, comma-separated exact origins, empty by default. Empty: no CORS headers at all. An allowed origin gets CORS headers with credentials, `Vary: Origin`, preflight answers before the access check, and is trusted by the cross-site check. `*`, a path, and `http://` in production are settings errors. In `httpx/cors.go`, wired through `NewAPI`.
 
 - [ ] **Step 1: Write failing tests**
   - Go: `/customers` → 200 HTML; `/api/nope` → 404 problem JSON; `/assets/missing.js` → 404; `app openapi` twice gives identical bytes.
+  - Go, `TestCORS`: an allowed origin, one that is not allowed, the look-alike `https://app.example.com.evil.example`, and `null`; preflight for a sign-in route answers 204 without sign-in; POST from an allowed origin on another site passes the cross-site check, from any other gets 403; with an empty list no answer has a CORS header.
+  - Go, `TestSecurityHeaders`: on HTML, API and error answers.
   - Web, `CustomerForm`: on a 422 for `email`, the message is tied to the email input with `aria-describedby`, and both typed values are still there. On a network failure a general message shows and the values stay.
   - Web, `CustomerList`: loading, empty, error with a retry button, and rows.
 - [ ] **Step 2:** Run → FAIL.
