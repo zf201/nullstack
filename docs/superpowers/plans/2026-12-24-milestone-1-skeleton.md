@@ -14,7 +14,8 @@
 
 - Everything below lives in `template/` unless the path starts with `cli/`, `docs/` or `.github/`. Go module path: `example.com/app`.
 - Go `1.27.5` in `go.mod` (sqlc needs it). TypeScript `6.0.3`: typescript-eslint does not support 7 yet.
-- Exact versions: huma v2.41.0, pgx v5.13.0, goose v3.30.2, river v0.51.3, sqlc v1.32.0, go-mail v0.8.2, golangci-lint v2.16.0; preact 11.3.0, vite 8.4.6, vitest 5.1.2, tailwindcss 4.3.5, @tanstack/preact-query 5.108.9, preact-iso 2.12.2, @hey-api/openapi-ts 0.99.0. No `^` or `~` in `package.json`.
+- Exact versions: huma v2.41.0, pgx v5.13.0, goose v3.30.2, river v0.51.3, sqlc v1.32.0, go-mail v0.8.2, golangci-lint v2.16.0; preact 11.3.0, vite 8.4.4, vitest 5.1.2, tailwindcss 4.3.5, @tanstack/preact-query 5.108.7, preact-iso 2.12.2, @hey-api/openapi-ts 0.99.0. No `^` or `~` in `package.json`.
+- No npm package, direct or transitive, is younger than 7 days: attacks usually sit in fresh releases.
 - `.npmrc`: `ignore-scripts=true`, `save-exact=true`. Lockfiles committed.
 - All SQL runs on Postgres 13. The development database is Postgres 13, so newer syntax fails early.
 - IDs are UUIDs made by `gen_random_uuid()`. Times are `timestamptz`, UTC.
@@ -269,7 +270,7 @@ Job `customers.created` with only `{"customerId"}`: loads the customer and sends
 | `db up`, `migrate`, `reset`, `shell` | local database only: refuses any host except localhost |
 | `routes` | method, path, operation, access |
 
-`check` runs first `gen` into a temporary folder and compares, then in parallel: gofmt, golangci-lint, `go test ./...`, `tsc --noEmit`, ESLint, Prettier, Vitest.
+`check` runs first `gen` into a temporary folder and compares, then in parallel: gofmt, golangci-lint, `go test ./...`, `tsc --noEmit`, ESLint, Prettier, Vitest. When `web/package-lock.json` differs from the main branch, and always in CI, it also checks the publish date of every package in it: younger than 7 days fails, naming the package, its age and the newest version old enough. Without a network this is a warning locally and a failure in CI.
 ```go
 type Step struct { Name, Dir string; Cmd []string; Fix string } // Fix: the command that repairs it
 func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed int) // success: one line each; failure: full output and Fix
@@ -279,6 +280,7 @@ func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed int) // su
   - `TestRunSteps`: one passing and one failing step → 1; output has the failing command's text and its `Fix`, and not the passing one's output.
   - `TestResetRefusesRemote`: `DATABASE_URL` on host `db.example.com` → error `only works on a local database`.
   - `TestStaleGeneratedFiles`: a changed byte in a copy of `api/openapi.json` is reported by name with `null gen`.
+  - `TestPackageAge`: with a fake registry, a transitive package 6 days old fails and is named, one of 8 days passes; an unreachable registry warns locally and fails with `CI=true`.
   - `TestUnknownCommand`: `chek` → suggests `check`, exit code 2.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3: Implement** with the standard library. No colour when not in a terminal.
@@ -420,6 +422,21 @@ Setting `LOG_FILE`, optional. Set: `serve` logs to that file. Empty: standard ou
 - [ ] **Step 3: Implement** with the standard library. Rotation takes a lock on a separate lock file and checks that the open file is still the one at the path, because the other process may have rotated already.
 - [ ] **Step 4:** Run with `-race` → PASS.
 - [ ] **Step 5:** Commit `Add rotating log files`.
+
+### Task 14: README, docs and `llms.txt`
+
+**Files:** Rewrite `README.md`. Create `docs/assets/banner-{light,dark}.svg`, `docs/README.md` and one page each: `getting-started`, `structure`, `commands`, `settings`, `api-and-types`, `jobs-and-mail`, `cache`, `logs`, `security`; `llms.txt`; `template/README.md`; `template/web/public/robots.txt`; a link check in `cli/`, run by CI.
+
+- `README.md`, one screen: banner through `<picture>`, one sentence on what nullstack is, install, `null new`, `null dev`, six short points on what is included, links to the docs. The banner is plain SVG in the 2null1 cyan `#69eff1`, without external fonts, images or scripts, and with alt text.
+- Docs describe only what exists. Deployment and sign-in are named as coming, on one line each. Settings and commands match the code.
+- `llms.txt` in the root, in the llmstxt.org format: what nullstack is, then every docs page and `template/AGENTS.md` with an absolute raw link and one line on when to read it.
+- `robots.txt` in the template allows everything except `/api/`.
+
+- [ ] **Step 1: Write failing tests:** `TestDocsLinks` (every relative link and anchor in `README.md`, `docs/*.md`, `llms.txt` and `template/README.md` exists), `TestLlmsListsEveryPage` (each docs page is listed exactly once), `TestSettingsAreDocumented` (every name in `.env.example` appears in `docs/settings.md`).
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3: Write** the pages. Run every command shown once, in a fresh project.
+- [ ] **Step 4:** Tests → PASS. Look at the README rendered in light and dark.
+- [ ] **Step 5:** Commit `Add README, docs and llms.txt`.
 
 ## Finished when
 

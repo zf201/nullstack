@@ -119,6 +119,7 @@ Go structs + Huma operations → api/openapi.json → web/src/api (types, client
 ```
 
 - `null gen` runs sqlc, exports OpenAPI and generates the TypeScript client.
+- npm packages, direct and transitive, are at least 7 days old and run no install scripts. `null check` and CI verify the age.
 - Generated files are committed, so agents can read them. CI regenerates and fails on any difference.
 - Validation rules live on the Go structs. The server is the judge. Forms show the server's field errors, plus native browser checks for quick feedback. **(call)**
 - Errors use one shape (RFC 9457) with a stable code and field errors.
@@ -195,6 +196,7 @@ Email code is the only sign-in method.
 
 - `AGENTS.md` under 150 lines: commands, map, rules a machine cannot check. `CLAUDE.md` points to it. `web/AGENTS.md` and `internal/modules/AGENTS.md` hold local rules.
 - A rule that can be a lint rule, type or test becomes one. Messages say how to fix the problem.
+- `llms.txt` in the repository root lists every docs page and when to read it. The skills start there.
 - Skills in `.claude/skills/`, one per job, short, with details in separate files that are read only when needed:
 
 | Skill | Used when |
