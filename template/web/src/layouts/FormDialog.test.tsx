@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { useForm } from "../lib/form";
+import { losesUnsaved } from "../lib/leave";
 import { invalid } from "../lib/problem";
 import { Confirmer } from "../ui/Confirm";
 import { Field } from "../ui/Field";
@@ -212,4 +213,33 @@ test("asks on Back, too, and leaves the history as it was", async () => {
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   unmount();
   await waitFor(() => expect(history.state).toBeNull());
+});
+
+test("two forms that close together take one step back", async () => {
+  history.replaceState({ page: 1 }, "", "/people");
+  history.pushState({ page: 2 }, "", "/people");
+  const back = vi.spyOn(history, "back");
+  const form = <Example save={() => Promise.resolve("")} />;
+  const { unmount } = render(
+    <>
+      {form}
+      {form}
+    </>,
+  );
+  await waitFor(() => expect(history.state).toEqual({ isBackEntry: true }));
+  unmount();
+  await waitFor(() => expect(history.state).toEqual({ page: 2 }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(back).toHaveBeenCalledTimes(1);
+  expect(history.state).toEqual({ page: 2 });
+  back.mockRestore();
+});
+
+test("a page may be opened after saving, without a question", async () => {
+  const isUnsaved: boolean[] = [];
+  render(<Example save={() => Promise.resolve("Ana")} onSaved={() => isUnsaved.push(losesUnsaved("/elsewhere"))} />);
+  await userEvent.type(input("Name"), "Ana");
+  expect(losesUnsaved("/elsewhere")).toBe(true);
+  await userEvent.click(button());
+  await waitFor(() => expect(isUnsaved).toEqual([false]));
 });

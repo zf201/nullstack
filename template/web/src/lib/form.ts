@@ -16,9 +16,9 @@ type Options<Values, Saved> = {
 export type FormState = {
   /** What to say above the fields: what went wrong, except for errors that a field shows itself. */
   notice: { tone: "danger" | "info"; text: string; action?: { label: string; onClick: () => void } } | null;
-  isBusy: boolean;
-  /** Reports whether something was typed that is not saved. */
-  isChanged: boolean;
+  readonly isBusy: boolean;
+  /** Reports whether something was typed that is not saved. Like isBusy, it is true to the moment, also between two renders. */
+  readonly isChanged: boolean;
   /** For the <form>. */
   props: { ref: RefObject<HTMLFormElement | null>; onSubmit: SubmitEventHandler<HTMLFormElement>; noValidate: true };
 };
@@ -47,16 +47,21 @@ export function useForm<Values extends object, Saved>({ initial, save, onSaved, 
   const [values, setValues] = useState(initial);
   const latest = useRef(values); // known at once, unlike the state, as when a password manager fills in
   const [start, setStart] = useState(initial);
+  const latestStart = useRef(start);
   // With the names of the fields that are on the screen and so can show an error.
   const [problem, setProblem] = useState<{ error: unknown; fields: string[] }>();
   const [corrected, setCorrected] = useState<readonly string[]>([]);
   const [isReloaded, setIsReloaded] = useState(false);
-  const [isBusy, setIsBusy] = useState(false);
+  const [, setIsBusy] = useState(false);
   const isSending = useRef(false); // known at once, too
   const element = useRef<HTMLFormElement>(null);
 
   const names = Object.keys(start) as (keyof Values & string)[];
   const isChanged = names.some((name) => !isSame(values[name], start[name]));
+  const startFrom = (next: Values) => {
+    latestStart.current = next;
+    setStart(next);
+  };
 
   useEffect(() => {
     element.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
@@ -103,7 +108,7 @@ export function useForm<Values extends object, Saved>({ initial, save, onSaved, 
       return save(sent);
     });
     if (!saved) return;
-    setStart(sent);
+    startFrom(sent);
     onSaved(saved.answer);
   };
 
@@ -115,7 +120,7 @@ export function useForm<Values extends object, Saved>({ initial, save, onSaved, 
     const mine = names.filter((name) => !isSame(latest.current[name], start[name]));
     const both = mine.filter((name) => !isSame(newer[name], start[name]) && !isSame(newer[name], latest.current[name]));
     change({ ...newer, ...Object.fromEntries(mine.map((name) => [name, latest.current[name]])) });
-    setStart(newer);
+    startFrom(newer);
     setIsReloaded(true);
     if (both.length > 0) show(invalid(both.map((field) => ({ field, message: texts.form.changedByOthers(asText(newer[field])) }))));
   };
@@ -143,8 +148,12 @@ export function useForm<Values extends object, Saved>({ initial, save, onSaved, 
     }),
     errors,
     notice: notice(),
-    isBusy,
-    isChanged,
+    get isBusy() {
+      return isSending.current;
+    },
+    get isChanged() {
+      return names.some((name) => !isSame(latest.current[name], latestStart.current[name]));
+    },
     props: {
       ref: element,
       noValidate: true, // the server says what is wrong, in one language and at the field

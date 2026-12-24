@@ -5,7 +5,7 @@ import { isProblem, isTimeout } from "./problem";
 // Every answer has to be JSON, except for calls that ask for something else with
 // parseAs. Otherwise a page of HTML, such as the sign-in page of a hotel network,
 // would pass for data, and so would nothing at all: the client makes {} of it.
-client.setConfig({ parseAs: "json", fetch: fetchInTime });
+client.setConfig({ parseAs: "json" });
 client.interceptors.response.use(async (response, _request, options) => {
   if (!response.ok || response.status === 204 || options.parseAs !== "json") return response;
   const isJSON = /[/+]json\b/i.test(response.headers.get("Content-Type") ?? "");
@@ -15,12 +15,15 @@ client.interceptors.response.use(async (response, _request, options) => {
 
 const requestTimeout = 30_000; // milliseconds, after which a form can be used again
 
-/** Gives up when the server does not answer. An upload may take as long as it needs. */
-function fetchInTime(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const request = new Request(input, init);
-  if (request.headers.get("Content-Type")?.startsWith("multipart/")) return fetch(request);
-  return fetch(new Request(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(requestTimeout)]) }));
-}
+// Gives up when the server does not answer. A call that takes longer says so itself:
+// makeReportMutation({ meta: { timeout: 120_000 } }). An upload may take as long as it needs.
+client.interceptors.request.use((request, options) => {
+  const { timeout } = (options as { meta?: { timeout?: number } }).meta ?? {}; // the types of the client leave it out
+  const type = request.headers.get("Content-Type");
+  const isUpload = type !== null && !type.includes("json");
+  if (isUpload && timeout === undefined) return request;
+  return new Request(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeout ?? requestTimeout)]) });
+});
 
 export function createQueryClient(): QueryClient {
   return new QueryClient({

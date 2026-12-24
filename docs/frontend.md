@@ -85,7 +85,9 @@ export function OrderForm({ onClose }: { onClose: () => void }) {
 }
 ```
 
-The server decides what is valid. Its message appears at the field with the same name, and the focus moves there. Everything else appears at the top of the form. So name each value as the API does, and give each a `Field`. A form is sent once, however often somebody clicks, and asks before it drops text that is not saved, also when somebody goes back.
+The server decides what is valid. Its message appears at the field with the same name, and the focus moves there. Everything else appears at the top of the form. So name each value as the API does, and give each a `Field`. A form is sent once, however often somebody clicks, and asks before it drops text that is not saved, also when somebody goes back or follows a link. For that, use links and the `route` of `useLocation`, not `location.href`.
+
+A request ends after 30 seconds without an answer, so that nobody waits forever. An upload has no limit. Give a slow operation more time with `makeReportMutation({ meta: { timeout: 120_000 } })`.
 
 If two people change the same record, the second one gets a 409 whose code ends with `_changed`. With `reload`, the form then offers to load the newer version. It keeps what was typed, and says at the field what the other person wrote.
 
@@ -137,4 +139,4 @@ If a component lacks something, extend it in `web/src/ui`, and show the new stat
 | Safari, also on the iPhone | 17.5 |
 | Firefox | 128 |
 
-In an older one, colours are missing, so the app cannot be used well. In these, everything works, with one difference: a browser that cannot place a menu at its button (Chrome before 129, Safari before 26, Firefox before 147) shows it at the bottom of the screen.
+In an older one, colours are missing, so the app cannot be used well.

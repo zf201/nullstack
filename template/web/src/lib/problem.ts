@@ -41,8 +41,8 @@ export function isProblem(error: unknown): error is Problem {
 /** Reports whether the API does not know who asks. LoadError is the place to lead to a sign-in, once there is one. */
 export const isSignedOut = (error: unknown): boolean => isProblem(error) && error.status === 401;
 
-/** Reports whether the server took longer than requestTimeout in query.ts. */
-export const isTimeout = (error: unknown): boolean => error instanceof DOMException && error.name === "TimeoutError";
+/** Reports whether the server took longer than query.ts allows. */
+export const isTimeout = (error: unknown): boolean => error !== null && typeof error === "object" && "name" in error && error.name === "TimeoutError";
 
 /** Makes the same error as the API's answer for wrong fields. */
 export const invalid = (errors: { field: string; message: string }[]): Error & Problem =>
