@@ -211,88 +211,55 @@ It prints the files that it wrote. In `web/src/api/types.gen.ts`, `Customer` now
 
 All changes of this step are in `web/src/features/customers/CustomerForm.tsx`.
 
-Replace the line with `const empty`:
+The form starts with empty values, or with those of the customer to change. Replace the line that starts with `const { name, email`:
 
 ```tsx
-const empty: NewCustomer = { name: "", email: "", phone: "" };
+  const { name, email, phone, status, notes } = customer ?? { name: "", email: "", phone: "", status: "lead", notes: "" };
 ```
 
-In `onSuccess`, replace the line with `setValues`:
+And the line with `initial`:
 
 ```tsx
-      setValues((current) => (current.name === sent.name && current.email === sent.email && current.phone === sent.phone ? empty : current));
+    initial: { name, email, phone, status, notes },
 ```
 
-In `submit`, replace the line with `create.mutate`:
+Below the `</Field>` of the email, add another field:
 
 ```tsx
-    create.mutate({ body: { name: text("name"), email: text("email"), phone: text("phone") } });
+      <Field label="Phone" optional error={form.errors.phone}>
+        <Input {...form.field("phone")} type="tel" maxLength={50} />
+      </Field>
 ```
 
-Below the `<Field … />` for the email, add another one:
+That is all: the form sends the phone number, and shows what the server says about it.
+
+### 8. The page of a customer
+
+In `web/src/features/customers/CustomerDetails.tsx`, add a line below the one with `customer.email`:
 
 ```tsx
-        <Field
-          label="Phone"
-          name="phone"
-          type="tel"
-          required={false}
-          error={errors.phone}
-          value={values.phone}
-          onValue={(phone) => setValues((current) => ({ ...current, phone }))}
-          maxLength={50}
-        />
+              { label: "Phone", value: customer.phone },
 ```
 
-Until now every field was required. At the end of the file, in `Field`, move the line `required` above `{...input}`, so that a field can say otherwise:
+Look at the browser: add a customer with a phone number, and open it.
+
+### 9. The tests of the web app
+
+The customers in the tests need a phone number too. In `web/src/features/customers/CustomerForm.test.tsx`, replace `notes: ""` everywhere, which is three times, with:
 
 ```tsx
-      <input
-        required
-        {...input}
-        onInput={(event) => onValue(event.currentTarget.value)}
-        id={id}
-        autocomplete="off"
+notes: "", phone: ""
 ```
 
-### 8. The list
+Do the same in `CustomerList.test.tsx` next to it, where it is there once.
 
-In `web/src/features/customers/CustomerList.tsx`, in `CustomerRow`, add a line below the one with `customer.email`:
+Then let a test fill in the new field. In `CustomerForm.test.tsx`, in the test "adds a customer", add a line below the one that types the email:
 
 ```tsx
-      <span class="min-w-0 flex-1 wrap-anywhere">{customer.phone}</span>
+  await userEvent.type(screen.getByLabelText(/^Phone/), "040 123 456");
 ```
 
-Look at the browser: the form has the new field. Add a customer with a phone number, and it is in the list.
-
-### 9. The tests of the form
-
-The form now also sends `phone`, so three of its tests must expect that. In `web/src/features/customers/CustomerForm.test.tsx`, replace this text everywhere, which is three times:
-
-```tsx
-toEqual({ name: "Ana", email: "ana@example.com" })
-```
-
-with:
-
-```tsx
-toEqual({ name: "Ana", email: "ana@example.com", phone: "" })
-```
-
-And add a test at the end of the file:
-
-```tsx
-test("sends the phone number", async () => {
-  const requests = serve(() => json(ana, 201));
-  renderWithQueries(<CustomerForm />);
-  await userEvent.type(nameInput(), "Ana");
-  await userEvent.type(emailInput(), "ana@example.com");
-  await userEvent.type(screen.getByLabelText("Phone"), "040 123 456");
-  await userEvent.click(button());
-  await waitFor(() => expect(requests).toHaveLength(1));
-  expect(await requests[0]?.json()).toEqual({ name: "Ana", email: "ana@example.com", phone: "040 123 456" });
-});
-```
+And at the end of the same test, the form now sends `phone: "040 123 456"` instead of `phone: ""`. Change that.
 
 ### 10. Check and commit
 
@@ -311,6 +278,7 @@ git commit -m "Add a phone number to customers"
 
 - [Structure](structure.md): where to put the next thing
 - [API and types](api-and-types.md): add an operation of your own
+- [The web app](frontend.md): make a page and a form, and give the app its own colour
 - [Commands](commands.md): everything that `null` can do
 
 If you work with a coding agent, it finds the rules of the project in `AGENTS.md`.
