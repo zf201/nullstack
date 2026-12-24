@@ -71,7 +71,7 @@ The database code generated for a module is also called `db`, so its service imp
 ## What keeps the layers apart
 
 - **The Go compiler.** Code in `customers/internal/` can only be imported by customers. So no other module can call its queries.
-- **Linters.** `null check` fails if a service imports HTTP, if SQL is outside `queries.sql`, or if one web feature imports another. The message says where the code belongs.
+- **Linters.** `null check` fails if a service imports HTTP, if SQL is outside `queries.sql`, if one web feature imports another, if a feature calls `fetch` itself, or if code in `internal/` prints to the terminal. The message says where the code belongs.
 - **Generated files.** `null check` fails if they do not match their source.
 
 One rule has no check yet: **a module does not write SQL for the tables of another module.** Its `queries.sql` could, because it sees the whole database. Use the other module's service instead, such as `customers.Service`, so that its rules always apply.

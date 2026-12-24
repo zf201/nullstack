@@ -214,6 +214,46 @@ var (
 	_ driver.Valuer
 )
 `,
+	"cmd/dev/main.go": `package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func main() {
+	var pool *pgxpool.Pool
+	if _, err := pool.Exec(context.Background(), "SELECT 1"); err != nil {
+		fmt.Println(err)
+	}
+}
+`,
+	"internal/platform/loud/loud.go": `package loud
+
+import (
+	"fmt"
+	"os"
+)
+
+func Say() {
+	fmt.Println("x")            // want forbidigo *slog.Logger
+	fmt.Print("x")              // want forbidigo *slog.Logger
+	println("x")                // want forbidigo *slog.Logger
+	fmt.Fprintln(os.Stdout, "") // want forbidigo *slog.Logger
+	fmt.Fprintln(os.Stderr, "")
+}
+`,
+	"internal/modules/orders/loud.go": `package orders
+
+import "fmt"
+
+func Say() string {
+	fmt.Printf("%d", 1) // want forbidigo *slog.Logger
+	return fmt.Sprint(1)
+}
+`,
 	"cmd/app/main.go": `package main
 
 import (

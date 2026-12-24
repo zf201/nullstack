@@ -173,6 +173,18 @@ export const used = OrderList;
   "src/features/loose.ts": `export const loose = 1; // want no-restricted-syntax pages, features/<name>, layouts, ui or lib
 `,
 
+  // Requests.
+  "src/features/orders/load.ts": `export const load = () => fetch("/api/orders"); // want no-restricted-globals preact-query.gen.ts
+export const other = () => window.fetch("/api/orders"); // want no-restricted-globals preact-query.gen.ts
+export const third = () => globalThis.fetch("/api/orders"); // want no-restricted-globals preact-query.gen.ts
+`,
+  "src/start.ts": `export const load = () => fetch("/api/orders"); // want no-restricted-globals preact-query.gen.ts
+`,
+  "src/lib/request.ts": `export const load = () => fetch("https://example.com");
+`,
+  "src/features/orders/load.test.ts": `export const load = () => fetch("/api/orders");
+`,
+
   // React.
   "src/lib/react.ts": `import { useState } from "react"; // want no-restricted-imports preact/hooks
 import { render } from "react-dom"; // want no-restricted-imports preact/hooks
@@ -227,6 +239,7 @@ const rules = [
   "jsx-a11y-x/alt-text",
   "jsx-a11y-x/click-events-have-key-events",
   "jsx-a11y-x/label-has-associated-control",
+  "no-restricted-globals",
   "no-restricted-imports",
   "no-restricted-syntax",
   "react-hooks/exhaustive-deps",

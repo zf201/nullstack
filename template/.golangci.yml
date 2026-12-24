@@ -74,6 +74,8 @@ linters:
         - pkg: /internal/modules/[^/]+/internal/db$
           pattern: ^db\.DBTX\.(Query|QueryRow|Exec|SendBatch|CopyFrom)$
           msg: *sql
+        - pattern: ^(fmt\.Print(f|ln)?|print|println|os\.Stdout)$
+          msg: log through the *slog.Logger that is passed in, because only that reaches the log file
 
     gosec:
       excludes:
@@ -99,11 +101,16 @@ linters:
       - std-error-handling # Close, Remove, Setenv and printing
     rules:
       # Where SQL may be written by hand.
-      - path: ^internal/platform/|^internal/modules/[^/]+/internal/db/|_test\.go$
+      - path: ^internal/platform/|^internal/modules/[^/]+/internal/db/|^cmd/dev/
         linters: [forbidigo]
+        text: queries\.sql
+      # Where the terminal is.
+      - path: ^cmd/
+        linters: [forbidigo]
+        text: slog\.Logger
       # Tests make their own input and clean up after themselves.
       - path: _test\.go$
-        linters: [bodyclose, errcheck, gosec]
+        linters: [bodyclose, errcheck, forbidigo, gosec]
 
 issues:
   # Show everything at once.

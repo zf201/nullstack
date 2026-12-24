@@ -30,7 +30,7 @@ func checkSteps(goPackages []string) []Step {
 		{Name: "gofmt", Run: gofmt},
 		{Name: "web types", Dir: "web", Cmd: []string{"node_modules/.bin/tsc", "--noEmit"}},
 		{Name: "web tests", Dir: "web", Cmd: []string{"node_modules/.bin/vitest", "run"}},
-		{Name: "web lint", Dir: "web", Cmd: []string{"node_modules/.bin/eslint", "--max-warnings=0", "."}, Fix: "npm run lint --prefix web -- --fix"},
+		{Name: "web lint", Dir: "web", Cmd: []string{"node_modules/.bin/eslint", "--max-warnings=0", "."}, Fix: "do what each message above says; only some are repaired by: npm run lint --prefix web -- --fix"},
 		{Name: "web format", Dir: "web", Cmd: []string{"node_modules/.bin/prettier", "--check", "."}, Fix: "npm run format --prefix web"},
 		{Name: "web build", Dir: "web", Run: webBuild},
 	}

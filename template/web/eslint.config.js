@@ -94,6 +94,22 @@ export default defineConfig(
   },
   {
     files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/{lib,test}/**", "**/*.test.{ts,tsx}"],
+    languageOptions: { globals: { window: "readonly" } }, // or else window.fetch passes
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        {
+          globals: [
+            { name: "fetch", message: "Call the API with the options in src/api/@tanstack/preact-query.gen.ts, and anything else from a helper in lib." },
+          ],
+          checkGlobalObject: true,
+        },
+      ],
+    },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
     ignores: ["src/*.{ts,tsx}", "src/{pages,layouts,ui,lib,test}/**", "src/features/*/**"],
     rules: {
       "no-restricted-syntax": [
