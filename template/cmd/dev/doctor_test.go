@@ -172,6 +172,14 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 			"- database ", []string{"because the settings are not right"}, 1},
 		"wrong setting of the environment": {func(t *testing.T, h healthy) { t.Setenv("ENV", "s3cret") },
 			"✗ .env ", []string{"ENV must be", "The environment wins over .env for ENV", "fix: unset ENV\n"}, 1},
+		"line that is no setting": {func(t *testing.T, h healthy) {
+			write(t, h.root, ".env", h.env+"s3cret\n")
+			t.Setenv("NAME", "x")
+		}, "✗ .env ", []string{"line 8 is not NAME=value", "fix: correct .env; .env.example explains each setting\n"}, 1},
+		"wrong setting that names another": {func(t *testing.T, h healthy) {
+			h.setting(t, "BASE_URL", "https://app.example.com")
+			t.Setenv("ENV", "development")
+		}, "✗ .env ", []string{"BASE_URL must be on this computer", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"wrong settings of both": {func(t *testing.T, h healthy) {
 			t.Setenv("ENV", "s3cret")
 			h.setting(t, "MAIL_FROM", "s3cret")

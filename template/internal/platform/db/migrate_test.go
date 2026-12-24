@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	neturl "net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -103,7 +104,14 @@ func TestPendingLooksOnlyInItsOwnSchema(t *testing.T) {
 	if _, err := open(t, url).Exec(ctx, "CREATE SCHEMA own"); err != nil {
 		t.Fatal(err)
 	}
-	pool := open(t, url+"&search_path=own,public")
+	address, err := neturl.Parse(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := address.Query()
+	query.Set("search_path", "own,public")
+	address.RawQuery = query.Encode()
+	pool := open(t, address.String())
 	pending, err := db.PendingApp(ctx, pool)
 	if err != nil || !slices.Equal(pending, appFiles(t)) {
 		t.Errorf("PendingApp = %q, %v; want every file of the app", pending, err)

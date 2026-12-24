@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -181,10 +180,8 @@ func lookAtSettings(s settingsFacts, invalid error) finding {
 	return finding{mark: fine, what: what, text: "valid" + others}
 }
 
-var settingName = regexp.MustCompile(`\b[A-Z][A-Z_]+\b`)
-
 // repairSettings blames the environment for what it sets, and the file for the
-// rest. Each line of invalid names the settings that are wrong.
+// rest.
 func repairSettings(s settingsFacts, invalid error) string {
 	var fixes []string
 	add := func(fix string) {
@@ -198,15 +195,14 @@ func repairSettings(s settingsFacts, invalid error) string {
 	} else if isFile(s.file) {
 		inFile = "correct " + s.file
 	}
-	for line := range strings.Lines(invalid.Error()) {
-		exported := slices.DeleteFunc(settingName.FindAllString(line, -1), func(name string) bool {
-			_, set := os.LookupEnv(name)
-			return !set
-		})
-		for _, name := range exported {
+	names := config.InvalidSettings(invalid)
+	if len(names) == 0 {
+		add(inFile) // it cannot be read
+	}
+	for _, name := range names {
+		if _, exported := os.LookupEnv(name); exported {
 			add(s.change(name))
-		}
-		if len(exported) == 0 {
+		} else {
 			add(inFile)
 		}
 	}

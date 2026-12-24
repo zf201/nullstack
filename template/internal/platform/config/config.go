@@ -32,15 +32,33 @@ type Config struct {
 	CacheURL string // memory, postgres, or a redis:// or rediss:// address
 }
 
+// invalid is what is wrong with one setting.
+type invalid struct{ setting, problem string }
+
+func (i invalid) Error() string { return i.problem }
+
+// InvalidSettings names the settings that an error of Load is about.
+func InvalidSettings(err error) (names []string) {
+	var all interface{ Unwrap() []error }
+	if errors.As(err, &all) {
+		for _, err := range all.Unwrap() {
+			if i, ok := errors.AsType[invalid](err); ok {
+				names = append(names, i.setting)
+			}
+		}
+	}
+	return names
+}
+
 // Load reads and checks the settings. It reports all problems at once, and never
 // includes a setting's value, because errors end up in logs.
 func Load(getenv func(string) string) (Config, error) {
 	var problems []error
-	problem := func(msg string) { problems = append(problems, errors.New(msg)) }
+	problem := func(setting, msg string) { problems = append(problems, invalid{setting, msg}) }
 	required := func(name string) string {
 		v := getenv(name)
 		if v == "" {
-			problem(name + " is required")
+			problem(name, name+" is required")
 		}
 		return v
 	}
@@ -57,31 +75,31 @@ func Load(getenv func(string) string) (Config, error) {
 	switch c.Env {
 	case "development":
 		if c.BaseURL != "" && !onThisComputer(c.BaseURL) {
-			problem("ENV=development signs everyone in without a password, so BASE_URL must be on this computer, " +
+			problem("BASE_URL", "ENV=development signs everyone in without a password, so BASE_URL must be on this computer, "+
 				"such as http://127.0.0.1:8080; a server needs ENV=production")
 		}
 	case "test":
 	case "production":
 		required("SMTP_URL")
 		if c.BaseURL != "" && !strings.HasPrefix(c.BaseURL, "https://") {
-			problem("BASE_URL must start with https:// in production")
+			problem("BASE_URL", "BASE_URL must start with https:// in production")
 		}
 	default:
 		// No default: development signs everyone in, so a server that lacks the
 		// setting must not start.
-		problem("ENV must be development, test or production")
+		problem("ENV", "ENV must be development, test or production")
 	}
 
 	if c.MailFrom != "" {
 		if _, err := mail.ParseAddress(c.MailFrom); err != nil {
-			problem("MAIL_FROM must be an email address, alone or as Name <address>")
+			problem("MAIL_FROM", "MAIL_FROM must be an email address, alone or as Name <address>")
 		}
 	}
 
 	if v := getenv("PORT"); v != "" {
 		port, err := strconv.Atoi(v)
 		if err != nil || port < 1 || port > 65535 {
-			problem("PORT must be a number from 1 to 65535")
+			problem("PORT", "PORT must be a number from 1 to 65535")
 		}
 		c.Port = port
 	}
@@ -91,9 +109,9 @@ func Load(getenv func(string) string) (Config, error) {
 			origin, ok := parseOrigin(entry)
 			switch {
 			case !ok:
-				problem(fmt.Sprintf("ALLOWED_ORIGINS: entry %d must be one exact origin, such as https://app.example.com, with no path and no *", i+1))
+				problem("ALLOWED_ORIGINS", fmt.Sprintf("ALLOWED_ORIGINS: entry %d must be one exact origin, such as https://app.example.com, with no path and no *", i+1))
 			case c.Env == "production" && !strings.HasPrefix(origin, "https://"):
-				problem(fmt.Sprintf("ALLOWED_ORIGINS: entry %d must start with https:// in production", i+1))
+				problem("ALLOWED_ORIGINS", fmt.Sprintf("ALLOWED_ORIGINS: entry %d must start with https:// in production", i+1))
 			}
 			c.AllowedOrigins = append(c.AllowedOrigins, origin)
 		}
@@ -102,7 +120,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c.LogFile = strings.TrimSpace(getenv("LOG_FILE"))
 	c.CacheURL = cmp.Or(getenv("CACHE_URL"), "postgres")
 	if err := cache.CheckURL(c.CacheURL); err != nil {
-		problem("CACHE_URL " + err.Error())
+		problem("CACHE_URL", "CACHE_URL "+err.Error())
 	}
 
 	if len(problems) > 0 {

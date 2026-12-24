@@ -54,6 +54,16 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 	}
 }
 
+func TestInvalidSettings(t *testing.T) {
+	_, err := Load(valid(map[string]string{
+		"BASE_URL": "https://app.example.com", "MAIL_FROM": "x", "PORT": "x", "ALLOWED_ORIGINS": "*", "CACHE_URL": "x",
+	}))
+	want := []string{"BASE_URL", "MAIL_FROM", "PORT", "ALLOWED_ORIGINS", "CACHE_URL"}
+	if got := InvalidSettings(err); !slices.Equal(got, want) {
+		t.Errorf("InvalidSettings = %q, want %q", got, want)
+	}
+}
+
 func TestLoadProductionNeedsHTTPS(t *testing.T) {
 	_, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": "http://x.test"}))
 	wantError(t, err, "BASE_URL must start with https://")
