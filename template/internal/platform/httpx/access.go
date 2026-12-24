@@ -3,8 +3,6 @@ package httpx
 import (
 	"context"
 	"net/http"
-	"slices"
-	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -15,7 +13,6 @@ import (
 type User struct {
 	ID    uuid.UUID
 	Email string
-	Role  string
 }
 
 // Authenticator finds out who makes a request. It returns nil, nil for a caller
@@ -34,59 +31,15 @@ func CurrentUser(ctx context.Context) *User {
 
 // Access says who may call an operation. The zero value is not a valid choice,
 // so that forgetting it cannot open an operation.
-type Access struct {
-	level level
-	roles []string
-}
-
-type level int
-
-const (
-	levelPublic level = iota + 1
-	levelSignedIn
-	levelRole
-)
+type Access struct{ name string }
 
 // Public lets everyone in, signed in or not.
-func Public() Access { return Access{level: levelPublic} }
+func Public() Access { return Access{"public"} }
 
 // SignedIn lets in every signed-in user.
-func SignedIn() Access { return Access{level: levelSignedIn} }
+func SignedIn() Access { return Access{"signed in"} }
 
-// Role lets in signed-in users who have one of the roles.
-func Role(roles ...string) Access {
-	if len(roles) == 0 || slices.Contains(roles, "") {
-		panic("httpx.Role needs the names of the roles")
-	}
-	return Access{level: levelRole, roles: slices.Clone(roles)}
-}
-
-// Allows reports whether user may call the operation; nil is not signed in.
-func (a Access) Allows(user *User) bool {
-	switch a.level {
-	case levelPublic:
-		return true
-	case levelSignedIn:
-		return user != nil
-	case levelRole:
-		return user != nil && slices.Contains(a.roles, user.Role)
-	default:
-		return false
-	}
-}
-
-func (a Access) String() string {
-	switch a.level {
-	case levelPublic:
-		return "public"
-	case levelSignedIn:
-		return "signed in"
-	case levelRole:
-		return "role " + strings.Join(a.roles, ", ")
-	default:
-		return "not declared"
-	}
-}
+func (a Access) String() string { return a.name }
 
 // require runs before Huma reads the input, so a refused caller learns nothing
 // about the input format.
@@ -100,12 +53,10 @@ func (a *API) require(access Access) func(huma.Context, func(huma.Context)) {
 		case err != nil:
 			requestLog(r.Context()).Error("cannot tell who is signed in", "error", err)
 			writeProblem(w, newProblem(http.StatusInternalServerError, ""))
-		case access.Allows(user):
+		case user != nil || access == Public():
 			next(huma.WithValue(ctx, userKey{}, user))
-		case user == nil:
-			writeProblem(w, newProblem(http.StatusUnauthorized, "Not signed in"))
 		default:
-			writeProblem(w, newProblem(http.StatusForbidden, "Not allowed"))
+			writeProblem(w, newProblem(http.StatusUnauthorized, "Not signed in"))
 		}
 	}
 }

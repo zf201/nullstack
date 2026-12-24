@@ -11,44 +11,25 @@ import (
 )
 
 func TestAccess(t *testing.T) {
-	users := map[string]*httpx.User{"anonymous": nil, "member": {Role: "member"}, "admin": {Role: "admin"}}
+	user := &httpx.User{Email: "ana@example.com"}
 	for _, c := range []struct {
-		access httpx.Access
-		want   map[string]int
+		access              httpx.Access
+		anonymous, signedIn int
 	}{
-		{httpx.Public(), map[string]int{"anonymous": 200, "member": 200, "admin": 200}},
-		{httpx.SignedIn(), map[string]int{"anonymous": 401, "member": 200, "admin": 200}},
-		{httpx.Role("admin"), map[string]int{"anonymous": 401, "member": 403, "admin": 200}},
-		{httpx.Role("owner", "member"), map[string]int{"anonymous": 401, "member": 200, "admin": 403}},
+		{httpx.Public(), 200, 200},
+		{httpx.SignedIn(), 401, 200},
 	} {
-		api, h, _ := newAPI(testkit.Authenticator{})
-		httpx.Register(api, c.access, operation("GET", "/api/things"), ok)
-		for name, want := range c.want {
-			t.Run(c.access.String()+"/"+name, func(t *testing.T) {
-				res := testkit.Client(t, h).As(users[name]).Get("/api/things")
-				if code := map[int]string{401: "unauthenticated", 403: "forbidden"}[want]; code == "" {
-					res.Want(want)
-				} else if p := res.Problem(want); p.Code != code {
-					t.Errorf("code = %q, want %q", p.Code, code)
-				}
-				if got := c.access.Allows(users[name]); got != (want == 200) {
-					t.Errorf("Allows = %t, but the answer is %d", got, want)
-				}
-			})
-		}
-	}
-}
+		t.Run(c.access.String(), func(t *testing.T) {
+			api, h, _ := newAPI(testkit.Authenticator{})
+			httpx.Register(api, c.access, operation("GET", "/api/things"), ok)
+			client := testkit.Client(t, h)
 
-func TestRoleNeedsNames(t *testing.T) {
-	for _, roles := range [][]string{nil, {""}, {"admin", ""}} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("Role(%q) did not panic", roles)
-				}
-			}()
-			httpx.Role(roles...)
-		}()
+			client.As(user).Get("/api/things").Want(c.signedIn)
+			res := client.Get("/api/things").Want(c.anonymous)
+			if c.anonymous == http.StatusUnauthorized && res.Problem(c.anonymous).Code != "unauthenticated" {
+				t.Errorf("body = %s, want code unauthenticated", res.Body)
+			}
+		})
 	}
 }
 
@@ -70,7 +51,7 @@ func TestCurrentUser(t *testing.T) {
 		})
 	client := testkit.Client(t, h)
 
-	client.As(&httpx.User{Email: "ana@example.com", Role: "member"}).Get("/api/things").Want(http.StatusNoContent)
+	client.As(&httpx.User{Email: "ana@example.com"}).Get("/api/things").Want(http.StatusNoContent)
 	if got == nil || got.Email != "ana@example.com" {
 		t.Errorf("CurrentUser = %+v, want ana", got)
 	}
@@ -84,11 +65,11 @@ func TestCurrentUser(t *testing.T) {
 type brokenAuth struct{}
 
 func (brokenAuth) User(*http.Request) (*httpx.User, error) {
-	return &httpx.User{Role: "admin"}, errors.New("sessions table is gone")
+	return &httpx.User{Email: "ana@example.com"}, errors.New("sessions table is gone")
 }
 
 func TestBrokenAuthenticatorIsAnError(t *testing.T) {
-	for _, access := range []httpx.Access{httpx.Public(), httpx.SignedIn(), httpx.Role("admin")} {
+	for _, access := range []httpx.Access{httpx.Public(), httpx.SignedIn()} {
 		t.Run(access.String(), func(t *testing.T) {
 			api, h, logged := newAPI(brokenAuth{})
 			httpx.Register(api, access, operation("GET", "/api/things"), ok)

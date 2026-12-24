@@ -264,7 +264,7 @@ func TestUploadLimit(t *testing.T) {
 func TestDocumentIsStableAndNotServed(t *testing.T) {
 	build := func() (*httpx.API, http.Handler) {
 		api, h, _ := newAPI(testkit.Authenticator{})
-		httpx.Register(api, httpx.Role("admin", "editor"), operation("POST", "/api/things"), echo)
+		httpx.Register(api, httpx.SignedIn(), operation("POST", "/api/things"), echo)
 		return api, h
 	}
 	document := func(api *httpx.API) string {
@@ -284,7 +284,7 @@ func TestDocumentIsStableAndNotServed(t *testing.T) {
 			t.Fatal("the document differs between builds")
 		}
 	}
-	for _, want := range []string{"\n  \"openapi\": ", `"operationId": "test-operation"`, `"x-access": "role admin, editor"`, `"application/problem+json"`} {
+	for _, want := range []string{"\n  \"openapi\": ", `"operationId": "test-operation"`, `"x-access": "signed in"`, `"application/problem+json"`} {
 		if !strings.Contains(first, want) {
 			t.Errorf("document lacks %s:\n%s", want, first)
 		}
@@ -299,7 +299,7 @@ func TestDocumentIsStableAndNotServed(t *testing.T) {
 		testkit.Client(t, h).Get(path).Want(http.StatusNotFound)
 	}
 
-	res := testkit.Client(t, h).As(&httpx.User{Role: "admin"}).Post("/api/things", thing{Name: "Ana"}).Want(http.StatusOK)
+	res := testkit.Client(t, h).As(&httpx.User{}).Post("/api/things", thing{Name: "Ana"}).Want(http.StatusOK)
 	if got := strings.TrimSpace(string(res.Body)); got != `{"name":"Ana"}` || res.Header.Get("Link") != "" {
 		t.Errorf("answer = %s, Link %q; want only the data", got, res.Header.Get("Link"))
 	}

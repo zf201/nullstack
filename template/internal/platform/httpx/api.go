@@ -90,8 +90,8 @@ func Register[I, O any](a *API, access Access, op huma.Operation, h func(context
 // prepare is the part of Register that does not depend on its types.
 func (a *API) prepare(access Access, op *huma.Operation) {
 	name := fmt.Sprintf("operation %q (%s %s)", op.OperationID, op.Method, op.Path)
-	if access.level == 0 {
-		panic(name + " does not say who may call it: pass httpx.Public(), httpx.SignedIn() or httpx.Role(...)")
+	if access == (Access{}) {
+		panic(name + " does not say who may call it: pass httpx.Public() or httpx.SignedIn()")
 	}
 	if !strings.HasPrefix(op.Path, prefix) {
 		panic(name + " must have a path under " + prefix)

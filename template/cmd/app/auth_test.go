@@ -14,8 +14,8 @@ func TestOnlyDevelopmentSignsEveryoneIn(t *testing.T) {
 		if (user != nil) != signedIn {
 			t.Errorf("ENV %q: user = %+v, want signed in = %t", env, user, signedIn)
 		}
-		if user != nil && (user.Email != "dev@example.com" || user.Role != "admin") {
-			t.Errorf("ENV %q: user = %+v, want the development admin", env, user)
+		if user != nil && user.Email != "dev@example.com" {
+			t.Errorf("ENV %q: user = %+v, want the development user", env, user)
 		}
 	}
 }

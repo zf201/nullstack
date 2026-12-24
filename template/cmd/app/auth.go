@@ -16,14 +16,13 @@ func authenticator(env string) httpx.Authenticator {
 	return signedOut{}
 }
 
-// devAuth signs every request in as the same admin.
+// devAuth signs every request in as the same user.
 type devAuth struct{}
 
 func (devAuth) User(*http.Request) (*httpx.User, error) {
 	return &httpx.User{
 		ID:    uuid.MustParse("00000000-0000-4000-8000-000000000001"),
 		Email: "dev@example.com",
-		Role:  "admin",
 	}, nil
 }
 
