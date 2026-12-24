@@ -8,6 +8,7 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -125,6 +126,8 @@ func clean(in NewCustomer) (NewCustomer, error) {
 	switch {
 	case in.Name == "":
 		return in, apperr.Invalid("name", "must not be blank")
+	case strings.ContainsFunc(in.Name, isControl):
+		return in, apperr.Invalid("name", "must not contain line breaks or other control characters")
 	case utf8.RuneCountInString(in.Name) > maxName:
 		return in, apperr.Invalid("name", fmt.Sprintf("must not be longer than %d characters", maxName))
 	case in.Email == "":
@@ -135,6 +138,12 @@ func clean(in NewCustomer) (NewCustomer, error) {
 		return in, apperr.Invalid("email", "is not an email address")
 	}
 	return in, nil
+}
+
+// isControl finds characters with which a name could pass for several lines, for
+// example in a mail: Unicode counts two line breaks apart from the others.
+func isControl(r rune) bool {
+	return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp)
 }
 
 // isAddress reports whether s is an email address and nothing else, such as a

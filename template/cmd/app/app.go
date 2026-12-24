@@ -109,7 +109,7 @@ func closePool(pool *pgxpool.Pool, l *slog.Logger) {
 	}()
 	select {
 	case <-closed:
-	case <-time.After(2 * time.Second):
+	case <-time.After(settings.DatabaseCloseTimeout):
 		l.Warn("database connections cut off at shutdown")
 	}
 }

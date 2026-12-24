@@ -108,6 +108,11 @@ func TestCreateRefusesBadInput(t *testing.T) {
 	for _, c := range []struct{ name, email, field string }{
 		{"   ", "ana" + domain, "name"},
 		{strings.Repeat("š", 201), "ana" + domain, "name"},
+		{"Ana\nEmail: x" + domain, "ana" + domain, "name"},
+		{"Ana\r\nBcc: x" + domain, "ana" + domain, "name"},
+		{"Ana\u2028Novak", "ana" + domain, "name"},
+		{"Ana\tNovak", "ana" + domain, "name"},
+		{"Ana\x1b[2J", "ana" + domain, "name"},
 		{"Ana", "", "email"},
 		{"Ana", "   ", "email"},
 		{"Ana", strings.Repeat("a", 243) + domain, "email"},

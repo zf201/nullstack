@@ -49,18 +49,7 @@ func work(t *testing.T, client *jobs.Client, pool *pgxpool.Pool, want string) {
 			t.Errorf("Stop = %v", err)
 		}
 	})
-	var state string
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if err := pool.QueryRow(t.Context(), "SELECT state FROM river_job").Scan(&state); err != nil {
-			t.Fatal(err)
-		}
-		if state == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("state = %s, want %s", state, want)
-		}
-	}
+	testkit.WaitForJob(t, pool, 1, want)
 }
 
 func TestCustomerCreatedSendsMail(t *testing.T) {

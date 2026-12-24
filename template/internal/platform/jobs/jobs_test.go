@@ -1,12 +1,10 @@
 package jobs_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -27,29 +25,11 @@ type testArgs struct {
 
 func (testArgs) Kind() string { return "test.job" }
 
-// buffer is a log that jobs write while the test reads.
-type buffer struct {
-	mu      sync.Mutex
-	content bytes.Buffer
-}
-
-func (b *buffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.content.Write(p)
-}
-
-func (b *buffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.content.String()
-}
-
 // newClient returns a client whose only worker calls work.
-func newClient(t *testing.T, work func(context.Context) error) (*jobs.Client, *pgxpool.Pool, *buffer) {
+func newClient(t *testing.T, work func(context.Context) error) (*jobs.Client, *pgxpool.Pool, *testkit.Buffer) {
 	t.Helper()
 	pool := testkit.Database(t)
-	var logged buffer
+	var logged testkit.Buffer
 	registry := jobs.NewRegistry()
 	client, err := jobs.New(pool, registry, log.New(&logged))
 	if err != nil {
@@ -96,25 +76,6 @@ func receive[T any](t *testing.T, c <-chan T) T {
 	}
 }
 
-// waitForState waits until the only job is in the state, and returns its number
-// of attempts.
-func waitForState(t *testing.T, pool *pgxpool.Pool, want string) int {
-	t.Helper()
-	var state string
-	var attempt int
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if err := pool.QueryRow(t.Context(), "SELECT state, attempt FROM river_job").Scan(&state, &attempt); err != nil {
-			t.Fatal(err)
-		}
-		if state == want {
-			return attempt
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("state = %s, want %s", state, want)
-		}
-	}
-}
-
 func TestJobRunsQuietly(t *testing.T) {
 	deadlines := make(chan time.Time, 1)
 	client, pool, logged := newClient(t, func(ctx context.Context) error {
@@ -127,7 +88,7 @@ func TestJobRunsQuietly(t *testing.T) {
 	if left := time.Until(receive(t, deadlines)); left > settings.JobTimeout || left < settings.JobTimeout-5*time.Second {
 		t.Errorf("the job had %v, want %v", left, settings.JobTimeout)
 	}
-	waitForState(t, pool, "completed")
+	testkit.WaitForJob(t, pool, 1, "completed")
 	stop(t, client)
 	if logged.String() != "" {
 		t.Errorf("a job that went well logged %s", logged)
@@ -139,14 +100,44 @@ func TestJobsWaitForStart(t *testing.T) {
 	client, pool, _ := newClient(t, func(context.Context) error { ran <- true; return nil })
 	insert(t, client, pool)
 	stop(t, client) // nothing to stop
-	waitForState(t, pool, "available")
+	testkit.WaitForJob(t, pool, 1, "available")
 	start(t, client)
 	receive(t, ran)
 }
 
+// A project may have no jobs at all.
+func TestStartWithoutWorkers(t *testing.T) {
+	client, err := jobs.New(testkit.Database(t), jobs.NewRegistry(), log.New(&testkit.Buffer{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start(t, client)
+}
+
+func TestJobOfACrashedAppRunsAgain(t *testing.T) {
+	client, pool, _ := newClient(t, func(context.Context) error { return nil })
+	insert(t, client, pool)
+	insert(t, client, pool)
+	// The first began too long ago to be still running. The second may be
+	// running in another instance, close to its time limit.
+	for id, age := range map[int]time.Duration{1: settings.JobRescueAfter + time.Second, 2: settings.JobTimeout} {
+		_, err := pool.Exec(t.Context(), "UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now() - $2::interval WHERE id = $1", id, age)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	start(t, client)
+	if attempts := testkit.WaitForJob(t, pool, 1, "completed"); attempts != 2 {
+		t.Errorf("attempts = %d, want 2", attempts)
+	}
+	if attempts := testkit.WaitForJob(t, pool, 2, "running"); attempts != 1 {
+		t.Errorf("the job that may still run has %d attempts, want 1", attempts)
+	}
+}
+
 func TestInsertNeedsAWorker(t *testing.T) {
 	pool := testkit.Database(t)
-	client, err := jobs.New(pool, jobs.NewRegistry(), log.New(&buffer{}))
+	client, err := jobs.New(pool, jobs.NewRegistry(), log.New(&testkit.Buffer{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +160,7 @@ func TestFailingJobIsLogged(t *testing.T) {
 				t.Fatal(err)
 			}
 			start(t, client)
-			waitForState(t, pool, "discarded")
+			testkit.WaitForJob(t, pool, 1, "discarded")
 			stop(t, client)
 
 			var entries []map[string]any
@@ -189,8 +180,19 @@ func TestFailingJobIsLogged(t *testing.T) {
 			if e["level"] != "ERROR" || e["kind"] != "test.job" || e["jobId"] != 1.0 || e["attempt"] != 1.0 || e["error"] != "no luck for an***@example.com" {
 				t.Errorf("entry = %v, want the kind, ID, attempt and masked error", e)
 			}
+			if trace, _ := e["trace"].(string); name == "panic" && !strings.Contains(trace, "TestFailingJobIsLogged") {
+				t.Errorf("trace = %s, want the place of the panic", trace)
+			}
 			if strings.Contains(logged.String(), "s3cret") {
 				t.Errorf("the log shows the arguments: %s", logged)
+			}
+			// The database and its backups keep the error too.
+			var stored string
+			if err := pool.QueryRow(t.Context(), "SELECT errors::text FROM river_job").Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(stored, "no luck for an***@example.com") || strings.Contains(stored, "ana@example.com") {
+				t.Errorf("stored errors = %s, want the masked error", stored)
 			}
 		})
 	}
@@ -216,7 +218,7 @@ func TestStopLetsJobsFinish(t *testing.T) {
 	receive(t, started)
 	cancel()
 	stop(t, client)
-	waitForState(t, pool, "completed")
+	testkit.WaitForJob(t, pool, 1, "completed")
 	if logged.String() != "" {
 		t.Errorf("a normal stop logged %s", logged)
 	}
@@ -238,7 +240,7 @@ func TestStopInterruptsSlowJobs(t *testing.T) {
 	if err := client.Stop(ctx); err != nil {
 		t.Errorf("Stop = %v, want nil once the job has ended", err)
 	}
-	if attempt := waitForState(t, pool, "available"); attempt != 0 {
+	if attempt := testkit.WaitForJob(t, pool, 1, "available"); attempt != 0 {
 		t.Errorf("attempt = %d, want 0: being interrupted is not a failure", attempt)
 	}
 	if !strings.Contains(logged.String(), `"msg":"jobs interrupted at shutdown"`) || strings.Contains(logged.String(), "ERROR") {

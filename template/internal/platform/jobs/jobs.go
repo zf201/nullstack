@@ -9,7 +9,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,74 +16,70 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
+	"example.com/app/internal/platform/log"
 	"example.com/app/internal/settings"
 )
 
-// interruptTimeout is how long interrupted jobs may take to return.
-const interruptTimeout = 2 * time.Second
-
 // Registry holds the workers of all modules.
-type Registry struct{ workers *river.Workers }
+type Registry struct {
+	workers *river.Workers
+	empty   bool
+}
 
 // NewRegistry returns a registry without workers.
 func NewRegistry() *Registry {
-	return &Registry{workers: river.NewWorkers()}
+	return &Registry{workers: river.NewWorkers(), empty: true}
 }
 
 // Add registers the worker for one kind of job. It panics if the kind already
 // has one, which stops the app from starting.
 func Add[A river.JobArgs](r *Registry, w river.Worker[A]) {
 	river.AddWorker(r.workers, w)
+	r.empty = false
 }
 
 // Client saves jobs and, between Start and Stop, works them.
 type Client struct {
-	pool     *pgxpool.Pool
+	river    *river.Client[pgx.Tx]
 	registry *Registry
 	log      *slog.Logger
-	inserter *river.Client[pgx.Tx]
-	worker   *river.Client[pgx.Tx] // nil until Start
 }
 
-// New returns a client that saves jobs in p. Workers can be added to r until
-// Start is called.
+// New returns a client that keeps its jobs in p. Workers can be added to r until
+// Start is called, because River looks them up only when it saves or works a job.
 func New(p *pgxpool.Pool, r *Registry, l *slog.Logger) (*Client, error) {
-	// River wants to know every worker when it creates a client that works jobs.
-	// One that only inserts looks a worker up when it saves a job.
-	inserter, err := river.NewClient(riverpgxv5.New(p), &river.Config{
-		Logger:  slog.New(quiet{l.Handler()}),
-		Workers: r.workers,
+	client, err := river.NewClient(riverpgxv5.New(p), &river.Config{
+		ErrorHandler:         failures{l},
+		JobTimeout:           settings.JobTimeout,
+		Logger:               slog.New(quiet{l.Handler()}),
+		Middleware:           []rivertype.Middleware{river.WorkerMiddlewareFunc(maskErrors)},
+		Queues:               map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: settings.JobWorkers}},
+		RescueStuckJobsAfter: settings.JobRescueAfter,
+		Workers:              r.workers,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &Client{pool: p, registry: r, log: l, inserter: inserter}, nil
+	return &Client{river: client, registry: r, log: l}, nil
 }
 
 // InsertTx saves a job in tx. It fails if no worker for the job is registered.
 func (c *Client) InsertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs) error {
-	if _, err := c.inserter.InsertTx(ctx, tx, args, nil); err != nil {
+	if _, err := c.river.InsertTx(ctx, tx, args, nil); err != nil {
 		return fmt.Errorf("save job %s: %w", args.Kind(), err)
 	}
 	return nil
 }
 
 // Start begins to work jobs. They go on when ctx ends, until Stop is called.
+// Without any worker there is nothing to start.
 func (c *Client) Start(ctx context.Context) error {
-	worker, err := river.NewClient(riverpgxv5.New(c.pool), &river.Config{
-		ErrorHandler: failures{c.log},
-		JobTimeout:   settings.JobTimeout,
-		Logger:       slog.New(quiet{c.log.Handler()}),
-		Queues:       map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: settings.JobWorkers}},
-		Workers:      c.registry.workers,
-	})
-	if err != nil {
-		return err
+	if c.registry.empty {
+		return nil
 	}
-	if err := worker.Start(context.WithoutCancel(ctx)); err != nil {
+	if err := c.river.Start(context.WithoutCancel(ctx)); err != nil {
 		return fmt.Errorf("start jobs: %w", err)
 	}
-	c.worker = worker
 	return nil
 }
 
@@ -92,17 +87,39 @@ func (c *Client) Start(ctx context.Context) error {
 // it interrupts them, to be run again later. It returns an error if some still
 // do not return. Without Start it does nothing.
 func (c *Client) Stop(ctx context.Context) error {
-	if c.worker == nil || c.worker.Stop(ctx) == nil {
+	if c.river.Stop(ctx) == nil {
 		return nil
 	}
 	c.log.Warn("jobs interrupted at shutdown")
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interruptTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.JobInterruptTimeout)
 	defer cancel()
-	if err := c.worker.StopAndCancel(ctx); err != nil {
+	if err := c.river.StopAndCancel(ctx); err != nil {
 		return fmt.Errorf("jobs still running: %w", err)
 	}
 	return nil
 }
+
+// maskErrors hides email addresses in what a job fails with. River saves that
+// text with the job, and so it also ends up in backups.
+func maskErrors(ctx context.Context, _ *rivertype.JobRow, work func(context.Context) error) error {
+	defer func() {
+		if value := recover(); value != nil {
+			panic(log.MaskEmails(fmt.Sprint(value))) // River saves this one too
+		}
+	}()
+	if err := work(ctx); err != nil {
+		return maskedError{err}
+	}
+	return nil
+}
+
+// maskedError leaves the original within reach of errors.Is and errors.As, by
+// which River knows an interrupted job from a failed one.
+type maskedError struct{ err error }
+
+func (e maskedError) Error() string { return log.MaskEmails(e.err.Error()) }
+
+func (e maskedError) Unwrap() error { return e.err }
 
 // failures logs failed attempts, without the arguments of the job.
 type failures struct{ log *slog.Logger }

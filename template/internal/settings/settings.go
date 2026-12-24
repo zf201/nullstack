@@ -5,6 +5,11 @@ package settings
 
 import "time"
 
+// Stopping the app takes at most ShutdownTimeout for requests, then
+// JobShutdownTimeout and JobInterruptTimeout for jobs, then DatabaseCloseTimeout:
+// 17 seconds in all. What starts the app must wait longer than that before it
+// kills it.
+
 // Web server
 const (
 	// MaxBodyBytes limits a request body, unless the operation sets its own limit.
@@ -20,6 +25,9 @@ const (
 	DatabaseConns = 5
 	// DatabaseConnectTimeout is how long the app waits for the database to answer.
 	DatabaseConnectTimeout = 10 * time.Second
+	// DatabaseCloseTimeout is how long the app waits at its end for connections
+	// that a request or job has not given back.
+	DatabaseCloseTimeout = 2 * time.Second
 )
 
 // Jobs
@@ -29,9 +37,17 @@ const (
 	JobWorkers = 2
 	// JobTimeout is how long one attempt at a job may take.
 	JobTimeout = time.Minute
+	// JobRescueAfter is how old an attempt must be before its job counts as left
+	// behind by an app that crashed. It has to be longer than JobTimeout, or jobs
+	// that still run would be started twice. River looks for such jobs every 30
+	// seconds and needs up to 7 more to start one again. So after a crash a job
+	// waits at most about 130 seconds, or longer if it had failed before.
+	JobRescueAfter = JobTimeout + 30*time.Second
 	// JobShutdownTimeout is how long running jobs may take to finish when the app
-	// stops, after the requests. A job that is cut off runs again.
+	// stops. After it they are interrupted, to run again later.
 	JobShutdownTimeout = 5 * time.Second
+	// JobInterruptTimeout is how long interrupted jobs may take to return.
+	JobInterruptTimeout = 2 * time.Second
 )
 
 // Mail
