@@ -3,7 +3,9 @@ package customers_test
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -29,7 +31,7 @@ func TestHTTP(t *testing.T) {
 		t.Errorf("created = %v, want %v", created, want)
 	}
 	path := fmt.Sprint("/api/customers/", created["id"])
-	api.Put(path, body{"name": "Eva", "email": "eva@example.com", "status": "active", "version": 1}).Want(200)
+	api.Put(path, body{"name": "Eva", "email": "eva@example.com", "status": "active", "notes": "", "version": 1}).Want(200)
 
 	var got customers.Customer
 	api.Get(path).Want(200).JSON(&got)
@@ -48,5 +50,19 @@ func TestHTTPRefusals(t *testing.T) {
 	api.Get("/api/customers?after=nope").WantInvalid("after")
 	api.Post("/api/customers", body{"name": "", "email": "ana@example.com"}).WantInvalid("name")
 	api.Post("/api/customers", body{"name": "Ana", "email": "ana"}).WantInvalid("email")
-	api.Put("/api/customers/"+uuid.NewString(), body{"name": "Ana", "email": "ana@example.com", "status": "friend", "version": 1}).WantInvalid("status")
+	api.Put("/api/customers/"+uuid.NewString(), body{"name": "Ana", "email": "ana@example.com", "status": "friend", "notes": "", "version": 1}).WantInvalid("status")
+	// Such as an old browser tab, which does not know of a new field and would erase it.
+	api.Put("/api/customers/"+uuid.NewString(), body{"name": "Ana", "email": "ana@example.com", "status": "lead", "version": 1}).WantInvalid("notes")
+}
+
+// A new status needs its constant, the enum tags, and a migration for the CHECK.
+func TestEveryStatusCanBeSaved(t *testing.T) {
+	r := newRig(t)
+	path := fmt.Sprint("/api/customers/", r.create(t, "ana").ID)
+	field, _ := reflect.TypeFor[customers.CustomerEdit]().FieldByName("Status")
+	for i, status := range strings.Split(field.Tag.Get("enum"), ",") {
+		edit := body{"name": "Ana", "email": "ana@example.com", "status": status, "notes": "", "version": i + 1}
+		r.api(t).Put(path, edit).Want(200)
+		r.api(t).Get("/api/customers?status=" + status).Want(200)
+	}
 }

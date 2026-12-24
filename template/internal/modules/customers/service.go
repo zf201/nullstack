@@ -87,7 +87,7 @@ func (s *Service) List(ctx context.Context, filter CustomerFilter, after string)
 // Update saves an edit, unless the customer has changed since the user saw it:
 // it would undo what somebody else has done.
 func (s *Service) Update(ctx context.Context, id uuid.UUID, edit CustomerEdit) (Customer, error) {
-	in, err := clean(edit.NewCustomer)
+	in, err := clean(NewCustomer{Name: edit.Name, Email: edit.Email, Notes: edit.Notes})
 	if err != nil {
 		return Customer{}, err
 	}
@@ -108,8 +108,8 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, edit CustomerEdit) (
 	return fromRow(row), refused(err)
 }
 
-// Delete removes a customer for good. One to whom data of other modules belongs
-// stays.
+// Delete removes a customer for good, whatever its version: who deletes a customer
+// means all of it. One to whom data of other modules belongs stays.
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	_, err := db.New(s.pool).DeleteCustomer(ctx, id)
 	if platformdb.IsInUse(err) {

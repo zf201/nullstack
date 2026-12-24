@@ -26,9 +26,13 @@ func Line(field, s string, minLength, maxLength int) (string, error) {
 }
 
 // Lines is Line for a field that may have several lines, such as notes. Every line
-// break becomes \n.
+// break becomes \n, and tabs are allowed.
 func Lines(field, s string, minLength, maxLength int) (string, error) {
-	return check(field, strings.ReplaceAll(s, "\r\n", "\n"), minLength, maxLength)
+	s, err := check(field, strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s), minLength, maxLength)
+	if err == nil && strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
+		err = apperr.Invalid(field, "must not contain control characters")
+	}
+	return s, err
 }
 
 // Email returns an email address in lower case. It must be the address alone,

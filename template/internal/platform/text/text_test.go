@@ -50,8 +50,8 @@ func TestLine(t *testing.T) {
 
 func TestLines(t *testing.T) {
 	notes := func(s string) (string, error) { return text.Lines("field", s, 0, 10) }
-	accepts(t, notes, map[string]string{"": "", " one\r\ntwo\n": "one\ntwo", "a\tb": "a\tb"})
-	refuses(t, notes, strings.Repeat("š", 11), "a\x00b", "a\xffb", "a\uFFFDb")
+	accepts(t, notes, map[string]string{"": "", " one\r\ntwo\n": "one\ntwo", "one\rtwo": "one\ntwo", "a\tb": "a\tb"})
+	refuses(t, notes, strings.Repeat("š", 11), "a\x00b", "a\xffb", "a\uFFFDb", "a\x1b[2J", "a\u0085b")
 }
 
 func TestEmail(t *testing.T) {

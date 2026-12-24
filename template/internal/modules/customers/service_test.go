@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -19,6 +20,9 @@ func TestCreate(t *testing.T) {
 	want := customers.Customer{ID: created.ID, Name: "Ana", Email: "ana@example.com", Status: customers.StatusLead, Notes: "Likes\nblue.", Version: 1, CreatedAt: created.CreatedAt}
 	if err != nil || created != want {
 		t.Errorf("Create = %+v, %v; want %+v", created, err, want)
+	}
+	if created.CreatedAt.Location() != time.UTC {
+		t.Errorf("CreatedAt = %v, want it in UTC", created.CreatedAt)
 	}
 	if got, err := r.Get(t.Context(), created.ID); err != nil || got != created {
 		t.Errorf("Get = %+v, %v; want %+v", got, err, created)
@@ -38,13 +42,26 @@ func TestInputIsChecked(t *testing.T) {
 	} {
 		_, err := r.Create(t.Context(), in)
 		testkit.WantError(t, err, apperr.KindInvalid, "invalid", field)
-		_, err = r.Update(t.Context(), uuid.New(), customers.CustomerEdit{NewCustomer: in, Status: customers.StatusLead})
+		_, err = r.Update(t.Context(), uuid.New(), customers.CustomerEdit{Name: in.Name, Email: in.Email, Notes: in.Notes, Status: customers.StatusLead})
 		testkit.WantError(t, err, apperr.KindInvalid, "invalid", field)
 	}
 	// The longest texts, which the table must also accept.
 	longest := customers.NewCustomer{Name: strings.Repeat("š", 200), Email: strings.Repeat("a", 242) + "@example.com", Notes: strings.Repeat("š", 2000)}
 	if _, err := r.Create(t.Context(), longest); err != nil {
 		t.Error(err)
+	}
+}
+
+// The last guard, when code or a person writes to the table without the service.
+func TestTableRefusesBadValues(t *testing.T) {
+	r := newRig(t)
+	r.create(t, "ana")
+	for _, change := range []string{
+		"name = ''", "name = repeat('š', 201)", "email = ''", "email = repeat('a', 255)", "notes = repeat('š', 2001)", "status = 'friend'",
+	} {
+		if _, err := r.pool.Exec(t.Context(), "UPDATE customers SET "+change); err == nil {
+			t.Errorf("the table accepts %s", change)
+		}
 	}
 }
 
@@ -59,8 +76,7 @@ func TestUnknownCustomer(t *testing.T) {
 
 // edit returns a change of a new customer, with an email address made of the name.
 func edit(name string) customers.CustomerEdit {
-	in := customers.NewCustomer{Name: name, Email: name + "@example.com", Notes: "changed"}
-	return customers.CustomerEdit{NewCustomer: in, Status: customers.StatusActive, Version: 1}
+	return customers.CustomerEdit{Name: name, Email: name + "@example.com", Status: customers.StatusActive, Notes: "changed", Version: 1}
 }
 
 func TestUpdate(t *testing.T) {

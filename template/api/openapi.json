@@ -77,10 +77,11 @@
           }
         },
         "required": [
-          "status",
-          "version",
           "name",
-          "email"
+          "email",
+          "status",
+          "notes",
+          "version"
         ],
         "type": "object"
       },

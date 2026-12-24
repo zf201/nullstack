@@ -20,7 +20,7 @@ export type Customer = {
 export type CustomerEdit = {
     email: string;
     name: string;
-    notes?: string;
+    notes: string;
     status: 'lead' | 'active' | 'former';
     version: number;
 };

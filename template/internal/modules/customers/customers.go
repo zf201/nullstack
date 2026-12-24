@@ -35,11 +35,14 @@ type NewCustomer struct {
 	Notes string `json:"notes,omitempty" maxLength:"2000"`
 }
 
-// CustomerEdit replaces everything that can be changed in a customer. Version is the
-// one that the user saw.
+// CustomerEdit replaces everything that can be changed in a customer. Every field is
+// required, so that a client that does not know one of them cannot erase it. Version
+// is the one that the user saw.
 type CustomerEdit struct {
-	NewCustomer
+	Name    string `json:"name" minLength:"1" maxLength:"200"`
+	Email   string `json:"email" format:"email" maxLength:"254"`
 	Status  Status `json:"status" enum:"lead,active,former"`
+	Notes   string `json:"notes" maxLength:"2000"`
 	Version int32  `json:"version"`
 }
 
