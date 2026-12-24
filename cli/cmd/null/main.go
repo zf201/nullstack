@@ -19,12 +19,15 @@ import (
 
 // own are the commands that null handles itself, also outside a project. Every
 // other command belongs to the project.
-var own = map[string]func(args []string, stdout, stderr io.Writer) int{}
+var own = map[string]func(args []string, stdout, stderr io.Writer) int{
+	"new": makeProject,
+}
 
 const help = `null runs the commands of a nullstack project, from any folder inside it.
 
   null          list the project's commands
   null check    run one of them, this one runs every check
+  null new shop make a new project in the folder shop
 
 There is no project here: a project has a go.mod and a cmd/dev folder.
 `

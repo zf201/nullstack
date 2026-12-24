@@ -31,12 +31,12 @@ linters:
         platform:
           files: ["${config-path}/internal/platform/**"]
           deny:
-            - pkg: example.com/app/internal/modules
+            - pkg: "example.com/app/internal/modules"
               desc: platform knows no business area, so give platform what it needs through a parameter or an interface that the module or cmd/app fills
         settings:
           files: ["${config-path}/internal/settings/**"]
           deny:
-            - pkg: example.com/app
+            - pkg: "example.com/app/"
               desc: settings holds only constants, so move this code next to the code that uses the constants
         sql:
           files: ["${config-path}/internal/modules/**"]

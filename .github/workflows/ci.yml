@@ -86,13 +86,67 @@ jobs:
         with:
           go-version-file: template/go.mod
           cache-dependency-path: cli/go.mod
-      - run: go test -race ./...
+      # Go does not notice changes of the template, which is outside the module, so
+      # it could repeat an old result.
+      - run: go test -race -count=1 ./...
       - run: go vet ./...
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)
           echo "$unformatted"
           test -z "$unformatted"
+
+  # What a user gets: a new project, which has to pass its own checks.
+  new-project:
+    name: null new
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:13-alpine
+        env:
+          POSTGRES_USER: demo_app
+          POSTGRES_PASSWORD: demo_app
+          POSTGRES_DB: demo_app
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U demo_app -d demo_app"
+          --health-interval 2s
+          --health-retries 30
+    env:
+      GIT_AUTHOR_NAME: CI
+      GIT_AUTHOR_EMAIL: ci@example.com
+      GIT_COMMITTER_NAME: CI
+      GIT_COMMITTER_EMAIL: ci@example.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: template/go.mod
+          cache-dependency-path: |
+            template/go.sum
+            template/tools/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: template/web/package-lock.json
+      - run: go -C cli build -o "$RUNNER_TEMP/bin/null" ./cmd/null
+      - run: echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: null new demo-app --from "$GITHUB_WORKSPACE/template"
+        working-directory: ${{ runner.temp }}
+      - name: It is committed, and nothing is left over
+        run: test -z "$(git status --porcelain)" && git log --stat --oneline -1 | tail -1
+        working-directory: ${{ runner.temp }}/demo-app
+      - run: npm ci --prefix web
+        working-directory: ${{ runner.temp }}/demo-app
+      - run: null check
+        working-directory: ${{ runner.temp }}/demo-app
+        env:
+          TEST_DATABASE_URL: postgres://demo_app:demo_app@127.0.0.1:5432/demo_app?sslmode=disable
 
   vulnerabilities:
     runs-on: ubuntu-latest

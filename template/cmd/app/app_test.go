@@ -564,7 +564,7 @@ func setEnv(t *testing.T, name, value string) {
 	t.Chdir(t.TempDir())
 	for k, v := range map[string]string{
 		"ENV":          "test",
-		"DATABASE_URL": "postgres://app:app@127.0.0.1:55432/app",
+		"DATABASE_URL": "postgres://app:app@127.0.0.1:5432/app",
 		"BASE_URL":     "http://127.0.0.1:8080",
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "",

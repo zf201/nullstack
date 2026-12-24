@@ -23,7 +23,7 @@ type Local struct {
 	SSLMode                          string // empty if not set
 }
 
-var errIncomplete = errors.New("the database address must name the host and the database, as in postgres://user:password@127.0.0.1:5432/name")
+var errIncomplete = errors.New("the database address must name the host, the port and the database, as in postgres://user:password@127.0.0.1:5432/name")
 
 // ParseLocal refuses every address that is not on this computer. The commands
 // for development use it before they change or delete anything.
@@ -32,10 +32,11 @@ func ParseLocal(address string) (Local, error) {
 	if err != nil {
 		return Local{}, errInvalidURL
 	}
-	// pgx fills in what is missing from PGHOST, PGDATABASE and the like, which
-	// may lead to the database of another project.
+	// pgx fills in what is missing from PGHOST, PGPORT, PGDATABASE and the like,
+	// which may lead to the database of another project.
 	query := u.Query()
 	host := cmp.Or(query.Get("host"), u.Hostname())
+	port := cmp.Or(query.Get("port"), u.Port())
 	name := cmp.Or(query.Get("dbname"), query.Get("database"), strings.Trim(u.Path, "/"))
 	if u.Scheme != "postgres" && u.Scheme != "postgresql" || host == "" || name == "" {
 		return Local{}, errIncomplete
@@ -61,9 +62,12 @@ func ParseLocal(address string) (Local, error) {
 			return Local{}, fmt.Errorf("this only works on a local database, not on %s", host)
 		}
 	}
+	if strconv.Itoa(int(config.Port)) != port {
+		return Local{}, errIncomplete
+	}
 	return Local{
 		Host:     config.Host,
-		Port:     strconv.Itoa(int(config.Port)),
+		Port:     port,
 		User:     config.User,
 		Password: config.Password,
 		Name:     config.Database,

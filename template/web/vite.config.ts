@@ -7,7 +7,7 @@ import { defineConfig } from "vitest/config";
 if (process.env.VITEST) process.env.TZ = "America/New_York";
 
 export default defineConfig(({ mode }) => {
-  // The environment wins over template/.env, as in the Go app.
+  // The environment wins over .env, as in the Go app.
   const env = loadEnv(mode, `${import.meta.dirname}/..`, ["PORT", "WEB_PORT"]);
   // The original Host is kept, because the API compares it with the Origin.
   const api = { target: `http://127.0.0.1:${env.PORT || 8080}`, changeOrigin: false };

@@ -10,7 +10,7 @@ import (
 func valid(overrides map[string]string) func(string) string {
 	env := map[string]string{
 		"ENV":          "development",
-		"DATABASE_URL": "postgres://app:app@127.0.0.1:55432/app",
+		"DATABASE_URL": "postgres://app:app@127.0.0.1:5432/app",
 		"BASE_URL":     "https://app.example.com",
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "smtp://mail.example.com:587",
@@ -35,7 +35,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	want := Config{
 		Env:         "development",
-		DatabaseURL: "postgres://app:app@127.0.0.1:55432/app",
+		DatabaseURL: "postgres://app:app@127.0.0.1:5432/app",
 		BaseURL:     "https://app.example.com",
 		SMTPURL:     "smtp://mail.example.com:587",
 		MailFrom:    "app@example.com",

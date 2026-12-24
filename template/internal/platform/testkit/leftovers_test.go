@@ -8,7 +8,7 @@ import (
 
 func TestDropLeftoversKeepsDatabasesInUse(t *testing.T) {
 	conn := admin(t)
-	suffix := strings.TrimPrefix(testName(), testPrefix)
+	suffix := shortSuffix()
 	left := testPrefix + "left_" + suffix
 	template := templatePrefix + "left_" + suffix
 	foreign := "other_" + suffix

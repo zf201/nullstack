@@ -48,7 +48,7 @@ func TestDropOldTemplatesTouchesOnlyUnusedTemplates(t *testing.T) {
 	ctx := context.Background()
 	conn := admin(t)
 	lock(t, conn) // other packages are creating databases from the real template
-	suffix := strings.TrimPrefix(testName(), testPrefix)
+	suffix := shortSuffix()
 	current := templatePrefix + "current_" + suffix
 	unused := templatePrefix + "unused_" + suffix
 	used := templatePrefix + "used_" + suffix
@@ -121,4 +121,10 @@ func drop(t *testing.T, name string) {
 	conn := dial(t)
 	defer conn.Close(context.Background())
 	execute(t, conn, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+}
+
+// shortSuffix makes names unique that already have a long prefix: Postgres cuts
+// them off after 63 bytes.
+func shortSuffix() string {
+	return strings.TrimPrefix(testName(), testPrefix)[:10]
 }

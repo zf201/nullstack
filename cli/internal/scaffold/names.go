@@ -1,0 +1,176 @@
+package scaffold
+
+import (
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"net"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The names of the template itself. They are made up, so that they can be found
+// wherever they stand.
+const (
+	templateModule   = "example.com/app"
+	templateName     = "nullapp"
+	templateTitle    = "Nullapp"
+	templatePostgres = "127.0.0.1:55432"
+	templateRedis    = "127.0.0.1:55379"
+)
+
+type replacer interface{ Replace(string) string }
+
+// renames replaces the names of the template with those of the project. Where two
+// of them fit, the first one counts.
+func (o Options) renames() (replacer, error) {
+	postgres, redis, err := ports(o.Name, portIsFree)
+	if err != nil {
+		return nil, err
+	}
+	// Names in SQL have no "-". A project's name has no "_", so two projects never
+	// get the same one.
+	database := strings.ReplaceAll(o.Name, "-", "_")
+	return strings.NewReplacer(
+		templateModule, o.module(),
+		// Not the name alone: that is what Docker takes for any other project in a
+		// folder of this name, whose database it would then use.
+		"nullstack-"+templateName, "nullstack-"+o.Name,
+		templateName+"__test_", testPrefix(database)+"__test_",
+		templateName+"__template_", testPrefix(database)+"__template_",
+		templateName, database,
+		templateTitle, title(o.Name),
+		templatePostgres, "127.0.0.1:"+strconv.Itoa(postgres),
+		templateRedis, "127.0.0.1:"+strconv.Itoa(redis),
+	), nil
+}
+
+func (o Options) module() string {
+	if o.Module != "" {
+		return o.Module
+	}
+	return o.Name
+}
+
+// testPrefix shortens a long name, because Postgres cuts names off after 63 bytes
+// and the tests add up to 33. What follows it starts with "__", which no name of a
+// database has, so that the tests of a project shop never drop a shop_test.
+func testPrefix(database string) string {
+	const longest = 63 - 33
+	if len(database) <= longest {
+		return database
+	}
+	return fmt.Sprintf("%s_%08x", database[:longest-9], hash(database))
+}
+
+// title turns demo-shop into Demo Shop.
+func title(name string) string {
+	words := strings.FieldsFunc(name, func(r rune) bool { return r == '-' })
+	for i, word := range words {
+		words[i] = strings.ToUpper(word[:1]) + word[1:]
+	}
+	return strings.Join(words, " ")
+}
+
+func hash(s string) uint32 {
+	h := fnv.New32a()
+	h.Write([]byte(s))
+	return h.Sum32()
+}
+
+const (
+	// From here on, two for each project. Linux takes ports from 32768 for outgoing
+	// connections.
+	firstPort = 20000
+	portPairs = 6000
+)
+
+// commonPorts in this range belong to other programs that developers run.
+var commonPorts = []int{
+	20000, 21027, 22000, 22222, 24224, 24678, 25565, 26257, 26379, 26656, 26657,
+	27015, 27017, 27018, 27019, 28015, 28017, 28080, 28081, 29092, 30000, 30303, 31000,
+}
+
+// ports returns the ports of the project's Postgres and Redis. They come from the
+// name, so that projects rarely share one, and move on when one is taken.
+func ports(name string, free func(port int) bool) (postgres, redis int, err error) {
+	usable := func(port int) bool { return !slices.Contains(commonPorts, port) && free(port) }
+	start := int(hash(name) % portPairs)
+	for i := range 100 {
+		postgres = firstPort + 2*((start+i)%portPairs)
+		if usable(postgres) && usable(postgres+1) {
+			return postgres, postgres + 1, nil
+		}
+	}
+	return 0, 0, errors.New("found no free ports for the database on 127.0.0.1")
+}
+
+func portIsFree(port int) bool {
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	// macOS lets a program listen here although another one does on all addresses.
+	if conn, err := net.DialTimeout("tcp", address, time.Second); err == nil {
+		conn.Close()
+		return false
+	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return false
+	}
+	listener.Close()
+	return true
+}
+
+var (
+	validName    = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+	validElement = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9_-])?$`)
+)
+
+// Check says what is wrong with the options. It changes nothing.
+func (o Options) Check() error {
+	switch {
+	case !validName.MatchString(o.Name):
+		return fmt.Errorf("the name %q does not work: use lower-case letters, digits and single -, such as my-shop", o.Name)
+	case len(o.Name) < 3 || len(o.Name) > 40:
+		return fmt.Errorf("the name %s does not work: it must have 3 to 40 characters", o.Name)
+	case o.Name == templateName:
+		return fmt.Errorf("the name %s does not work: it is the one of the template itself", o.Name)
+	case slices.Contains([]string{"postgres", "template0", "template1", "public", "none"}, o.Name) || strings.HasPrefix(o.Name, "pg-"):
+		return fmt.Errorf("the name %s does not work: Postgres keeps it for itself, and the database is named like the project", o.Name)
+	}
+	if err := checkModule(o.module()); err != nil {
+		if o.Module == "" {
+			return fmt.Errorf("the name %s needs a module path: %w. Add one, such as --module github.com/you/%s", o.Name, err, o.Name)
+		}
+		return fmt.Errorf("the module path %q does not work: %w", o.Module, err)
+	}
+	return checkTarget(o.dir())
+}
+
+// goNames are the packages of Go and the words that its commands take for a set of
+// packages. A path that starts with one could mean two things.
+var goNames = strings.Fields(`all archive arena bufio builtin bytes cmd cmp compress container context crypto
+	database debug embed encoding errors expvar flag fmt go hash html image index internal io iter log maps
+	math mime net os path plugin reflect regexp runtime simd slices sort std strconv strings structs sync
+	syscall testdata testing text time tool unicode unique unsafe uuid vendor weak work`)
+
+func checkModule(module string) error {
+	if len(module) > 200 {
+		return errors.New("it is longer than 200 characters")
+	}
+	elements := strings.Split(module, "/")
+	for _, element := range elements {
+		if !validElement.MatchString(element) {
+			return errors.New("use a path such as github.com/you/shop, of letters, digits and . _ - only")
+		}
+		if element == "vendor" {
+			return errors.New("Go keeps the folder name vendor for itself")
+		}
+	}
+	if slices.Contains(goNames, elements[0]) {
+		return fmt.Errorf("%s is a name that Go itself uses", elements[0])
+	}
+	return nil
+}

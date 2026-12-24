@@ -11,12 +11,12 @@ import (
 )
 
 func TestParseLocal(t *testing.T) {
-	want := db.Local{Host: "127.0.0.1", Port: "55432", User: "ana", Password: "s3cret", Name: "shop", SSLMode: "disable"}
-	got, err := db.ParseLocal("postgres://ana:s3cret@127.0.0.1:55432/shop?sslmode=disable")
+	want := db.Local{Host: "127.0.0.1", Port: "5432", User: "ana", Password: "s3cret", Name: "shop", SSLMode: "disable"}
+	got, err := db.ParseLocal("postgres://ana:s3cret@127.0.0.1:5432/shop?sslmode=disable")
 	if err != nil || got != want {
 		t.Errorf("ParseLocal = %+v, %v; want %+v", got, err, want)
 	}
-	for _, url := range []string{"postgres://app@localhost/app", "postgres://app@[::1]:5432/app", "postgresql://app@LocalHost/app"} {
+	for _, url := range []string{"postgres://app@localhost:5432/app", "postgres://app@[::1]:5432/app", "postgresql://app@LocalHost/app?port=5432"} {
 		if _, err := db.ParseLocal(url); err != nil {
 			t.Errorf("ParseLocal(%s) = %v, want it accepted", url, err)
 		}
@@ -25,10 +25,10 @@ func TestParseLocal(t *testing.T) {
 
 func TestParseLocalRefusesOtherHosts(t *testing.T) {
 	for _, url := range []string{
-		"postgres://app:s3cret@db.example.com/app",
+		"postgres://app:s3cret@db.example.com/shop",
 		"postgres://app:s3cret@127.0.0.1/app?host=db.example.com",
-		"postgres://app:s3cret@127.0.0.1,db.example.com/app",
-		"postgres://app:s3cret@localhost.example.com/app",
+		"postgres://app:s3cret@127.0.0.1,db.example.com/shop",
+		"postgres://app:s3cret@localhost.example.com/shop",
 		"postgres://app:s3cret@10.0.0.5/app",
 	} {
 		_, err := db.ParseLocal(url)
@@ -83,12 +83,15 @@ func TestParseLocalNeedsACompleteAddress(t *testing.T) {
 		"postgres://app:s3cret@:1/app",
 		"postgres:///app?service=other&port=1",
 		"host=127.0.0.1 port=1 password=s3cret",
+		"postgres://app:s3cret@127.0.0.1/app",
+		"postgres://app:s3cret@127.0.0.1:/app",
+		"postgres://app:s3cret@127.0.0.1:1/app?port=",
 	} {
 		_, err := db.ParseLocal(url)
-		if err == nil || !strings.Contains(err.Error(), "must name the host and the database") || strings.Contains(err.Error(), "s3cret") {
+		if err == nil || !strings.Contains(err.Error(), "must name the host, the port and the database") || strings.Contains(err.Error(), "s3cret") {
 			t.Errorf("ParseLocal(%s) = %v, want a refusal without the password", url, err)
 		}
-		if err := db.Recreate(t.Context(), url); err == nil || !strings.Contains(err.Error(), "must name the host and the database") {
+		if err := db.Recreate(t.Context(), url); err == nil || !strings.Contains(err.Error(), "must name the host, the port and the database") {
 			t.Errorf("Recreate(%s) = %v, want a refusal", url, err)
 		}
 	}
@@ -109,8 +112,8 @@ func TestParseLocalBlamesTheEnvironment(t *testing.T) {
 func TestParseLocalSSLMode(t *testing.T) {
 	t.Setenv("PGSSLMODE", "require")
 	for url, want := range map[string]string{
-		"postgres://app@localhost/app":                 "require",
-		"postgres://app@localhost/app?sslmode=disable": "disable",
+		"postgres://app@localhost:1/app":                 "require",
+		"postgres://app@localhost:1/app?sslmode=disable": "disable",
 	} {
 		if got, err := db.ParseLocal(url); err != nil || got.SSLMode != want {
 			t.Errorf("ParseLocal(%s) has SSL mode %q, %v; want %q", url, got.SSLMode, err, want)

@@ -24,15 +24,16 @@ import (
 )
 
 const (
-	// Only databases with these prefixes are ever dropped.
-	testPrefix     = "app_test_"
-	templatePrefix = "app_template_"
+	// Only databases with these prefixes are ever dropped. No project's own database
+	// has "__" in its name, so on a server with several projects none can match.
+	testPrefix     = "nullapp__test_"
+	templatePrefix = "nullapp__template_"
 	// unfinishedSuffix marks a template that is still being made.
 	unfinishedSuffix = "_new"
 
 	// defaultServerURL is the database of compose.yaml.
-	defaultServerURL = "postgres://app:app@127.0.0.1:55432/app?sslmode=disable" //nolint:gosec // the local database, for tests only
-	templateLock     = 0x74656d706c617465                                       // "template"
+	defaultServerURL = "postgres://nullapp:nullapp@127.0.0.1:55432/nullapp?sslmode=disable" //nolint:gosec // the local database, for tests only
+	templateLock     = 0x74656d706c617465                                                   // "template"
 )
 
 // Database returns a pool for a new migrated database of the test's own, which is

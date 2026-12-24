@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -74,7 +75,7 @@ func startDatabase(ctx context.Context, out io.Writer, url string) error {
 		}
 		fmt.Fprintln(out, "starting the database; the first time downloads it")
 		if _, err := output(ctx, "", "docker", "compose", "up", "--detach", "--wait", "postgres"); err != nil {
-			return err
+			return explainTakenPort(err)
 		}
 		if err := ping(ctx, url); err != nil {
 			return fmt.Errorf("the container from compose.yaml runs, but DATABASE_URL does not lead to a working database in it: %w", err)
@@ -94,6 +95,18 @@ func startDatabase(ctx context.Context, out io.Writer, url string) error {
 		fmt.Fprintf(out, "could not look for old test databases: %v\n", err)
 	}
 	return nil
+}
+
+// publishedPort finds the port in Docker's error, whose wording has changed often.
+var publishedPort = regexp.MustCompile(`127\.0\.0\.1:(\d+)`)
+
+func explainTakenPort(err error) error {
+	message := err.Error()
+	port := publishedPort.FindStringSubmatch(message)
+	if port == nil || !strings.Contains(message, "port is already allocated") && !strings.Contains(message, "address already in use") {
+		return err
+	}
+	return fmt.Errorf("the database cannot start, because port %s is taken: stop the program that uses it, or change the port in compose.yaml, .env, .env.example and internal/platform/testkit/database.go", port[1])
 }
 
 func ping(ctx context.Context, url string) error {
@@ -137,7 +150,7 @@ func dbReset(ctx context.Context, t *tool, args []string) error {
 		if !isTerminal(t.in) {
 			return errors.New("null db reset deletes all data; without a terminal to ask in, it needs --yes")
 		}
-		if !confirm(t.in, t.out, fmt.Sprintf("Delete everything in the database %s on %s:%s?", local.Name, local.Host, local.Port)) {
+		if !confirm(t.in, t.out, resetQuestion(local)) {
 			return errors.New("nothing was deleted")
 		}
 	}
@@ -145,6 +158,10 @@ func dbReset(ctx context.Context, t *tool, args []string) error {
 		return err
 	}
 	return migrate(ctx, t.out, cfg.DatabaseURL)
+}
+
+func resetQuestion(local db.Local) string {
+	return fmt.Sprintf("Delete everything in the database %s on %s:%s?", local.Name, local.Host, local.Port)
 }
 
 // confirm takes only y and yes as a yes.
