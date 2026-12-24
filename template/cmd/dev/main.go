@@ -124,6 +124,38 @@ Without a kind it lists them.
 
   null job run
   null job run customers.created`},
+	{group: "Backups of the app on the server", name: "backup keygen", summary: "make the key with which backups can be read", flags: []string{"--replace"}, run: backupKeygen, help: `
+Saves the private key in a file outside the project, which only you can read,
+and prints the public key for the server. The other commands for backups read
+that file: the first call makes it, and you fill in where the storage is.
+
+  --replace   make a new key, and keep the old one for the backups there are
+
+  null backup keygen`},
+	{group: "Backups of the app on the server", name: "backup list", summary: "list the backups in the storage, the newest first", run: backupList, help: `
+  null backup list`},
+	{group: "Backups of the app on the server", name: "backup verify", summary: "restore the newest one to test it, and count rows", takes: "<name>", run: backupVerify, help: `
+Restores into a database of its own on this computer, shows the tables with
+their rows, and drops it. It fails if something is odd, also if the newest
+backup is too old. A backup that nobody has restored does not count as one.
+
+  null backup verify`},
+	{group: "Backups of the app on the server", name: "backup restore", summary: "load a backup into a database on this computer", takes: "<name>",
+		flags: []string{"--into"}, parses: true, run: backupRestore, help: `
+Replaces the database that DATABASE_URL names, or another one of the same
+server. If that has tables, it asks you to type its name first. Nothing is
+replaced before the backup is restored completely.
+
+  --into   the name of the other database; it is made if there is none
+
+  null backup restore daily/<file> --into look_inside`},
+	{group: "Backups of the app on the server", name: "backup rules", summary: "show when the storage removes old backups", flags: []string{"--set"}, run: backupRules, help: `
+The bucket removes old backups itself, by its rules. This needs a key that may
+read and change them, which the app's key must not.
+
+  --set   set them, from the days in internal/settings/settings.go
+
+  null backup rules --set`},
 }
 
 // tool is what every command works with. The current folder is the project's root.
