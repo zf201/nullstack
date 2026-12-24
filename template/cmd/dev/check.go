@@ -71,6 +71,8 @@ func check(ctx context.Context, t *tool, args []string) error {
 	total += len(steps)
 	failed += RunSteps(ctx, t.out, steps)
 
+	warnEdited(ctx, t.out)
+
 	took := time.Since(begin).Seconds()
 	switch {
 	case ctx.Err() != nil:

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	appdb "example.com/app/db"
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/testkit"
@@ -163,16 +164,20 @@ func dbMigrate(ctx context.Context, t *tool, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return migrate(ctx, t.out, cfg.DatabaseURL)
+	return migrate(ctx, t.out, cfg)
 }
 
-func migrate(ctx context.Context, out io.Writer, url string) error {
-	applied, err := db.Migrate(ctx, url, slog.New(slog.DiscardHandler))
+func migrate(ctx context.Context, out io.Writer, cfg config.Config) error {
+	applied, err := db.Migrate(ctx, cfg.DatabaseURL, slog.New(slog.DiscardHandler))
 	for _, name := range applied {
 		fmt.Fprintln(out, name)
 	}
 	if err == nil && len(applied) == 0 {
 		fmt.Fprintln(out, "nothing to apply")
+	}
+	// Also after a failure, which an edited file may explain.
+	if files, readErr := readMigrations(appdb.Migrations); readErr == nil && cfg.Env != "production" {
+		afterMigrating(ctx, out, cfg.DatabaseURL, files)
 	}
 	return err
 }
@@ -197,7 +202,7 @@ func dbReset(ctx context.Context, t *tool, args []string) error {
 		return err
 	}
 	fmt.Fprintf(t.out, "deleted the database %s on %s:%s and made it again\n", local.Name, local.Host, local.Port)
-	return migrate(ctx, t.out, cfg.DatabaseURL)
+	return migrate(ctx, t.out, cfg)
 }
 
 func resetQuestion(local db.Local) string {

@@ -59,6 +59,9 @@ func dev(ctx context.Context, t *tool, _ []string) error {
 	now := make(chan struct{}) // closed by a second Ctrl+C
 
 	api := &apiServer{out: apiOut, bin: bin, grace: stopGrace}
+	if cfg.Env != "production" {
+		api.database = cfg.DatabaseURL
+	}
 	built := scan(".")
 	api.rebuild(ctx, now)
 	defer api.stop(now)
@@ -157,6 +160,8 @@ type apiServer struct {
 	out   io.Writer
 	bin   string // folder for the builds
 	grace time.Duration
+	// database is where edited migrations are looked for; none if empty.
+	database string
 
 	builds  int
 	binary  string   // the build that runs
@@ -169,6 +174,8 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 	begin := time.Now()
 	a.builds++
 	binary := filepath.Join(a.bin, "app"+strconv.Itoa(a.builds))
+	// Before the build, so that an edit during it is noticed.
+	files, noFiles := readMigrations(os.DirFS("db/migrations"))
 	// Without the state of git, a commit is no change of the app.
 	_, err := output(ctx, "", "go", "build", "-buildvcs=false", "-o", binary, "./cmd/app")
 	if err == nil {
@@ -179,6 +186,9 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 		var applied []byte
 		if applied, err = output(ctx, "", binary, "migrate"); string(applied) != "nothing to apply\n" {
 			_, _ = a.out.Write(applied)
+		}
+		if a.database != "" && noFiles == nil {
+			afterMigrating(ctx, a.out, a.database, files)
 		}
 	}
 	if ctx.Err() != nil {
