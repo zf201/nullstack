@@ -2,23 +2,19 @@ package customers
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
-	"net/mail"
 	"strings"
-	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/modules/customers/internal/db"
 	"example.com/app/internal/platform/apperr"
 	platformdb "example.com/app/internal/platform/db"
+	"example.com/app/internal/platform/text"
 	"example.com/app/internal/settings"
 )
 
@@ -45,7 +41,7 @@ func (s *Service) Create(ctx context.Context, in NewCustomer) (Customer, error) 
 	err = platformdb.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
 		row, err = db.New(tx).CreateCustomer(ctx, db.CreateCustomerParams{Name: in.Name, Email: in.Email})
-		if isEmailTaken(err) {
+		if platformdb.IsDuplicate(err, "customers_email_key") {
 			return apperr.Conflict("email_taken", "a customer with this email already exists")
 		}
 		if err != nil {
@@ -74,19 +70,19 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Customer, error) {
 // List returns customers whose name or email contains search, newest first. For
 // the first page after is empty, for others it is the Next of the page before.
 func (s *Service) List(ctx context.Context, search, after string) (CustomerPage, error) {
-	if !readable(search) {
+	if !text.Readable(search) {
 		return CustomerPage{}, apperr.Invalid("search", unreadable)
 	}
 	params := db.ListCustomersParams{
-		Pattern: "%" + escapeLike.Replace(strings.TrimSpace(search)) + "%",
+		Pattern: "%" + platformdb.EscapeLike(strings.TrimSpace(search)) + "%",
 		MaxRows: settings.PageSize + 1, // the extra one shows that another page follows
 	}
 	if after != "" {
-		createdAt, id, err := parsePosition(after)
+		cursor, err := platformdb.ParseCursor(after)
 		if err != nil {
 			return CustomerPage{}, apperr.Invalid("after", "is not a position from an earlier page")
 		}
-		params.AfterCreatedAt, params.AfterID = &createdAt, &id
+		params.AfterCreatedAt, params.AfterID = &cursor.Time, &cursor.ID
 	}
 	rows, err := db.New(s.pool).ListCustomers(ctx, params)
 	if err != nil {
@@ -96,7 +92,8 @@ func (s *Service) List(ctx context.Context, search, after string) (CustomerPage,
 	page := CustomerPage{Items: []Customer{}} // not nil, which would be null in JSON
 	if len(rows) > settings.PageSize {
 		rows = rows[:settings.PageSize]
-		page.Next = position(rows[len(rows)-1])
+		last := rows[len(rows)-1]
+		page.Next = platformdb.Cursor{Time: last.CreatedAt, ID: last.ID}.String()
 	}
 	for _, row := range rows {
 		page.Items = append(page.Items, fromRow(row))
@@ -115,10 +112,10 @@ const (
 // clean returns the input as it is stored, or says what is wrong with it.
 func clean(in NewCustomer) (NewCustomer, error) {
 	// First, because ToLower hides invalid UTF-8.
-	if !readable(in.Name) {
+	if !text.Readable(in.Name) {
 		return in, apperr.Invalid("name", unreadable)
 	}
-	if !readable(in.Email) {
+	if !text.Readable(in.Email) {
 		return in, apperr.Invalid("email", unreadable)
 	}
 	in.Name = strings.TrimSpace(in.Name)
@@ -126,7 +123,7 @@ func clean(in NewCustomer) (NewCustomer, error) {
 	switch {
 	case in.Name == "":
 		return in, apperr.Invalid("name", "must not be blank")
-	case strings.ContainsFunc(in.Name, isControl):
+	case !text.SingleLine(in.Name):
 		return in, apperr.Invalid("name", "must not contain line breaks or other control characters")
 	case utf8.RuneCountInString(in.Name) > maxName:
 		return in, apperr.Invalid("name", fmt.Sprintf("must not be longer than %d characters", maxName))
@@ -134,61 +131,10 @@ func clean(in NewCustomer) (NewCustomer, error) {
 		return in, apperr.Invalid("email", "must not be blank")
 	case utf8.RuneCountInString(in.Email) > maxEmail:
 		return in, apperr.Invalid("email", fmt.Sprintf("must not be longer than %d characters", maxEmail))
-	case !isAddress(in.Email):
+	case !text.EmailAddress(in.Email):
 		return in, apperr.Invalid("email", "is not an email address")
 	}
 	return in, nil
-}
-
-// isControl finds characters with which a name could pass for several lines, for
-// example in a mail: Unicode counts two line breaks apart from the others.
-func isControl(r rune) bool {
-	return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp)
-}
-
-// isAddress reports whether s is an email address and nothing else, such as a
-// name in front of it.
-func isAddress(s string) bool {
-	address, err := mail.ParseAddress(s)
-	return err == nil && address.Address == s
-}
-
-// readable reports whether s is text that Postgres accepts. U+FFFD, which
-// ContainsRune also finds in place of invalid UTF-8, is refused because reading
-// JSON has already put it where the text was broken.
-func readable(s string) bool {
-	return !strings.ContainsRune(s, utf8.RuneError) && !strings.ContainsRune(s, 0)
-}
-
-// escapeLike makes LIKE and ILIKE take every character literally.
-var escapeLike = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-
-func isEmailTaken(err error) bool {
-	const uniqueViolation = "23505"
-	e, ok := errors.AsType[*pgconn.PgError](err)
-	return ok && e.Code == uniqueViolation && e.ConstraintName == "customers_email_key"
-}
-
-// position is where a page ends: the time and ID of its last customer. Callers
-// must not rely on what is inside.
-func position(last db.Customer) string {
-	text := last.CreatedAt.UTC().Format(time.RFC3339Nano) + " " + last.ID.String()
-	return base64.RawURLEncoding.EncodeToString([]byte(text))
-}
-
-// parsePosition accepts only times that Postgres can hold: RFC 3339 ends with
-// the year 9999.
-func parsePosition(s string) (createdAt time.Time, id uuid.UUID, err error) {
-	text, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return createdAt, id, err
-	}
-	first, second, _ := strings.Cut(string(text), " ")
-	if createdAt, err = time.Parse(time.RFC3339Nano, first); err != nil {
-		return createdAt, id, err
-	}
-	id, err = uuid.Parse(second)
-	return createdAt, id, err
 }
 
 func fromRow(row db.Customer) Customer {

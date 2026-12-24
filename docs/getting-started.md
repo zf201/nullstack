@@ -130,7 +130,7 @@ func TestCreateKeepsPhone(t *testing.T) {
 
 	in.Phone = "040\n123"
 	_, err = s.Create(t.Context(), in)
-	wantError(t, err, apperr.KindInvalid, "invalid", "phone")
+	testkit.WantError(t, err, apperr.KindInvalid, "invalid", "phone")
 }
 ```
 
@@ -167,7 +167,7 @@ In `clean`, below the line that starts with `in.Email =`, remove the spaces arou
 A few lines further down, below `return in, apperr.Invalid("email", "is not an email address")`, add the checks:
 
 ```go
-	case !readable(in.Phone) || strings.ContainsFunc(in.Phone, isControl):
+	case !text.Readable(in.Phone) || !text.SingleLine(in.Phone):
 		return in, apperr.Invalid("phone", unreadable)
 	case utf8.RuneCountInString(in.Phone) > maxPhone:
 		return in, apperr.Invalid("phone", fmt.Sprintf("must not be longer than %d characters", maxPhone))

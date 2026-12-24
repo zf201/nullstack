@@ -103,7 +103,7 @@ func TestJobHoldsIDsOnly(t *testing.T) {
 func TestMissingCustomerIsSkipped(t *testing.T) {
 	s, client, pool := newJobs(t, func(m mail.Message) error { t.Errorf("sent %+v", m); return nil })
 	create(t, s, "Ana", "ana@example.com")
-	execute(t, pool, "DELETE FROM customers")
+	testkit.Exec(t, pool, "DELETE FROM customers")
 	work(t, client, pool, "completed")
 }
 
@@ -111,6 +111,6 @@ func TestUnsentMailIsRetried(t *testing.T) {
 	s, client, pool := newJobs(t, func(mail.Message) error { return errors.New("no server") })
 	create(t, s, "Ana", "ana@example.com")
 	// Later attempts wait long enough for the state to be seen.
-	execute(t, pool, "UPDATE river_job SET attempt = 5")
+	testkit.Exec(t, pool, "UPDATE river_job SET attempt = 5")
 	work(t, client, pool, "retryable")
 }

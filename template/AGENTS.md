@@ -81,11 +81,16 @@ A new module also needs a block in `sqlc.yaml` and lines in `cmd/app/app.go`:
 - Every operation is registered with `httpx.Register` and says who may call it:
   `httpx.Public()` or `httpx.SignedIn()`. Without that the app does not start.
 - Never change data in a GET operation: a GET from another site is not refused.
-- Every user is simply a user. There are no roles. Development signs every request
-  in as the same user; elsewhere nobody can sign in yet.
+- There are no roles: `SignedIn()` lets in everyone who can sign in, so everyone at
+  all once people can sign up. If records belong to someone, store the owner and
+  check it in the service. Development signs every request in as the same user;
+  elsewhere nobody can sign in yet.
 - API types of all modules share one set of names, so call it `CustomerPage`, not
   `Page`. A list in an answer is never `null`: make it empty and tag it
   `nullable:"false"`.
+- Do not write these again: `text.Readable`, `text.SingleLine` and
+  `text.EmailAddress` for what people type; `db.IsDuplicate`, `db.EscapeLike` for
+  a search and `db.Cursor` for pages, all in `internal/platform`.
 - Data and the job that belongs to it are saved in one transaction, with
   `db.InTx` and `InsertTx`.
 - A job holds IDs only, because its arguments stay in the database and its
@@ -116,9 +121,8 @@ A new module also needs a block in `sqlc.yaml` and lines in `cmd/app/app.go`:
 ## Cache
 
 `cache.Remember(ctx, c, "offer:v1:"+id, ttl, load)` returns the stored value or
-loads it; `c.Forget` after the data changes. `c` is a `*cache.Cache`, which
-`newApp` passes to `NewService`. Cache only what can be computed again: sessions,
-sign-in codes and rate limits stay in database tables.
+loads it; `c.Forget` after the data changes. `newApp` passes the `*cache.Cache` to
+`NewService`. Never cache sessions, sign-in codes or rate limits: use tables.
 
 ## Where values go
 
@@ -131,9 +135,9 @@ sign-in codes and rate limits stay in database tables.
 
 ## Tests
 
-- Go tests run against a real database: `testkit.Database(t)` gives each its own.
-  `testkit.Client` calls the API as any user.
-- Replace only outside services, such as mail.
+- Go tests run against a real database: `testkit.Database(t)` gives each its own,
+  and `testkit.Exec` fills it. `testkit.Client` calls the API as any user, and
+  `testkit.WantError` checks an `apperr`. Replace only outside services, such as mail.
 
 ## Rules
 

@@ -62,7 +62,7 @@ func TestHTTPCreateGetAndList(t *testing.T) {
 
 func TestHTTPFollowsPages(t *testing.T) {
 	client, pool := newClient(t)
-	execute(t, pool, "INSERT INTO customers (name, email) SELECT 'Customer', n || '@example.com' FROM generate_series(1, $1::int) n", settings.PageSize+1)
+	testkit.Exec(t, pool, "INSERT INTO customers (name, email) SELECT 'Customer', n || '@example.com' FROM generate_series(1, $1::int) n", settings.PageSize+1)
 	var first, second customers.CustomerPage
 	client.Get("/api/customers").Want(200).JSON(&first)
 	client.Get("/api/customers?after=" + first.Next).Want(200).JSON(&second)

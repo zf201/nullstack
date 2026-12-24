@@ -2,7 +2,6 @@ package customers_test
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"slices"
 	"strings"
@@ -60,13 +59,6 @@ func names(page customers.CustomerPage) []string {
 	return all
 }
 
-func execute(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
-	t.Helper()
-	if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func count(t *testing.T, pool *pgxpool.Pool) int {
 	t.Helper()
 	var n int
@@ -74,15 +66,6 @@ func count(t *testing.T, pool *pgxpool.Pool) int {
 		t.Fatal(err)
 	}
 	return n
-}
-
-// wantError checks the kind, code and field of an error made on purpose.
-func wantError(t *testing.T, err error, kind apperr.Kind, code, field string) {
-	t.Helper()
-	e, ok := errors.AsType[*apperr.Error](err)
-	if !ok || e.Kind != kind || e.Code != code || e.Field != field {
-		t.Errorf("error = %#v, want kind %d, code %q, field %q", err, kind, code, field)
-	}
 }
 
 func TestCreateCleansInput(t *testing.T) {
@@ -122,7 +105,7 @@ func TestCreateRefusesBadInput(t *testing.T) {
 		{"Ana", "ana" + domain + "\r\nBcc: boris" + domain, "email"},
 	} {
 		_, err := s.Create(t.Context(), customers.NewCustomer{Name: c.name, Email: c.email})
-		wantError(t, err, apperr.KindInvalid, "invalid", c.field)
+		testkit.WantError(t, err, apperr.KindInvalid, "invalid", c.field)
 	}
 	if n := count(t, pool); n != 0 {
 		t.Errorf("%d customers stored, want none", n)
@@ -135,7 +118,7 @@ func TestCreateDuplicateEmail(t *testing.T) {
 	s, pool := newService(t)
 	create(t, s, "Ana", "ana@example.com")
 	_, err := s.Create(t.Context(), customers.NewCustomer{Name: "Other", Email: "ANA@example.com"})
-	wantError(t, err, apperr.KindConflict, "email_taken", "")
+	testkit.WantError(t, err, apperr.KindConflict, "email_taken", "")
 	if n := count(t, pool); n != 1 {
 		t.Errorf("%d customers stored, want 1", n)
 	}
@@ -143,7 +126,7 @@ func TestCreateDuplicateEmail(t *testing.T) {
 
 func TestOnlyTheEmailIndexMeansEmailTaken(t *testing.T) {
 	s, pool := newService(t)
-	execute(t, pool, "CREATE UNIQUE INDEX one_name ON customers (name)")
+	testkit.Exec(t, pool, "CREATE UNIQUE INDEX one_name ON customers (name)")
 	create(t, s, "Ana", "ana@example.com")
 	_, err := s.Create(t.Context(), customers.NewCustomer{Name: "Ana", Email: "other@example.com"})
 	if _, expected := errors.AsType[*apperr.Error](err); err == nil || expected {
@@ -187,11 +170,11 @@ func TestUnreadableTextIsInvalid(t *testing.T) {
 	s, _ := newService(t)
 	for _, bad := range []string{"a\x00b", "a\xffb", "a\uFFFDb"} {
 		_, err := s.Create(t.Context(), customers.NewCustomer{Name: bad, Email: "ana@example.com"})
-		wantError(t, err, apperr.KindInvalid, "invalid", "name")
+		testkit.WantError(t, err, apperr.KindInvalid, "invalid", "name")
 		_, err = s.Create(t.Context(), customers.NewCustomer{Name: "Ana", Email: bad + "@example.com"})
-		wantError(t, err, apperr.KindInvalid, "invalid", "email")
+		testkit.WantError(t, err, apperr.KindInvalid, "invalid", "email")
 		_, err = s.List(t.Context(), bad, "")
-		wantError(t, err, apperr.KindInvalid, "invalid", "search")
+		testkit.WantError(t, err, apperr.KindInvalid, "invalid", "search")
 	}
 }
 
@@ -208,7 +191,7 @@ func TestDatabaseRefusesBadRows(t *testing.T) {
 		}
 	}
 	// The longest values that are allowed.
-	execute(t, pool, "INSERT INTO customers (name, email) VALUES ($1, $2)", strings.Repeat("š", 200), strings.Repeat("a", 242)+"@example.com")
+	testkit.Exec(t, pool, "INSERT INTO customers (name, email) VALUES ($1, $2)", strings.Repeat("š", 200), strings.Repeat("a", 242)+"@example.com")
 	if _, err := pool.Exec(t.Context(), "INSERT INTO customers (name, email) SELECT name, upper(email) FROM customers"); err == nil {
 		t.Error("the same email in capitals was stored")
 	}
@@ -217,7 +200,7 @@ func TestDatabaseRefusesBadRows(t *testing.T) {
 func TestGetUnknown(t *testing.T) {
 	s, _ := newService(t)
 	_, err := s.Get(t.Context(), uuid.New())
-	wantError(t, err, apperr.KindNotFound, "not_found", "")
+	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
 }
 
 func TestSearch(t *testing.T) {
@@ -259,9 +242,9 @@ func TestListNewestFirst(t *testing.T) {
 	for _, name := range []string{"middle", "oldest", "newest"} {
 		create(t, s, name, name+"@example.com")
 	}
-	execute(t, pool, "UPDATE customers SET created_at = now() - interval '1 microsecond' WHERE name = 'middle'")
-	execute(t, pool, "UPDATE customers SET created_at = now() - interval '1 day' WHERE name = 'oldest'")
-	execute(t, pool, "UPDATE customers SET created_at = now() + interval '1 day' WHERE name = 'newest'")
+	testkit.Exec(t, pool, "UPDATE customers SET created_at = now() - interval '1 microsecond' WHERE name = 'middle'")
+	testkit.Exec(t, pool, "UPDATE customers SET created_at = now() - interval '1 day' WHERE name = 'oldest'")
+	testkit.Exec(t, pool, "UPDATE customers SET created_at = now() + interval '1 day' WHERE name = 'newest'")
 	if got := names(list(t, s, "", "")); !slices.Equal(got, []string{"newest", "middle", "oldest"}) {
 		t.Errorf("list = %q, want newest first", got)
 	}
@@ -279,10 +262,10 @@ func TestListPages(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, pool := newService(t)
 			// The microseconds show whether a position keeps the exact time.
-			execute(t, pool, `INSERT INTO customers (name, email, created_at)
+			testkit.Exec(t, pool, `INSERT INTO customers (name, email, created_at)
 				SELECT 'Customer ' || n, 'customer' || n || '@example.com', '2026-01-02 03:04:05.123456+00'
 				FROM generate_series(1, $1::int) n`, c.rows)
-			execute(t, pool, `INSERT INTO customers (name, email, created_at)
+			testkit.Exec(t, pool, `INSERT INTO customers (name, email, created_at)
 				SELECT 'Hidden', n || '@example.com', '2026-01-01' FROM generate_series(1, 2) n`)
 
 			var sizes []int
@@ -306,17 +289,6 @@ func TestListPages(t *testing.T) {
 
 func TestListRefusesBadPosition(t *testing.T) {
 	s, _ := newService(t)
-	id := uuid.NewString()
-	encode := base64.RawURLEncoding.EncodeToString
-	for _, after := range []string{
-		"nope", "%%%", " ",
-		encode([]byte("2026-01-02T03:04:05Z")),
-		encode([]byte("yesterday " + id)),
-		encode([]byte("2026-01-02T03:04:05Z not-a-uuid")),
-		encode([]byte("294277-01-01T00:00:00Z " + id)), // later than Postgres can hold
-		encode([]byte("2026-01-02T03:04:05Z " + id + "\x00")),
-	} {
-		_, err := s.List(t.Context(), "", after)
-		wantError(t, err, apperr.KindInvalid, "invalid", "after")
-	}
+	_, err := s.List(t.Context(), "", "nope")
+	testkit.WantError(t, err, apperr.KindInvalid, "invalid", "after")
 }

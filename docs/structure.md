@@ -52,6 +52,22 @@ In the web app, a page puts features together, a feature shows and changes data,
 
 The full map of folders is in the project's [AGENTS.md](../template/AGENTS.md#map).
 
+## What a module need not write itself
+
+These are in `internal/platform`, and customers uses all of them:
+
+| For | Use |
+|---|---|
+| text that people type | `text.Readable`, `text.SingleLine`, `text.EmailAddress` |
+| a value that is already taken | `db.IsDuplicate(err, "customers_email_key")`, with the name of the unique index |
+| a search with `LIKE` | `db.EscapeLike(search)` |
+| a long list, page by page | `db.Cursor` and `db.ParseCursor` |
+| several changes that belong together | `db.InTx` |
+| errors for the caller | `apperr.NotFound`, `apperr.Conflict`, `apperr.Invalid` |
+| tests | `testkit.Database`, `testkit.Exec`, `testkit.WantError`, `testkit.Client` |
+
+The database code generated for a module is also called `db`, so its service imports the shared one as `platformdb`.
+
 ## What keeps the layers apart
 
 - **The Go compiler.** Code in `customers/internal/` can only be imported by customers. So no other module can call its queries.
