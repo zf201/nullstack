@@ -76,7 +76,7 @@ ALTER TABLE customers
 
 `null dev` applies it when you save, and prints its name. The customers that you have get an empty phone number.
 
-A migration runs only once. If yours was applied with a mistake in it, correct the file, stop `null dev`, run `null db reset --yes` and start `null dev` again. This deletes your local data.
+A migration runs only once. If yours was applied with a mistake in it, correct the file, stop `null dev`, run `null db reset` and start `null dev` again. This deletes your local data.
 
 ### 2. The SQL
 

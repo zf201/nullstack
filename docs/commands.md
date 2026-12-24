@@ -69,7 +69,7 @@ Compares the generated files with their sources, then runs the linters and all t
 changes since 3f2a1b4, the last commit shared with origin/main
 ```
 
-If a check fails, you see the first failures with their file and line, at most about 60 lines, and a command that repairs them if there is one. The last line of a shortened output names a temporary file with all of it.
+If a check fails, you see the first failures with their file and line and the end of the output, at most about 60 lines, and a command that repairs them if there is one. The last line of a shortened output names a temporary file with all of it. The next failure of the same check replaces that file.
 
 If `web/package-lock.json` is not the one of the main branch, it also checks [the age of the packages](security.md#packages).
 
@@ -169,10 +169,12 @@ If you edit a migration that your local database already has, nothing changes th
 
 ```text
 ! migrations       00004_projects.sql changed after it was applied to the local database, which stays as it was
-                   fix: null db reset --yes (deletes all local data); if the migration has been released, undo the edit and add another one
+                   fix: to keep your data, undo the edit and add another migration, or start over with null db reset, which deletes all local data
 ```
 
-Comments and indentation do not count. To notice an edit, these commands keep the table `null_dev_migrations` in your local database. The app itself never makes it, so there is none on a server.
+If the file with that number has another name, you are probably on another branch than the one that was applied. The warning then names both files, and going back to that branch keeps your data.
+
+Comments, spaces and the letter case of SQL words do not count. To notice an edit, these commands keep the table `null_dev_migrations` in your local database. The app itself never makes it, so there is none on a server.
 
 ### `null db shell`
 
@@ -184,7 +186,7 @@ echo 'SELECT count(*) FROM customers' | null db shell
 
 ### `null job run`
 
-Runs a job now, instead of waiting for what usually starts it. Without a kind it lists the kinds. It works only with a database on your computer.
+Runs a job now, instead of waiting for what usually starts it. Without a kind it lists the kinds. It works only with a database on your computer. What the job reports as an error goes to standard error.
 
 ```sh
 null job run
