@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/testkit"
 )
 
@@ -134,5 +135,35 @@ func TestLintFixesSayWhatTheyCanDo(t *testing.T) {
 		if strings.HasSuffix(s.Name, " lint") && (!strings.Contains(s.Fix, "what each message above says") || !strings.Contains(s.Fix, "only some")) {
 			t.Errorf("%s: fix = %q, want the messages first, and that --fix repairs only some", s.Name, s.Fix)
 		}
+	}
+}
+
+// The whole command, for a change that needs few checks.
+func TestCheckFast(t *testing.T) {
+	url := testkit.EmptyDatabase(t)
+	setEnv(t, "DATABASE_URL", url)
+	project := repository(t, "app")
+	write(t, project, "web/package-lock.json", "{}")
+	program(t, filepath.Join(project, "web/node_modules/.bin"), "vite", "")
+	git(t, project, "add", "-A")
+	git(t, project, "commit", "-q", "-m", "one")
+	git(t, project, "checkout", "-q", "-b", "feature")
+	write(t, project, "README.md", "")
+	if code, stdout, stderr := runIn(t, project, "db", "migrate"); code != 0 {
+		t.Fatalf("migrate = %d, %q, %q", code, stdout, stderr)
+	}
+	pool, err := db.Open(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	testkit.Exec(t, pool, "UPDATE null_dev_migrations SET sum = 'x' WHERE version = 1")
+	kinds := generatedKinds
+	defer func() { generatedKinds = kinds }()
+	generatedKinds = nil
+
+	code, stdout, stderr := runIn(t, project, "check", "--fast")
+	if code != 0 || !strings.HasPrefix(stdout, "changes since ") || !strings.Contains(stdout, "00001_base.sql changed after it was applied") {
+		t.Errorf("check = %d, %q, %q; want 0, first what it compared with, and a word about the migration", code, stdout, stderr)
 	}
 }

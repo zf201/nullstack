@@ -43,14 +43,11 @@ func dev(ctx context.Context, t *tool, _ []string) error {
 	if err := errors.Join(nodeModules(), portFree("PORT", cfg.Port), portFree("WEB_PORT", web)); err != nil {
 		return err
 	}
-	lock, err := lockProject(syscall.LOCK_SH)
-	if errors.Is(err, syscall.EWOULDBLOCK) {
+	unlock, free := lockProject(syscall.LOCK_SH)
+	if !free {
 		return errors.New("null db reset is running in this project, start null dev when it has ended")
 	}
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
+	defer unlock()
 	if err := startDatabase(ctx, t.out, cfg.DatabaseURL); err != nil {
 		return err
 	}
@@ -186,7 +183,7 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 	files, _ := readMigrations(os.DirFS("db/migrations"))
 	// Without the state of git, a commit is no change of the app.
 	_, err := output(ctx, "", "go", "build", "-buildvcs=false", "-o", binary, "./cmd/app")
-	if now, _ := readMigrations(os.DirFS("db/migrations")); err == nil && !reflect.DeepEqual(now, files) {
+	if after, _ := readMigrations(os.DirFS("db/migrations")); err == nil && !reflect.DeepEqual(after, files) {
 		// Nobody knows which of the two would be applied. The next look at the files
 		// builds again.
 		os.Remove(binary)

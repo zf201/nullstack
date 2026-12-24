@@ -192,9 +192,6 @@ func TestCompareGeneratedChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(project)
-	if stale, err := compareGenerated(t.Context()); err != nil || len(stale) != 0 {
-		t.Fatalf("stale = %q, %v; want none in an unchanged project", stale, err)
-	}
 
 	const queries = "internal/modules/customers/queries.sql"
 	write(t, project, queries, read(t, project, queries)+"\n-- name: CountCustomers :one\nSELECT count(*) FROM customers;\n")

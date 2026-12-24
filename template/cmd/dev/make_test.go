@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,6 +34,16 @@ func TestMakeMigration(t *testing.T) {
 	}
 	if files, err := os.ReadDir("db/migrations"); err != nil || len(files) != 5 {
 		t.Errorf("files = %v, %v; want only the two new ones", files, err)
+	}
+}
+
+func TestCreateFileOverwritesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a")
+	if err := createFile(path, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if err := createFile(path, []byte("two")); !errors.Is(err, os.ErrExist) || read(t, "/", path) != "one" {
+		t.Errorf("error = %v, content %q; want the first file kept", err, read(t, "/", path))
 	}
 }
 

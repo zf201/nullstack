@@ -98,8 +98,8 @@ Without a kind it lists them.
 
 // tool is what every command works with. The current folder is the project's root.
 type tool struct {
-	in  *os.File
-	out io.Writer
+	in       *os.File
+	out, err io.Writer
 }
 
 // errReported ends a command that has already said what went wrong.
@@ -212,7 +212,7 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 		}
 	}
 
-	err := c.run(ctx, &tool{in: stdin, out: stdout}, args)
+	err := c.run(ctx, &tool{in: stdin, out: stdout, err: stderr}, args)
 	switch {
 	case err == nil:
 		return 0

@@ -40,9 +40,8 @@ func makeMigration(_ context.Context, t *tool, args []string) error {
 			last = max(last, n)
 		}
 	}
-	// With the next number, it is never a file that exists.
 	path := fmt.Sprintf("%s/%05d_%s.sql", dir, last+1, name)
-	if err := writeFile(path, []byte(newMigration)); err != nil {
+	if err := createFile(path, []byte(newMigration)); err != nil {
 		return err
 	}
 	fmt.Fprintf(t.out, "%s\nIt fails until you replace <table>, or all of its SQL. Then run: null gen\n", path)

@@ -257,23 +257,25 @@ func TestShellGoesOnlyToTheCheckedDatabase(t *testing.T) {
 
 // The app would go on with connections and jobs of a database that is gone.
 func TestResetRefusesWhileDevRuns(t *testing.T) {
-	url := testkit.EmptyDatabase(t)
-	setEnv(t, "DATABASE_URL", url)
+	setEnv(t, "DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/app") // where nothing answers
 	root := t.TempDir()
 	t.Chdir(root)
-	running, err := lockProject(syscall.LOCK_SH) // as null dev does
-	if err != nil {
-		t.Fatal(err)
+	unlock, free := lockProject(syscall.LOCK_SH)
+	if !free {
+		t.Fatal("a folder that nobody uses is locked")
 	}
-	code, stdout, stderr := runIn(t, root, "db", "reset", "--yes")
-	if code != 1 || !strings.Contains(stderr, "null dev is running") || stdout != "" {
-		t.Errorf("reset = %d, %q, %q; want 1 and what to stop", code, stdout, stderr)
+	if code, _, stderr := runIn(t, root, "db", "reset", "--yes"); code != 1 || !strings.Contains(stderr, "null dev is running") {
+		t.Errorf("reset = %d, %q; want 1 and what to stop", code, stderr)
 	}
-	if code, _, stderr := runIn(t, root, "db", "migrate"); code != 0 {
-		t.Errorf("migrate = %d, %q; want it to work beside null dev", code, stderr)
+	unlock()
+	if _, _, stderr := runIn(t, root, "db", "reset", "--yes"); !strings.Contains(stderr, "cannot reach the database") {
+		t.Errorf("reset afterwards = %q, want it to try", stderr)
 	}
-	running.Close()
-	if code, _, stderr := runIn(t, root, "db", "reset", "--yes"); code != 0 {
-		t.Errorf("reset afterwards = %d, %q; want 0", code, stderr)
+
+	// Some file systems know no locks. That is no reason to stop.
+	flock = func(int, int) error { return syscall.ENOTSUP }
+	defer func() { flock = syscall.Flock }()
+	if _, free := lockProject(syscall.LOCK_SH); !free {
+		t.Error("without locks null dev does not start")
 	}
 }

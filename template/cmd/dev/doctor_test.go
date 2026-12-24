@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgproto3"
@@ -34,6 +35,9 @@ func program(t *testing.T, bin, name, script string) {
 	file := hex.EncodeToString(sum[:])
 	if !isFile(filepath.Join(scripts, file)) {
 		write(t, scripts, file, "#!/bin/sh\n"+script+"\n")
+	}
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	link := filepath.Join(bin, name)
 	os.Remove(link)
@@ -58,7 +62,12 @@ type healthy struct{ root, bin, database, env string }
 
 func newHealthy(t *testing.T) healthy {
 	t.Helper()
-	h := healthy{root: t.TempDir(), bin: t.TempDir(), database: testkit.Database(t).Config().ConnString()}
+	return newHealthyWith(t, testkit.Database(t).Config().ConnString())
+}
+
+func newHealthyWith(t *testing.T, database string) healthy {
+	t.Helper()
+	h := healthy{root: t.TempDir(), bin: t.TempDir(), database: database}
 	h.env = "ENV=development\nDATABASE_URL=" + h.database + "\nBASE_URL=http://127.0.0.1:8080\nMAIL_FROM=app@example.com\nSMTP_URL=\n" +
 		"PORT=" + freePort(t) + "\nWEB_PORT=" + freePort(t) + "\n"
 	const lock = `{"packages": {"": {"name": "web"}, "node_modules/a": {"version": "1.0.0", "integrity": "x"}%s}}`
@@ -124,8 +133,15 @@ func TestDoctorOfAHealthyProject(t *testing.T) {
 	}
 }
 
+func waitLess(t *testing.T) {
+	before := databaseWait
+	t.Cleanup(func() { databaseWait = before })
+	databaseWait = 500 * time.Millisecond
+}
+
 func TestDoctorSaysHowToRepair(t *testing.T) {
 	const secret = "s3cret"
+	database := testkit.Database(t).Config().ConnString() // one for all, which none changes
 	for name, c := range map[string]struct {
 		harm func(t *testing.T, h healthy)
 		line string   // what starts the finding
@@ -221,6 +237,7 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 			h.setting(t, "DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/app")
 		}, "! database ", []string{"nothing answers on 127.0.0.1:1", "fix: null db up"}, 0},
 		"no database on its port": {func(t *testing.T, h healthy) {
+			waitLess(t)
 			h.setting(t, "DATABASE_URL", "postgres://app:s3cret@"+silent(t)+"/app")
 		}, "✗ database ", []string{"no Postgres answers on 127.0.0.1:", ", although a program listens there", "fix: null db up"}, 1},
 		"database without TLS": {func(t *testing.T, h healthy) {
@@ -230,6 +247,7 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 			h.setting(t, "DATABASE_URL", "postgres://app:s3cret@db.example.com:5432/app")
 		}, "✗ database ", []string{"only works on a local database", "fix: change DATABASE_URL in .env\n"}, 1},
 		"locked database": {func(t *testing.T, h healthy) {
+			waitLess(t)
 			conn, err := pgx.Connect(t.Context(), h.database)
 			if err != nil {
 				t.Fatal(err)
@@ -298,7 +316,7 @@ echo 'cmd/app/app.go:3:2: example.com/lib@v1.2.3: module lookup disabled by GOPR
 		}, "! generated files ", []string{"cannot be compared: cmd/app/x.go:1: oops\n"}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newHealthy(t)
+			h := newHealthyWith(t, database)
 			c.harm(t, h)
 			code, stdout, stderr := runIn(t, h.root, "doctor")
 			if code != c.code || stderr != "" {

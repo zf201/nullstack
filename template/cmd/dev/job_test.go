@@ -32,13 +32,14 @@ func TestJobRunPassesOn(t *testing.T) {
 		args []string
 		code int
 		want string
+		errs string
 	}{
-		{[]string{"job", "run", "customers.created"}, 0, "job run customers.created\n"},
-		{[]string{"job", "run"}, 0, "job run\n"},
-		{[]string{"job", "run", "gone"}, 1, "job run gone\nthere is no job gone\n"},
+		{[]string{"job", "run", "customers.created"}, 0, "job run customers.created\n", ""},
+		{[]string{"job", "run"}, 0, "job run\n", ""},
+		{[]string{"job", "run", "gone"}, 1, "job run gone\n", "there is no job gone\n"},
 	} {
-		if code, stdout, stderr := runIn(t, root, c.args...); code != c.code || stdout != c.want || stderr != "" {
-			t.Errorf("run(%q) = %d, %q, %q; want %d and %q", c.args, code, stdout, stderr, c.code, c.want)
+		if code, stdout, stderr := runIn(t, root, c.args...); code != c.code || stdout != c.want || stderr != c.errs {
+			t.Errorf("run(%q) = %d, %q, %q; want %d, %q and %q", c.args, code, stdout, stderr, c.code, c.want, c.errs)
 		}
 	}
 	if code, _, stderr := runIn(t, root, "job", "run", "a", "b"); code != 2 || !strings.Contains(stderr, `"b"`) {
@@ -50,5 +51,11 @@ func TestJobRunPassesOn(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://app:s3cret@db.example.com:5432/shop")
 	if code, stdout, stderr := runIn(t, root, "job", "run", "x"); code != 1 || stdout != "" || !strings.Contains(stderr, "only works on a local database") {
 		t.Errorf("elsewhere = %d, %q, %q; want a refusal", code, stdout, stderr)
+	}
+}
+
+func TestJobGetsTimeToStop(t *testing.T) {
+	if got := jobCommand(t.Context(), "app", nil).WaitDelay; got != stopGrace {
+		t.Errorf("a stopped job is killed after %v, want %v as with null dev", got, stopGrace)
 	}
 }

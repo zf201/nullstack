@@ -324,3 +324,13 @@ func writeFile(path string, content []byte) error {
 	}
 	return os.WriteFile(path, content, 0o644)
 }
+
+// createFile is writeFile for a file that must not exist yet.
+func createFile(path string, content []byte) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // others may read it, as every file of the project
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(content)
+	return errors.Join(err, file.Close())
+}

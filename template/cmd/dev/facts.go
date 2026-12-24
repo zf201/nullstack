@@ -73,6 +73,9 @@ type databaseFacts struct {
 	passing  bool // it goes away by itself
 }
 
+// databaseWait is how long the local database may take to answer. Tests shorten it.
+var databaseWait = 3 * time.Second
+
 func findDatabase(ctx context.Context, s settingsFacts) (d databaseFacts) {
 	if s.err != nil {
 		return databaseFacts{problem: "the settings cannot be read: " + s.err.Error(), settings: true}
@@ -94,7 +97,7 @@ func findDatabase(ctx context.Context, s settingsFacts) (d databaseFacts) {
 		return databaseFacts{problem: err.Error(), fix: change}
 	}
 
-	limited, cancel := context.WithTimeout(ctx, 3*time.Second)
+	limited, cancel := context.WithTimeout(ctx, databaseWait)
 	defer cancel()
 	d.name = db.Describe(address)
 	if d.version, err = db.ServerVersion(limited, address); err == nil {
