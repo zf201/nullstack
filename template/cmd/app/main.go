@@ -17,7 +17,8 @@ var version = "dev"
 const usage = `usage: app <command>
 
 commands:
-  serve              run the web server
+  serve              run the web server and the jobs
+  serve --no-jobs    run the web server; jobs are saved but not run
   migrate            apply the pending database migrations
   migrate --status   list the pending database migrations`
 
@@ -32,7 +33,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var err error
 	switch {
 	case slices.Equal(args, []string{"serve"}):
-		err = serve(ctx, stdout)
+		err = serve(ctx, stdout, true)
+	case slices.Equal(args, []string{"serve", "--no-jobs"}):
+		err = serve(ctx, stdout, false)
 	case slices.Equal(args, []string{"migrate"}):
 		err = migrate(ctx, stdout, stderr)
 	case slices.Equal(args, []string{"migrate", "--status"}):

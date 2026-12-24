@@ -15,16 +15,6 @@ import (
 
 var discard = slog.New(slog.DiscardHandler)
 
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().String()
-}
-
 type result struct {
 	status int
 	err    error
@@ -33,7 +23,10 @@ type result struct {
 // startSlowRequest serves a handler that takes d and returns once a request is inside it.
 func startSlowRequest(t *testing.T, ctx context.Context, l *slog.Logger, d time.Duration) (string, <-chan result, <-chan error) {
 	t.Helper()
-	addr := freeAddr(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
 	started := make(chan struct{})
 	served := make(chan error, 1)
 	answered := make(chan result, 1)
@@ -41,8 +34,8 @@ func startSlowRequest(t *testing.T, ctx context.Context, l *slog.Logger, d time.
 		close(started)
 		time.Sleep(d)
 	})
-	go func() { served <- Serve(ctx, addr, h, l) }()
-	waitUntilListening(t, addr)
+	go func() { served <- Serve(ctx, listener, h, l) }()
+	addr := listener.Addr().String()
 	go func() {
 		res, err := http.Get("http://" + addr)
 		if err != nil {
@@ -59,17 +52,6 @@ func startSlowRequest(t *testing.T, ctx context.Context, l *slog.Logger, d time.
 		t.Fatal("request never reached the handler")
 	}
 	return addr, answered, served
-}
-
-func waitUntilListening(t *testing.T, addr string) {
-	t.Helper()
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if c, err := net.Dial("tcp", addr); err == nil {
-			c.Close()
-			return
-		}
-	}
-	t.Fatal("server never listened on " + addr)
 }
 
 func TestServeFinishesOpenRequests(t *testing.T) {
@@ -112,17 +94,6 @@ func TestServeCutsRequestsThatOutlastTheLimit(t *testing.T) {
 	}
 	if want := `level=WARN msg="requests cut off at shutdown"`; !strings.Contains(logged.String(), want) {
 		t.Errorf("log = %q, want %q", logged.String(), want)
-	}
-}
-
-func TestServeReportsBusyAddress(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	if err := Serve(context.Background(), l.Addr().String(), http.NotFoundHandler(), discard); err == nil {
-		t.Error("Serve = nil, want an error")
 	}
 }
 

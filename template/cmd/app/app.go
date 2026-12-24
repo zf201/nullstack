@@ -9,34 +9,48 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/modules/customers"
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/httpx"
+	"example.com/app/internal/platform/jobs"
 	"example.com/app/internal/platform/log"
+	"example.com/app/internal/platform/mail"
+	"example.com/app/internal/settings"
 )
 
-// newHandler builds every route, so tests can call the app without a port.
-func newHandler(version string, auth httpx.Authenticator, pool *pgxpool.Pool, l *slog.Logger) http.Handler {
+// newApp connects the modules. It returns every route, so tests can call the app
+// without a port, and the jobs, which the caller may start.
+func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, l *slog.Logger) (http.Handler, *jobs.Client, error) {
+	// Services save jobs, and jobs call services. So the client is made first,
+	// with a registry that is still empty, then the services, and last the
+	// workers. They only have to be registered before the jobs start.
+	registry := jobs.NewRegistry()
+	jobClient, err := jobs.New(pool, registry, l)
+	if err != nil {
+		return nil, nil, err
+	}
+	customerService := customers.NewService(pool, customers.NewNotifier(jobClient))
+	customers.RegisterJobs(registry, customerService, sender, cfg.MailFrom)
+
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
-	api := httpx.NewAPI(mux, version, auth, l)
-	customers.RegisterHTTP(api, customers.NewService(pool, noNotifier{}))
-	return mux
+	api := httpx.NewAPI(mux, version, authenticator(cfg.Env), l)
+	customers.RegisterHTTP(api, customerService)
+	return mux, jobClient, nil
 }
 
-// noNotifier tells nobody about new customers. It stands in until the app has jobs.
-type noNotifier struct{}
-
-func (noNotifier) CustomerCreated(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-
-func serve(ctx context.Context, logOutput io.Writer) error {
+// serve writes the log to stdout, and also mail if there is no mail server.
+func serve(ctx context.Context, stdout io.Writer, withJobs bool) error {
 	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	sender, err := newSender(cfg, stdout)
 	if err != nil {
 		return err
 	}
@@ -44,10 +58,60 @@ func serve(ctx context.Context, logOutput io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port))
-	l := log.New(logOutput)
-	return httpx.Serve(ctx, addr, newHandler(version, authenticator(cfg.Env), pool, l), l)
+	l := log.New(stdout)
+	defer closePool(pool, l)
+	handler, jobClient, err := newApp(cfg, pool, sender, l)
+	if err != nil {
+		return err
+	}
+
+	// Before the jobs start, so that a second instance, which finds the port
+	// taken, never runs any.
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)))
+	if err != nil {
+		return err
+	}
+	if withJobs {
+		if err := jobClient.Start(ctx); err != nil {
+			listener.Close()
+			return err
+		}
+	}
+	err = httpx.Serve(ctx, listener, handler, l)
+
+	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.JobShutdownTimeout)
+	defer cancel()
+	if err := jobClient.Stop(stop); err != nil {
+		l.Warn("jobs cut off at shutdown", "error", err) // not a failure, as in httpx.Serve
+	}
+	return err
+}
+
+// newSender prints mail when there is no mail server, which production requires.
+func newSender(cfg config.Config, stdout io.Writer) (mail.Sender, error) {
+	if cfg.SMTPURL == "" {
+		return mail.NewConsole(stdout), nil
+	}
+	sender, err := mail.NewSMTP(cfg.SMTPURL, cfg.MailFrom)
+	if err != nil {
+		return nil, fmt.Errorf("SMTP_URL %w", err)
+	}
+	return sender, nil
+}
+
+// closePool waits only a moment for connections in use: a request or job that was
+// cut off may never give its connection back.
+func closePool(pool *pgxpool.Pool, l *slog.Logger) {
+	closed := make(chan struct{})
+	go func() {
+		pool.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		l.Warn("database connections cut off at shutdown")
+	}
 }
 
 // migrate prints what it applied to stdout, and logs to stderr.

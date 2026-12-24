@@ -15,10 +15,29 @@ const (
 
 // Database
 const (
-	// DatabaseConns is the most connections the app holds; shared hosting allows few.
+	// DatabaseConns is the most connections the app holds, besides one on which it
+	// hears of new jobs; shared hosting allows few.
 	DatabaseConns = 5
 	// DatabaseConnectTimeout is how long the app waits for the database to answer.
 	DatabaseConnectTimeout = 10 * time.Second
+)
+
+// Jobs
+const (
+	// JobWorkers is how many jobs run at the same time. Each may hold a database
+	// connection, and requests need some too.
+	JobWorkers = 2
+	// JobTimeout is how long one attempt at a job may take.
+	JobTimeout = time.Minute
+	// JobShutdownTimeout is how long running jobs may take to finish when the app
+	// stops, after the requests. A job that is cut off runs again.
+	JobShutdownTimeout = 5 * time.Second
+)
+
+// Mail
+const (
+	// MailTimeout is how long sending one message may take.
+	MailTimeout = 30 * time.Second
 )
 
 // Lists

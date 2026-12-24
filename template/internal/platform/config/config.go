@@ -3,6 +3,7 @@ package config
 
 import (
 	"errors"
+	"net/mail"
 	"strconv"
 	"strings"
 )
@@ -50,6 +51,12 @@ func Load(getenv func(string) string) (Config, error) {
 		// No default: development signs everyone in, so a server that lacks the
 		// setting must not start.
 		problem("ENV must be development, test or production")
+	}
+
+	if c.MailFrom != "" {
+		if _, err := mail.ParseAddress(c.MailFrom); err != nil {
+			problem("MAIL_FROM must be an email address, alone or as Name <address>")
+		}
 	}
 
 	if v := getenv("PORT"); v != "" {

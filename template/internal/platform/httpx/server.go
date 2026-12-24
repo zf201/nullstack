@@ -16,13 +16,9 @@ import (
 // shutdownTimeout is a variable so that tests do not have to wait for it.
 var shutdownTimeout = settings.ShutdownTimeout
 
-// Serve answers requests on addr until ctx ends. It then stops accepting and
+// Serve answers requests on listener until ctx ends. It then stops accepting and
 // waits for open requests to finish, cutting off those that take too long.
-func Serve(ctx context.Context, addr string, h http.Handler, l *slog.Logger) error {
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
-	}
+func Serve(ctx context.Context, listener net.Listener, h http.Handler, l *slog.Logger) error {
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -42,7 +38,7 @@ func Serve(ctx context.Context, addr string, h http.Handler, l *slog.Logger) err
 	l.Info("stopping")
 	stop, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	err = srv.Shutdown(stop)
+	err := srv.Shutdown(stop)
 	if errors.Is(err, context.DeadlineExceeded) {
 		// Not a failure: a supervisor would treat a nonzero exit as a crash and
 		// delay the restart.

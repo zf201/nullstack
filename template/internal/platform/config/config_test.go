@@ -65,6 +65,19 @@ func TestLoadNeedsSMTPOnlyInProduction(t *testing.T) {
 	}
 }
 
+func TestLoadChecksMailFrom(t *testing.T) {
+	for _, from := range []string{"app", "s3cret@", "app@example.com, other@example.com"} {
+		_, err := Load(valid(map[string]string{"MAIL_FROM": from}))
+		wantError(t, err, "MAIL_FROM must be an email address")
+		if err != nil && strings.Contains(err.Error(), from) {
+			t.Errorf("error shows the value: %v", err)
+		}
+	}
+	if _, err := Load(valid(map[string]string{"MAIL_FROM": "App <app@example.com>"})); err != nil {
+		t.Errorf("an address with a name: %v", err)
+	}
+}
+
 func TestLoadRejectsBadEnvAndPort(t *testing.T) {
 	for _, env := range []string{"", "prod", "Development"} {
 		_, err := Load(valid(map[string]string{"ENV": env, "PORT": "70000"}))
