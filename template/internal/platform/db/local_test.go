@@ -144,7 +144,7 @@ func TestRecreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close() // still connected while the database is recreated
-	if _, err := pool.Exec(t.Context(), "CREATE TABLE notes (body text)"); err != nil {
+	if _, err := pool.Exec(t.Context(), "CREATE TABLE test_notes (body text)"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Recreate(t.Context(), url); err != nil {
@@ -157,7 +157,7 @@ func TestRecreate(t *testing.T) {
 	}
 	defer again.Close()
 	var gone bool
-	if err := again.QueryRow(t.Context(), "SELECT to_regclass('notes') IS NULL").Scan(&gone); err != nil || !gone {
+	if err := again.QueryRow(t.Context(), "SELECT to_regclass('test_notes') IS NULL").Scan(&gone); err != nil || !gone {
 		t.Errorf("the table is gone = %t, %v; want an empty database", gone, err)
 	}
 }

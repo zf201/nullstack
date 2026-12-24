@@ -19,9 +19,9 @@ import (
 
 func TestIsDuplicate(t *testing.T) {
 	pool := testkit.Database(t)
-	testkit.Exec(t, pool, "CREATE TABLE notes (title text CONSTRAINT one_title UNIQUE, body text NOT NULL CONSTRAINT one_body UNIQUE)")
+	testkit.Exec(t, pool, "CREATE TABLE test_notes (title text CONSTRAINT one_title UNIQUE, body text NOT NULL CONSTRAINT one_body UNIQUE)")
 	insert := func(title, body any) error {
-		_, err := pool.Exec(t.Context(), "INSERT INTO notes VALUES ($1, $2)", title, body)
+		_, err := pool.Exec(t.Context(), "INSERT INTO test_notes VALUES ($1, $2)", title, body)
 		return err
 	}
 	if err := insert("a", "a"); err != nil || db.IsDuplicate(err, "one_title") {
@@ -113,24 +113,24 @@ func TestAfterRefuses(t *testing.T) {
 
 func TestForeignKeys(t *testing.T) {
 	pool := testkit.Database(t)
-	testkit.Exec(t, pool, `CREATE TABLE parents (id int PRIMARY KEY);
-		CREATE TABLE children (parent int CONSTRAINT child_parent REFERENCES parents);
-		CREATE TABLE strict_children (parent int REFERENCES parents ON DELETE RESTRICT);
-		INSERT INTO parents VALUES (1), (2), (3);
-		INSERT INTO children VALUES (1);
-		INSERT INTO strict_children VALUES (2)`)
+	testkit.Exec(t, pool, `CREATE TABLE test_parents (id int PRIMARY KEY);
+		CREATE TABLE test_children (parent int CONSTRAINT child_parent REFERENCES test_parents);
+		CREATE TABLE test_strict_children (parent int REFERENCES test_parents ON DELETE RESTRICT);
+		INSERT INTO test_parents VALUES (1), (2), (3);
+		INSERT INTO test_children VALUES (1);
+		INSERT INTO test_strict_children VALUES (2)`)
 	run := func(sql string) error {
 		_, err := pool.Exec(t.Context(), sql)
 		return err
 	}
-	if err := run("INSERT INTO children VALUES (4)"); !db.IsMissing(err, "child_parent") || db.IsMissing(err, "other") {
+	if err := run("INSERT INTO test_children VALUES (4)"); !db.IsMissing(err, "child_parent") || db.IsMissing(err, "other") {
 		t.Errorf("a child without its parent: %v, want it missing through child_parent only", err)
 	}
 	for sql, want := range map[string]bool{
-		"DELETE FROM parents WHERE id = 1":  true,
-		"DELETE FROM parents WHERE id = 2":  true,
-		"DELETE FROM parents WHERE id = 3":  false,
-		"INSERT INTO parents VALUES (NULL)": false,
+		"DELETE FROM test_parents WHERE id = 1":  true,
+		"DELETE FROM test_parents WHERE id = 2":  true,
+		"DELETE FROM test_parents WHERE id = 3":  false,
+		"INSERT INTO test_parents VALUES (NULL)": false,
 	} {
 		if err := run(sql); db.IsInUse(err) != want {
 			t.Errorf("%s: %v, want IsInUse = %t", sql, err, want)

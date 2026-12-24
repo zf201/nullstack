@@ -54,8 +54,8 @@ func TestDeleteAccount(t *testing.T) {
 func TestDeleteAccountThatIsInUse(t *testing.T) {
 	r := newRig(t)
 	ana := r.signUp(t, "ana")
-	testkit.Exec(t, r.pool, "CREATE TABLE invoices (user_id uuid NOT NULL REFERENCES users)")
-	testkit.Exec(t, r.pool, "INSERT INTO invoices SELECT id FROM users")
+	testkit.Exec(t, r.pool, "CREATE TABLE test_invoices (user_id uuid NOT NULL REFERENCES users)")
+	testkit.Exec(t, r.pool, "INSERT INTO test_invoices SELECT id FROM users")
 	if p := ana.Delete("/api/profile").Problem(http.StatusConflict); p.Code != "account_in_use" {
 		t.Errorf("problem = %+v, want account_in_use", p)
 	}
