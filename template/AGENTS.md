@@ -81,10 +81,9 @@ A new module also needs a block in `sqlc.yaml` and lines in `cmd/app/app.go`:
 - Every operation is registered with `httpx.Register` and says who may call it:
   `httpx.Public()` or `httpx.SignedIn()`. Without that the app does not start.
 - Never change data in a GET operation: a GET from another site is not refused.
-- There are no roles: `SignedIn()` lets in everyone who can sign in, so everyone at
-  all once people can sign up. If records belong to someone, store the owner and
-  check it in the service. Development signs every request in as the same user;
-  elsewhere nobody can sign in yet.
+- There are no roles. Once people can sign up, `SignedIn()` lets in everyone: if
+  records belong to someone, store the owner and check it in the service. For now
+  development signs in every request as one user, and elsewhere nobody can sign in.
 - API types of all modules share one set of names, so call it `CustomerPage`, not
   `Page`. A list in an answer is never `null`: make it empty and tag it
   `nullable:"false"`.
