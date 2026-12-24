@@ -127,7 +127,7 @@ Icons are in `web/src/ui/icons.tsx`. The first lines say how to add one.
 - `dark:`, because each colour has a value for both themes already
 - `style` and `dangerouslySetInnerHTML`
 
-If a component lacks something, extend it in `web/src/ui`, and show the new state in `web/src/pages/dev/ComponentsPage.tsx`. After changing the comment above a component, run `npm run gen:ui --prefix web`, which writes the index again.
+If a component lacks something, extend it in `web/src/ui`, and show the new state in `web/src/pages/dev/ComponentsPage.tsx`. After changing the comment above a component, run `null gen`, which writes the index again.
 
 ## Browsers
 

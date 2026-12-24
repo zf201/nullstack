@@ -29,6 +29,7 @@ var generatedKinds = []generator{
 	{"database code", makeDatabaseCode, databaseCode},
 	{"api/openapi.json", makeOpenAPI, openAPIFile},
 	{"web client", makeWebClient, webClient},
+	{"index of the components", makeUIReadme, uiReadme},
 }
 
 // gen writes only what changed, and only after a kind was generated completely.
@@ -306,10 +307,24 @@ func makeWebClient(ctx context.Context, fresh string) error {
 	})
 }
 
-func openAPIFile(root string) ([]string, error) {
-	const file = "api/openapi.json"
+func openAPIFile(root string) ([]string, error) { return ifThere(root, "api/openapi.json") }
+
+// makeUIReadme lists what is in web/src/ui, layouts and lib, for whoever writes a page.
+func makeUIReadme(ctx context.Context, fresh string) error {
+	file := filepath.Join(fresh, "web", "src", "ui", "README.md")
+	if err := writeFile(file, nil); err != nil {
+		return err
+	}
+	_, err := output(ctx, "web", "node", "ui-readme.ts", file)
+	return err
+}
+
+func uiReadme(root string) ([]string, error) { return ifThere(root, "web/src/ui/README.md") }
+
+// ifThere lists a file only if it exists. compare then reports it as missing.
+func ifThere(root, file string) ([]string, error) {
 	if _, err := os.Lstat(filepath.Join(root, file)); err != nil {
-		return nil, nil // compare reports it as missing
+		return nil, nil
 	}
 	return []string{file}, nil
 }

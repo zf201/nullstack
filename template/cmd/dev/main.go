@@ -48,8 +48,9 @@ build the web app. It changes no file.
            changed, it runs everything
 
   null check --fast`},
-	{group: "Every day", name: "gen", summary: "generate the database code, api/openapi.json and the web client", run: gen, help: `
-Run it after changing a migration, a queries.sql or an operation of the API.
+	{group: "Every day", name: "gen", summary: "generate the database code, api/openapi.json, the web client and the index of the components", run: gen, help: `
+Run it after changing a migration, a queries.sql, an operation of the API, or the
+comment above a component.
 
   null gen`},
 	{group: "Every day", name: "make migration", summary: "start the next file in db/migrations", takes: "<name>", run: makeMigration, help: `

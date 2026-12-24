@@ -1,4 +1,4 @@
-<!-- Generated from the comments in the code by ui-readme.ts. DO NOT EDIT. Change the comment, then run: npm run gen:ui -->
+<!-- Generated from the comments in the code by ui-readme.ts. DO NOT EDIT. Change the comment, then run: null gen -->
 
 # What an interface is made of
 

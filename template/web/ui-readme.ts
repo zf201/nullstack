@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 // Writes src/ui/README.md, the index of what an interface is made of, from the
-// comments that have an @example. Run it with: npm run gen:ui
+// comments that have an @example. Run it with: null gen
 
 const folders = [
   { name: "layouts", title: "Pages and dialogs" },
@@ -9,7 +9,7 @@ const folders = [
   { name: "lib", title: "Hooks and helpers" },
 ];
 
-const head = `<!-- Generated from the comments in the code by ui-readme.ts. DO NOT EDIT. Change the comment, then run: npm run gen:ui -->
+const head = `<!-- Generated from the comments in the code by ui-readme.ts. DO NOT EDIT. Change the comment, then run: null gen -->
 
 # What an interface is made of
 
@@ -40,7 +40,7 @@ ${form.trimEnd()}
 
 const documented = /^\/\*\*\n((?: \*.*\n)+?) \*\/\nexport (?:async )?(?:function|const) (\w+)/gm;
 
-export function readme(): string {
+function readme(): string {
   const src = `${import.meta.dirname}/src`;
   const parts = folders.map(({ name, title }) => {
     const entries = readdirSync(`${src}/${name}`)
@@ -61,4 +61,4 @@ export function readme(): string {
   return [head, recipes(form), ...parts, `## Icons\n\n${icons.join(", ")}. To add one, see the comment in src/ui/icons.tsx.\n`].join("\n");
 }
 
-if (import.meta.main) writeFileSync(process.argv[2] ?? `${import.meta.dirname}/src/ui/README.md`, readme());
+writeFileSync(process.argv[2] ?? `${import.meta.dirname}/src/ui/README.md`, readme());

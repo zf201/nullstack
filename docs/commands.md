@@ -75,7 +75,7 @@ If `web/package-lock.json` is not the one of the main branch, it also checks [th
 
 ### `null gen`
 
-Writes the generated files: the Go code for your SQL, `api/openapi.json` and the web client. Run it after you change a migration, a `queries.sql` or an operation of the API.
+Writes the generated files: the Go code for your SQL, `api/openapi.json`, the web client and the index of the components, `web/src/ui/README.md`. Run it after you change a migration, a `queries.sql`, an operation of the API, or the comment above a component.
 
 It finds the `queries.sql` of every module by itself. The settings in `sqlc.yaml` hold for all modules. SQL in another place of a module is an error, so that none is left out in silence.
 
