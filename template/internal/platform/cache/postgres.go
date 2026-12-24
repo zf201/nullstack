@@ -66,8 +66,18 @@ type removeExpiredWorker struct {
 }
 
 func (w *removeExpiredWorker) Work(ctx context.Context, _ *river.Job[removeExpiredArgs]) error {
-	_, err := w.pool.Exec(ctx, `DELETE FROM cache_entries WHERE expires_at <= now()`)
-	return err
+	// In batches, each saved by itself, so that what is removed stays removed
+	// when the job's time runs out. There is no index on expires_at: it would save
+	// little here, and make every overwrite of an entry dearer.
+	for {
+		// The second condition spares an entry that was renewed in the meantime.
+		removed, err := w.pool.Exec(ctx, `DELETE FROM cache_entries
+			WHERE key IN (SELECT key FROM cache_entries WHERE expires_at <= now() LIMIT $1) AND expires_at <= now()`,
+			settings.CacheCleanBatch)
+		if err != nil || removed.RowsAffected() == 0 {
+			return err
+		}
+	}
 }
 
 // RegisterJobs adds the job that removes expired entries. Only Postgres needs it.

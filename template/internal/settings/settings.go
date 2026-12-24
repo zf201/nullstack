@@ -58,8 +58,13 @@ const (
 	// keys and values. The least recently used entries go first.
 	CacheMemoryEntries = 10_000
 	CacheMemoryBytes   = 64 << 20 // 64 MB
-	// CacheCleanInterval is how often expired entries are removed from Postgres.
+	// CacheRedisConns is the most connections the app holds to Redis; shared
+	// hosting allows few, and each takes memory.
+	CacheRedisConns = 5
+	// CacheCleanInterval is how often expired entries are removed from Postgres,
+	// and CacheCleanBatch how many rows one statement removes.
 	CacheCleanInterval = time.Hour
+	CacheCleanBatch    = 1000
 	// CacheWarnInterval is how often at most a failing cache is logged.
 	CacheWarnInterval = time.Minute
 )

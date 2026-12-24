@@ -38,6 +38,9 @@ func newRedis(url string) (Store, io.Closer, error) {
 	options.ReadTimeout = settings.CacheTimeout
 	options.WriteTimeout = settings.CacheTimeout
 	options.DialerRetries = 1
+	// The first limits the commands at once, the second the connections.
+	options.PoolSize = settings.CacheRedisConns
+	options.MaxActiveConns = settings.CacheRedisConns
 	// One more try, on a new connection, after Redis has restarted. More would
 	// only make callers wait while it is down.
 	options.MaxRetries = 1

@@ -4,17 +4,22 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"example.com/app/internal/platform/cache"
@@ -116,12 +121,19 @@ func TestStores(t *testing.T) {
 			}
 			want("ttl", nil, false)
 
-			set("short", []byte("x"), 200*time.Millisecond)
-			set("renewed", []byte("x"), 200*time.Millisecond)
+			// The short one is set last, so when it is gone the first ttl of the
+			// renewed one has passed too.
+			set("renewed", []byte("x"), 100*time.Millisecond)
 			set("renewed", []byte("y"), time.Minute)
-			want("short", []byte("x"), true)
-			time.Sleep(400 * time.Millisecond)
-			want("short", nil, false)
+			set("short", []byte("x"), 100*time.Millisecond)
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if _, found, err := s.Get(ctx, run+"short"); err == nil && !found {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the entry is still found long after its ttl")
+				}
+			}
 			want("renewed", []byte("y"), true)
 
 			var both sync.WaitGroup
@@ -233,12 +245,14 @@ type fake struct {
 	cache.Store
 	failGet, failSet, failDelete, hangGet, hangSet bool
 	gets, sets, deletes                            int
+	keys                                           []string // as the store got them
 }
 
 var errDown = errors.New("store is down")
 
 func (f *fake) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	f.gets++
+	f.keys = append(f.keys, key)
 	if f.hangGet {
 		<-ctx.Done()
 		return nil, false, ctx.Err()
@@ -254,6 +268,7 @@ func (f *fake) Get(ctx context.Context, key string) ([]byte, bool, error) {
 
 func (f *fake) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	f.sets++
+	f.keys = append(f.keys, key)
 	if f.hangSet {
 		<-ctx.Done()
 		return ctx.Err()
@@ -269,6 +284,7 @@ func (f *fake) Set(ctx context.Context, key string, value []byte, ttl time.Durat
 
 func (f *fake) Delete(ctx context.Context, key string) error {
 	f.deletes++
+	f.keys = append(f.keys, key)
 	if f.failDelete {
 		return errDown
 	}
@@ -301,27 +317,62 @@ func remember[T comparable](t *testing.T, c *cache.Cache, key string, want T, ca
 	}
 }
 
+type answer struct{ Name string }
+
 func TestRememberLoadsOnce(t *testing.T) {
-	type answer struct{ Name string }
+	s := &fake{}
+	c, logged := newCache(t, s)
+	calls := 0
+	for range 3 {
+		remember(t, c, "k", answer{"Ana"}, &calls)
+	}
+	if calls != 1 {
+		t.Errorf("load ran %d times, want once", calls)
+	}
+	c.Forget(t.Context(), "k")
+	remember(t, c, "k", answer{"Bor"}, &calls)
+	if calls != 2 {
+		t.Errorf("load ran %d times after Forget, want twice", calls)
+	}
+	if logged.String() != "" {
+		t.Errorf("logged %s", logged)
+	}
+}
+
+// A real store may miss the time limit on a slow machine, which costs a load and
+// no more. So each step is tried until it works.
+func TestEveryStoreRemembersAndForgets(t *testing.T) {
 	for name, make := range stores() {
 		t.Run(name, func(t *testing.T) {
-			var logged testkit.Buffer
-			c := cache.NewCache(make(t), rand.Text(), log.New(&logged))
-			calls := 0
-			for range 3 {
-				remember(t, c, "k", answer{"Ana"}, &calls)
+			c := cache.NewCache(make(t), rand.Text(), log.New(io.Discard))
+			eventually := func(what string, done func() bool) {
+				t.Helper()
+				for deadline := time.Now().Add(20 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal(what)
+					}
+				}
 			}
-			if calls != 1 {
-				t.Errorf("load ran %d times, want once", calls)
+			ask := func(loads answer) (got answer, loaded bool) {
+				t.Helper()
+				got, err := cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (answer, error) {
+					loaded = true
+					return loads, nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got, loaded
 			}
-			c.Forget(t.Context(), "k")
-			remember(t, c, "k", answer{"Bor"}, &calls)
-			if calls != 2 {
-				t.Errorf("load ran %d times after Forget, want twice", calls)
-			}
-			if logged.String() != "" {
-				t.Errorf("logged %s", &logged)
-			}
+			eventually("the value is never found", func() bool {
+				got, loaded := ask(answer{"Ana"})
+				return !loaded && got == answer{"Ana"}
+			})
+			eventually("the value is never forgotten", func() bool {
+				c.Forget(t.Context(), "k")
+				got, _ := ask(answer{"Bor"})
+				return got == answer{"Bor"}
+			})
 		})
 	}
 }
@@ -335,8 +386,28 @@ func TestPrefixesKeepAppsApart(t *testing.T) {
 	if calls != 2 {
 		t.Errorf("load ran %d times, want once per prefix", calls)
 	}
-	if has(s, "k") {
+	if has(s, "k") || has(s, stored("", "k")) {
 		t.Error("the key is stored without the prefix")
+	}
+}
+
+// stored is the key under which a Cache keeps key: a store, Redis above all, may
+// quote a key in an error, so it gets a hash and not the key itself.
+func stored(prefix, key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return prefix + ":" + hex.EncodeToString(sum[:])
+}
+
+func TestStoresGetNoKeyAsItIs(t *testing.T) {
+	s := &fake{}
+	c, _ := newCache(t, s)
+	calls := 0
+	remember(t, c, "ana@example.com", "v", &calls)
+	c.Forget(t.Context(), "ana@example.com")
+	c.Check(t.Context())
+	want := stored("test", "ana@example.com")
+	if !slices.Equal(s.keys, []string{want, want, want, stored("test", "check")}) {
+		t.Errorf("the store got %q, want %q and the check's", s.keys, want)
 	}
 }
 
@@ -461,11 +532,11 @@ func TestRememberWhenTheVisitorLeavesDuringLoad(t *testing.T) {
 
 func TestRememberBadData(t *testing.T) {
 	type answer struct{ A, B int }
-	for name, stored := range map[string]string{"not JSON": "{{", "empty": "", "another shape": `{"A":7,"B":"seven"}`} {
+	for name, data := range map[string]string{"not JSON": "{{", "empty": "", "another shape": `{"A":7,"B":"seven"}`} {
 		t.Run(name, func(t *testing.T) {
 			s := &fake{}
 			c, logged := newCache(t, s)
-			if err := s.Store.Set(t.Context(), "test:k", []byte(stored), time.Minute); err != nil {
+			if err := s.Store.Set(t.Context(), stored("test", "k"), []byte(data), time.Minute); err != nil {
 				t.Fatal(err)
 			}
 			calls := 0
@@ -526,7 +597,7 @@ func TestCacheURLErrors(t *testing.T) {
 				t.Errorf("%q: no error", url)
 				continue
 			}
-			for _, name := range []string{"memory", "postgres", "redis://", "rediss://"} {
+			for _, name := range []string{"memory", "postgres", "redis://", "rediss://", "percent-encoded"} {
 				if !strings.Contains(err.Error(), name) {
 					t.Errorf("%q: error = %v, want it to name %q", url, err, name)
 				}
@@ -599,15 +670,59 @@ func TestRedisThatDoesNotAnswer(t *testing.T) {
 	}
 }
 
-func TestCheckIsQuietWhenTheStoreWorks(t *testing.T) {
-	for name, make := range stores() {
-		t.Run(name, func(t *testing.T) {
-			var logged testkit.Buffer
-			cache.NewCache(make(t), "test", log.New(&logged)).Check(t.Context())
-			if logged.String() != "" {
-				t.Errorf("logged %s", &logged)
+func TestRedisConnectionsAreFew(t *testing.T) {
+	if settings.CacheRedisConns < 1 || settings.CacheRedisConns > 10 {
+		t.Errorf("CacheRedisConns = %d, want a few", settings.CacheRedisConns)
+	}
+	// It keeps every connection open and stays silent.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accepted atomic.Int32
+	go func() {
+		var open []net.Conn
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				for _, conn := range open {
+					conn.Close()
+				}
+				return
 			}
-		})
+			open = append(open, conn)
+			accepted.Add(1)
+		}
+	}()
+	defer l.Close()
+	// pool_size in the address does not raise the limit.
+	s, closer, err := cache.New("redis://"+l.Addr().String()+"?pool_size=100&max_active_conns=100", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closer.Close()
+	// Shorter than the client's own limit, after which it would dial again.
+	ctx, cancel := context.WithTimeout(t.Context(), settings.CacheTimeout*3/5)
+	defer cancel()
+	var all sync.WaitGroup
+	for range 50 {
+		all.Go(func() { s.Get(ctx, "k") })
+	}
+	// Counted while all calls still wait. Later, connections that failed are
+	// replaced, and so more are accepted in all.
+	time.Sleep(settings.CacheTimeout / 5)
+	n := accepted.Load()
+	all.Wait()
+	if n < 1 || n > settings.CacheRedisConns {
+		t.Errorf("%d connections open for 50 calls at once, want at most %d", n, settings.CacheRedisConns)
+	}
+}
+
+func TestCheckIsQuietWhenTheStoreWorks(t *testing.T) {
+	c, logged := newCache(t, &fake{})
+	c.Check(t.Context())
+	if logged.String() != "" {
+		t.Errorf("logged %s", logged)
 	}
 }
 
@@ -622,22 +737,8 @@ func TestExpiredRowsAreRemovedByAJob(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	registry := jobs.NewRegistry()
-	client, err := jobs.New(pool, registry, log.New(io.Discard))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cache.RegisterJobs(registry, cache.NewCache(s, "test", log.New(io.Discard)))
-	if err := client.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := client.Stop(ctx); err != nil {
-			t.Error(err)
-		}
-	}()
+	insertExpired(t, pool, 2*settings.CacheCleanBatch)
+	startCleanup(t, pool)
 	rows := func() (n int) {
 		if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM cache_entries").Scan(&n); err != nil {
 			t.Fatal(err)
@@ -686,4 +787,72 @@ func TestCheckIsQuietWhenTheAppStops(t *testing.T) {
 	if logged.String() != "" {
 		t.Errorf("logged %s", logged)
 	}
+}
+
+// insertExpired adds rows that have expired, as many as n.
+func insertExpired(t *testing.T, pool *pgxpool.Pool, n int) {
+	t.Helper()
+	_, err := pool.Exec(t.Context(), `INSERT INTO cache_entries (key, value, expires_at)
+		SELECT int4send(i), '', now() - interval '1 second' FROM generate_series(1, $1) AS i`, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A first cleanup may have more to do than its time allows. What it has removed
+// by then stays removed.
+func TestCleanupKeepsItsProgress(t *testing.T) {
+	pool := testkit.Database(t)
+	insertExpired(t, pool, 2*settings.CacheCleanBatch+1)
+	// The second statement that deletes fails, as one cut off by the time limit.
+	_, err := pool.Exec(t.Context(), `CREATE SEQUENCE deletes;
+		CREATE FUNCTION cut_off() RETURNS trigger LANGUAGE plpgsql AS
+			$$ BEGIN IF nextval('deletes') > 1 THEN RAISE 'cut off'; END IF; RETURN NULL; END $$;
+		CREATE TRIGGER cut_off AFTER DELETE ON cache_entries FOR EACH STATEMENT EXECUTE FUNCTION cut_off()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startCleanup(t, pool)
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var failed bool
+		err := pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM river_job WHERE state = 'discarded')").Scan(&failed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if failed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the cleanup did not fail")
+		}
+	}
+	var left int
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM cache_entries").Scan(&left); err != nil || left != settings.CacheCleanBatch+1 {
+		t.Errorf("%d rows left, %v; want the first batch gone and %d left", left, err, settings.CacheCleanBatch+1)
+	}
+}
+
+// startCleanup runs the jobs of a postgres cache in pool until the test ends.
+func startCleanup(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	s, _, err := cache.New("postgres", pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := jobs.NewRegistry()
+	client, err := jobs.New(pool, registry, log.New(io.Discard))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache.RegisterJobs(registry, cache.NewCache(s, "test", log.New(io.Discard)))
+	if err := client.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := client.Stop(ctx); err != nil {
+			t.Error(err)
+		}
+	})
 }

@@ -5,6 +5,8 @@ package cache
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,7 +28,7 @@ type Store interface {
 }
 
 var (
-	errURL = errors.New("must be memory, postgres, or a redis:// or rediss:// address, such as redis://:password@host:6379/0")
+	errURL = errors.New("must be memory, postgres, or a redis:// or rediss:// address, such as redis://:password@host:6379/0, with special characters in the password percent-encoded")
 	errTTL = errors.New("cache: the ttl must be more than zero")
 )
 
@@ -121,7 +123,7 @@ func (c *Cache) Forget(ctx context.Context, key string) {
 	// The data has changed, also when the caller is no longer waiting.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.CacheTimeout)
 	defer cancel()
-	if err := c.store.Delete(ctx, c.prefix+key); err != nil {
+	if err := c.store.Delete(ctx, c.storeKey(key)); err != nil {
 		c.warn(&c.forgets, "cache entry not removed, old data may be shown until it expires", err)
 	}
 }
@@ -136,7 +138,7 @@ func (c *Cache) Check(ctx context.Context) {
 func (c *Cache) get(ctx context.Context, key string) ([]byte, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, settings.CacheTimeout)
 	defer cancel()
-	return c.store.Get(ctx, c.prefix+key)
+	return c.store.Get(ctx, c.storeKey(key))
 }
 
 func (c *Cache) set(ctx context.Context, key string, value any, ttl time.Duration) {
@@ -145,11 +147,18 @@ func (c *Cache) set(ctx context.Context, key string, value any, ttl time.Duratio
 		// The value is loaded, so it is kept, whether the caller still waits or not.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.CacheTimeout)
 		defer cancel()
-		err = c.store.Set(ctx, c.prefix+key, encoded, ttl)
+		err = c.store.Set(ctx, c.storeKey(key), encoded, ttl)
 	}
 	if err != nil {
 		c.warn(&c.failures, "cache write failed", err)
 	}
+}
+
+// storeKey is what the store knows key by. A hash, because a store may quote a
+// key in an error, as Redis does, and a key may hold personal data.
+func (c *Cache) storeKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return c.prefix + hex.EncodeToString(sum[:])
 }
 
 // warn logs a failure, without its key, which may hold personal data.

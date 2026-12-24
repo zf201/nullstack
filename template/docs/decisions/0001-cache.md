@@ -20,5 +20,6 @@ is `github.com/redis/go-redis/v9`. Jobs stay on Postgres.
   its size. `pg_dump --no-unlogged-table-data` leaves it out of backups.
 - Memory: at most 10,000 entries and 64 MB. Each instance has its own, so during
   a deploy `Forget` reaches only one of two.
-- Redis: keys start with a prefix made of `BASE_URL` and the database, so apps can
-  share a server. Set it to evict old entries when full (`allkeys-lru`).
+- Redis: a key is a prefix made of `BASE_URL` and the database, so apps can share
+  a server, and a hash, because Redis quotes keys in some errors. Set the server
+  to evict the least recently used entries when full (`allkeys-lru`).

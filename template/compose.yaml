@@ -21,7 +21,8 @@ services:
   redis:
     image: redis:8-alpine
     profiles: [redis]
-    # A cache: nothing is written to disk, and when full the oldest entries go.
+    # A cache: nothing is written to disk, and when full the least recently used
+    # entries go.
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
     ports:
       - "127.0.0.1:55379:6379"

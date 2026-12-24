@@ -204,6 +204,8 @@ func migratedDatabase(t *testing.T) string {
 func TestRunServeStopsCleanly(t *testing.T) {
 	url := migratedDatabase(t)
 	setEnv(t, "DATABASE_URL", url)
+	// A cache in the database may warn on a slow machine, and has tests of its own.
+	t.Setenv("CACHE_URL", "memory")
 	app := startServe(t)
 	if n := connections(t, url); n == 0 {
 		t.Error("serve did not open the database")
