@@ -9,6 +9,7 @@ This page lists the documentation, and says how to work on nullstack itself.
 | [Commands](commands.md) | look up a command or a flag |
 | [Settings](settings.md) | configure the app, or add a setting |
 | [API and types](api-and-types.md) | add an operation and call it from the web app |
+| [The web app](frontend.md) | make a page or a form, or change the look |
 | [Jobs and mail](jobs-and-mail.md) | do work in the background, or send mail |
 | [Cache](cache.md) | keep a slow result for a while |
 | [Logs](logs.md) | find out what the app did |

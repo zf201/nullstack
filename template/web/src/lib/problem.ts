@@ -1,4 +1,5 @@
 import type { Problem } from "../api";
+import { texts } from "./texts";
 
 /** Returns the message of each wrong field by the field's name. */
 export function fieldErrors(error: unknown): Record<string, string> {
@@ -15,10 +16,12 @@ export function fieldErrors(error: unknown): Record<string, string> {
  */
 export function messageFor(error: unknown, shownFields: readonly string[] = []): string {
   // This is how fetch fails without an answer.
-  if (error instanceof TypeError) return "Could not reach the server. Check your connection and try again.";
+  if (error instanceof TypeError) return texts.problem.noConnection;
+  if (isTimeout(error)) return texts.problem.timeout;
   // Such as the error page of a proxy, or an answer cut in half.
-  if (!isProblem(error)) return "The server gave an unexpected answer. Please try again later.";
-  if (error.status >= 500) return "Something went wrong on the server. Please try again later.";
+  if (!isProblem(error)) return texts.problem.unexpected;
+  if (isSignedOut(error)) return texts.problem.signedOut;
+  if (error.status >= 500) return texts.problem.server;
 
   const all = wrongFields(error);
   const others = all.filter(({ field }) => !shownFields.includes(field));
@@ -34,6 +37,16 @@ export function isProblem(error: unknown): error is Problem {
     typeof error === "object" && error !== null && "status" in error && typeof error.status === "number" && "title" in error && typeof error.title === "string"
   );
 }
+
+/** Reports whether the API does not know who asks. LoadError is the place to lead to a sign-in, once there is one. */
+export const isSignedOut = (error: unknown): boolean => isProblem(error) && error.status === 401;
+
+/** Reports whether the server took longer than requestTimeout in query.ts. */
+export const isTimeout = (error: unknown): boolean => error instanceof DOMException && error.name === "TimeoutError";
+
+/** Makes the same error as the API's answer for wrong fields. */
+export const invalid = (errors: { field: string; message: string }[]): Error & Problem =>
+  Object.assign(new Error(), { status: 422, code: "invalid", title: texts.problem.invalid, errors });
 
 function wrongFields(error: unknown) {
   return isProblem(error) && Array.isArray(error.errors) ? error.errors : [];
