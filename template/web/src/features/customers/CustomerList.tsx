@@ -124,6 +124,7 @@ function SearchInput({ value, onChange, isLoading }: SearchInputProps) {
         id={id}
         type="search"
         value={text}
+        maxLength={254}
         onInput={(event) => setText(event.currentTarget.value)}
         class="mt-1 w-full rounded border border-gray-400 px-3 py-2"
       />

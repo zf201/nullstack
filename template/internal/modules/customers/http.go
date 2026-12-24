@@ -11,7 +11,7 @@ import (
 )
 
 type listInput struct {
-	Search string `query:"search" doc:"Part of a name or email, in any letter case"`
+	Search string `query:"search" maxLength:"254" doc:"Part of a name or email, in any letter case"`
 	After  string `query:"after" doc:"The next value of the page before"`
 }
 

@@ -28,6 +28,15 @@ func newClient(t *testing.T) (*testkit.APIClient, *pgxpool.Pool) {
 
 type body map[string]any
 
+func TestSearchHasALimit(t *testing.T) {
+	client, _ := newClient(t)
+	client.Get("/api/customers?search=" + strings.Repeat("a", 254)).Want(200)
+	p := client.Get("/api/customers?search=" + strings.Repeat("a", 255)).Problem(422)
+	if len(p.Errors) != 1 || p.Errors[0] != (httpx.FieldError{Field: "search", Message: "must have at most 254 characters"}) {
+		t.Errorf("errors = %+v", p.Errors)
+	}
+}
+
 // wantField checks that a problem is about one field.
 func wantField(t *testing.T, p httpx.Problem, field string) {
 	t.Helper()

@@ -131,6 +131,7 @@
             "name": "search",
             "schema": {
               "description": "Part of a name or email, in any letter case",
+              "maxLength": 254,
               "type": "string"
             }
           },
