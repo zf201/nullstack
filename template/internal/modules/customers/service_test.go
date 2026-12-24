@@ -110,8 +110,8 @@ func TestDelete(t *testing.T) {
 	testkit.WantError(t, err, apperr.KindNotFound, "not_found", "")
 
 	// As a table of another module.
-	testkit.Exec(t, r.pool, "CREATE TABLE orders (customer_id uuid REFERENCES customers)")
-	testkit.Exec(t, r.pool, "INSERT INTO orders VALUES ($1)", boris.ID)
+	testkit.Exec(t, r.pool, "CREATE TABLE belongings (customer_id uuid REFERENCES customers)")
+	testkit.Exec(t, r.pool, "INSERT INTO belongings VALUES ($1)", boris.ID)
 	testkit.WantError(t, r.Delete(t.Context(), boris.ID), apperr.KindConflict, "customer_in_use", "")
 }
 
