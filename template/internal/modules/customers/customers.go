@@ -26,7 +26,7 @@ type NewCustomer struct {
 // Page is one part of a list. Next is the position to continue after, and empty
 // on the last page.
 type Page struct {
-	Items []Customer `json:"items"`
+	Items []Customer `json:"items" nullable:"false"`
 	Next  string     `json:"next,omitempty"`
 }
 

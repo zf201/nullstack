@@ -2,6 +2,7 @@ package customers_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -98,6 +99,31 @@ func TestHTTPRefusals(t *testing.T) {
 	client.Post("/api/customers", body{"name": "Ana", "email": email}).Want(201)
 	if p := client.Post("/api/customers", body{"name": "Other", "email": strings.ToUpper(email)}).Problem(409); p.Code != "email_taken" {
 		t.Errorf("duplicate email: %+v", p)
+	}
+}
+
+// The web client's types come from this document.
+func TestDocumentSaysItemsIsNeverNull(t *testing.T) {
+	api := httpx.NewAPI(http.NewServeMux(), "test", testkit.Authenticator{}, slog.New(slog.DiscardHandler))
+	customers.RegisterHTTP(api, customers.NewService(nil, ignore))
+	encoded, err := api.OpenAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Components struct {
+			Schemas struct {
+				Page struct {
+					Properties struct{ Items struct{ Type any } }
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(encoded, &document); err != nil {
+		t.Fatal(err)
+	}
+	if got := document.Components.Schemas.Page.Properties.Items.Type; got != "array" {
+		t.Errorf("type of items = %v, want array", got)
 	}
 }
 

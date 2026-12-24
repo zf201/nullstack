@@ -7,3 +7,6 @@ CREATE TABLE customers (
 );
 
 CREATE UNIQUE INDEX customers_email_key ON customers (lower(email));
+
+-- The order of the list.
+CREATE INDEX customers_newest ON customers (created_at DESC, id DESC);
