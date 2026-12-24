@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"example.com/app/internal/platform/config"
 )
@@ -36,6 +39,53 @@ func TestRunRejectsUnknownCommand(t *testing.T) {
 		if code != 2 || !strings.Contains(stderr.String(), "serve") {
 			t.Errorf("run(%q) = %d, %q; want 2 and the valid commands", args, code, stderr.String())
 		}
+	}
+}
+
+func TestRunServeExitsZeroWhenCancelled(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_, port, _ := net.SplitHostPort(addr)
+	l.Close()
+
+	t.Chdir(t.TempDir()) // keeps a developer's .env out of the test
+	for name, value := range map[string]string{
+		"ENV":          "test",
+		"PORT":         port,
+		"DATABASE_URL": "postgres://app:app@127.0.0.1:55432/app",
+		"BASE_URL":     "http://" + addr,
+		"MAIL_FROM":    "app@example.com",
+	} {
+		t.Setenv(name, value)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr bytes.Buffer
+	exited := make(chan int, 1)
+	go func() { exited <- run(ctx, []string{"serve"}, io.Discard, &stderr) }()
+
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if c, err := net.Dial("tcp", addr); err == nil {
+			c.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("serve never listened on " + addr)
+		}
+	}
+	cancel()
+
+	select {
+	case code := <-exited:
+		if code != 0 {
+			t.Errorf("run = %d, %q; want 0", code, stderr.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("serve did not stop")
 	}
 }
 

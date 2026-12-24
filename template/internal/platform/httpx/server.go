@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -41,10 +40,14 @@ func Serve(ctx context.Context, addr string, h http.Handler, l *slog.Logger) err
 	l.Info("stopping")
 	stop, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(stop); err != nil {
-		return errors.Join(fmt.Errorf("stop server: %w", err), srv.Close())
+	err = srv.Shutdown(stop)
+	if errors.Is(err, context.DeadlineExceeded) {
+		// Not a failure: a supervisor would treat a nonzero exit as a crash and
+		// delay the restart.
+		l.Warn("requests cut off at shutdown")
+		return srv.Close()
 	}
-	return nil
+	return err
 }
 
 // Health reports that the app is up and which version it runs.

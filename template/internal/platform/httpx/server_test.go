@@ -1,12 +1,14 @@
 package httpx
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -29,7 +31,7 @@ type result struct {
 }
 
 // startSlowRequest serves a handler that takes d and returns once a request is inside it.
-func startSlowRequest(t *testing.T, ctx context.Context, d time.Duration) (string, <-chan result, <-chan error) {
+func startSlowRequest(t *testing.T, ctx context.Context, l *slog.Logger, d time.Duration) (string, <-chan result, <-chan error) {
 	t.Helper()
 	addr := freeAddr(t)
 	started := make(chan struct{})
@@ -39,7 +41,7 @@ func startSlowRequest(t *testing.T, ctx context.Context, d time.Duration) (strin
 		close(started)
 		time.Sleep(d)
 	})
-	go func() { served <- Serve(ctx, addr, h, discard) }()
+	go func() { served <- Serve(ctx, addr, h, l) }()
 	waitUntilListening(t, addr)
 	go func() {
 		res, err := http.Get("http://" + addr)
@@ -73,7 +75,7 @@ func waitUntilListening(t *testing.T, addr string) {
 func TestServeFinishesOpenRequests(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	addr, answered, served := startSlowRequest(t, ctx, 300*time.Millisecond)
+	addr, answered, served := startSlowRequest(t, ctx, discard, 300*time.Millisecond)
 
 	time.Sleep(50 * time.Millisecond)
 	cancel()
@@ -97,14 +99,19 @@ func TestServeCutsRequestsThatOutlastTheLimit(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	_, answered, served := startSlowRequest(t, ctx, time.Second)
+	var logged bytes.Buffer
+	_, answered, served := startSlowRequest(t, ctx, slog.New(slog.NewTextHandler(&logged, nil)), time.Second)
 	cancel()
 
 	if got := <-answered; got.err == nil {
 		t.Errorf("request got status %d, want a closed connection", got.status)
 	}
-	if err := <-served; err == nil {
-		t.Error("Serve = nil, want an error")
+	// A restart must not look like a crash because one request was stuck.
+	if err := <-served; err != nil {
+		t.Errorf("Serve = %v, want nil", err)
+	}
+	if want := `level=WARN msg="requests cut off at shutdown"`; !strings.Contains(logged.String(), want) {
+		t.Errorf("log = %q, want %q", logged.String(), want)
 	}
 }
 
