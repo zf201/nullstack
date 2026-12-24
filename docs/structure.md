@@ -104,8 +104,6 @@ rm web/src/App.customers.test.tsx cmd/app/customers_test.go db/migrations/*custo
 
 Delete the migrations only as long as no server has run them. After that, write a new one with `DROP TABLE customers`.
 
-`cmd/app/customers_test.go` also tests the commands of the app with the example's job. Keep those tests if you like, with a job and an operation of your own.
-
 ## Use the data of another module
 
 A project belongs to a customer, and a list of projects shows the customer's name. The module `projects` stores the ID, and asks the service of customers for the name. `null make module projects … --belongs-to customers` writes all of this; here is how it works, for when you connect two modules that are there.

@@ -513,6 +513,52 @@ func TestListsInAnswersAreNeverNull(t *testing.T) {
 	}
 }
 
+func TestRunServeLogsToTheFile(t *testing.T) {
+	setEnv(t, "DATABASE_URL", migratedDatabase(t))
+	t.Setenv("ENV", "development")
+	path := filepath.Join(t.TempDir(), "app.log")
+	t.Setenv("LOG_FILE", path)
+
+	app := startServe(t)
+	app.stop()
+
+	logged, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []string{`"msg":"listening"`, `"msg":"stopping"`} {
+		if !strings.Contains(string(logged), message) {
+			t.Errorf("log file = %s, want %s", logged, message)
+		}
+	}
+	if strings.Contains(app.stdout.String(), `"level"`) {
+		t.Errorf("standard output = %s, want no log there", app.stdout)
+	}
+}
+
+func TestRunRoutes(t *testing.T) {
+	t.Chdir(t.TempDir()) // without a .env
+	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "MAIL_FROM"} {
+		t.Setenv(name, "")
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run(t.Context(), []string{"routes"}, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
+		t.Fatalf("run = %d, %q; want 0", code, stderr.String())
+	}
+	var got [][]string
+	for line := range strings.Lines(stdout.String()) {
+		got = append(got, strings.Fields(line))
+	}
+	for _, row := range got {
+		if len(row) < 4 || !strings.HasPrefix(row[1], "/api/") {
+			t.Errorf("line %q; want a method, a path, an operation and who may call it", row)
+		}
+	}
+	if !slices.IsSortedFunc(got, func(a, b []string) int { return strings.Compare(a[1], b[1]) }) {
+		t.Errorf("routes = %s, want them sorted by path", stdout.String())
+	}
+}
+
 // setEnv gives the app valid settings, apart from a developer's .env.
 func setEnv(t *testing.T, name, value string) {
 	t.Helper()

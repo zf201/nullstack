@@ -111,9 +111,11 @@ The name is a plural, such as `projects` or `order-lines`.
 
 A `?` at the end means that the field may be empty. `bool` and choices always have a value.
 
+The form is a dialog, which gets too long with more than about five to eight fields. Then move it to a page with its own route: put the same fields into `<form {...form.props}>`, show `form.notice` in a `Notice`, add a submit button, and call `useAskToLeave` as `web/src/layouts/FormDialog.tsx` does.
+
 It never overwrites a file. It first makes and compiles the module in a copy of the project, so if something is wrong, nothing changes. If you do not like the result, its last lines are the commands that take it back, with the exact files. Commit before you make a module, because `git restore` also drops other changes in those files. If `null dev` was running, run `null db reset` too, which deletes your local data.
 
-It writes no rules, no jobs and no queries of a special kind: that is your part. It runs once, and never touches the module again. Its templates are in `cmd/dev/module`, so a project can change them, or delete them together with `cmd/dev/module*.go` and the entry in `cmd/dev/main.go`.
+It writes no rules, no jobs and no queries of a special kind: that is your part. It runs once, and never touches the module again. If a table later gets a required column, the tests of the modules that belong to it fail, because their `newRig` inserts a row of it with SQL: give the column a default, or fill it in there. Its templates are in `cmd/dev/module`, so a project can change them, or delete them together with `cmd/dev/module*.go` and the entry in `cmd/dev/main.go`.
 
 ### `null make migration`
 
