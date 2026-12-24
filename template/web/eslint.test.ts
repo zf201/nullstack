@@ -218,6 +218,7 @@ export const made = [
   "src/ui/Look.tsx": `import { cx } from "../lib/cx";
 
 const isOpen = true;
+export const words = ["to-do", "text-only", "via-email", "from-scratch", "rounded-up", "A to-do that is text-only", "from-step-2"];
 const kind: string = "bg-1";
 const tones = { good: "bg-panel hover:bg-hover", bad: "bg-brand-500 p-2" }; // want local/classes colour does not exist here
 export const look = [
