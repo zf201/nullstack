@@ -117,7 +117,7 @@ func TestNewWithoutPackages(t *testing.T) {
 		tools(t, map[string]string{"npm": c.script})
 		parent := t.TempDir()
 		code, stdout, stderr := finish(t, null(t, parent, append([]string{"new", "shop", "--from", templateFolder(t)}, c.args...)...))
-		if code != 0 || !strings.Contains(stdout, c.want) || !strings.Contains(stdout, "\n  npm ci --prefix web\n") || strings.Contains(stdout, "called") || stderr != "" {
+		if code != 0 || !strings.Contains(stdout, c.want) || !strings.Contains(stdout, "\n  npm ci --prefix web\n") || strings.Contains(stdout, "called") || strings.Contains(stdout, "emit") || stderr != "" {
 			t.Errorf("%s: null new = %d, %q, %q; want 0 and %q", name, code, stdout, stderr, c.want)
 		}
 	}

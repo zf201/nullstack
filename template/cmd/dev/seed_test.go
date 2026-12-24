@@ -61,6 +61,9 @@ func TestSamplesComeOnlyOnce(t *testing.T) {
 	url = pool.Config().ConnString()
 	testkit.Exec(t, pool, "INSERT INTO customers (name, email) VALUES ('Real', 'real@example.com')")
 	addSamplesOnce(t.Context(), io.Discard, url)
+	if n := number(t, pool, count); n != 1 {
+		t.Errorf("a database in use has %d customers, want only its own", n)
+	}
 	testkit.Exec(t, pool, "DELETE FROM customers")
 	addSamplesOnce(t.Context(), io.Discard, url)
 	if n := number(t, pool, count); n != 0 {
