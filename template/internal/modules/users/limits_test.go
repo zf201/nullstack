@@ -25,7 +25,7 @@ func TestMailsPerPerson(t *testing.T) {
 	refused := browser.Post("/api/sign-in", body{"email": "ana@example.com"})
 	p := refused.Problem(http.StatusTooManyRequests)
 	wait, _ := strconv.Atoi(refused.Header.Get("Retry-After"))
-	if p.Code != "too_many_requests" || !strings.Contains(p.Title, "try again in 30 minutes") || wait < 1790 || wait > 1800 {
+	if p.Code != "too_many_requests" || !strings.Contains(p.Title, "You asked for too many codes. Try again in 30 minutes.") || wait < 1790 || wait > 1800 {
 		t.Errorf("problem = %+v, Retry-After = %d; want both to say half an hour", p, wait)
 	}
 	if n := r.count(t, "SELECT count(*) FROM sign_in_requests"); n != settings.SignInMailsPerPerson {

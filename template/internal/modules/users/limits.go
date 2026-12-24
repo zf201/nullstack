@@ -47,7 +47,7 @@ func (s *Service) count(ctx context.Context, key string, most int32) error {
 	if minutes == 1 {
 		unit = "minute"
 	}
-	return apperr.TooMany(fmt.Sprintf("too many mails were asked for; try again in %d %s", minutes, unit), limit.Wait)
+	return apperr.TooMany(fmt.Sprintf("You asked for too many codes. Try again in %d %s.", minutes, unit), limit.Wait)
 }
 
 // known is what a browser keeps to show that this address has signed in there.
