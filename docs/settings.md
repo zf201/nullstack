@@ -16,6 +16,7 @@ Anything else stays next to the code that uses it.
 On your computer the settings are in `.env`. `null new` makes it from `.env.example`. After a `git clone`, `null dev` does.
 
 - A real environment variable wins over `.env`.
+- One exception protects your data: if `DATABASE_URL` in the environment names another database than `.env`, `null dev` and the `null db` commands refuse to run. It is often left over from another project. Run `unset DATABASE_URL`, or change `.env`.
 - Each line is `NAME=value`. The value may be in quotes. A `#` starts a comment only at the start of a line.
 - `.env` is never committed. `.env.example` is, so it holds no secrets.
 - If a setting is missing or wrong, the app does not start. It says what is wrong, and never shows a password. If the database does not answer, the message has its user, name, host and port.

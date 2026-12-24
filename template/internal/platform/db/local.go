@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -73,6 +74,29 @@ func ParseLocal(address string) (Local, error) {
 		Name:     config.Database,
 		SSLMode:  cmp.Or(query.Get("sslmode"), os.Getenv("PGSSLMODE")), // as pgx reads it
 	}, nil
+}
+
+// Unreadable is what Describe says of an address that cannot be taken apart.
+const Unreadable = "an address that is not valid"
+
+// Describe names the database at address and its servers, for people, and never
+// the user or the password.
+func Describe(address string) string {
+	if CheckAddress(address) != nil {
+		return Unreadable
+	}
+	config, err := pgconn.ParseConfig(address)
+	if err != nil {
+		return Unreadable
+	}
+	server := func(host string, port uint16) string { return net.JoinHostPort(host, strconv.Itoa(int(port))) }
+	servers := []string{server(config.Host, config.Port)}
+	for _, f := range config.Fallbacks { // the same server without TLS is one too
+		if s := server(f.Host, f.Port); !slices.Contains(servers, s) {
+			servers = append(servers, s)
+		}
+	}
+	return config.Database + " on " + strings.Join(servers, ", ")
 }
 
 // Recreate drops the local database at address, with everything in it, and

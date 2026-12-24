@@ -50,6 +50,77 @@ func TestDatabaseCommandsNeedThePort(t *testing.T) {
 	}
 }
 
+// An export left over from another project would lead to that one's database.
+func TestAnotherDatabaseInTheEnvironmentIsRefused(t *testing.T) {
+	theirs := testkit.EmptyDatabase(t)
+	const own = "postgres://app:s3cret@127.0.0.1:1/shop?sslmode=disable"
+	commands := [][]string{{"db", "reset", "--yes"}, {"db", "up"}, {"db", "migrate"}, {"db", "shell"}, {"dev"}}
+
+	setEnv(t, "DATABASE_URL", theirs)
+	root := t.TempDir()
+	write(t, root, ".env", "DATABASE_URL="+own+"\n")
+	local, err := db.ParseLocal(theirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range commands {
+		code, _, stderr := runIn(t, root, args...)
+		for _, want := range []string{"shop on 127.0.0.1:1", local.Name + " on 127.0.0.1:" + local.Port, "unset DATABASE_URL", ".env"} {
+			if code != 1 || !strings.Contains(stderr, want) {
+				t.Errorf("run(%q) = %d, %q; want 1 and %q", args, code, stderr, want)
+			}
+		}
+		if strings.Contains(stderr, "s3cret") {
+			t.Errorf("run(%q) shows a password: %q", args, stderr)
+		}
+	}
+	pool, err := db.Open(t.Context(), theirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var tables int
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").Scan(&tables); err != nil || tables != 0 {
+		t.Errorf("the other database has %d tables, %v; want it untouched", tables, err)
+	}
+}
+
+func TestDatabaseOfTheEnvironment(t *testing.T) {
+	const own = "postgres://app:s3cret@127.0.0.1:1/shop"
+	for name, c := range map[string]struct {
+		dotEnv, exported string
+		refused          bool
+	}{
+		"only in .env":          {"DATABASE_URL=" + own, "", false},
+		"the same":              {"DATABASE_URL=" + own, own, false},
+		"the same, other login": {"DATABASE_URL=" + own, "postgres://ana:x@127.0.0.1:1/shop?sslmode=disable", false},
+		"other name":            {"DATABASE_URL=" + own, "postgres://app:s3cret@127.0.0.1:1/blog", true},
+		"other port":            {"DATABASE_URL=" + own, "postgres://app:s3cret@127.0.0.1:2/shop", true},
+		"other host":            {"DATABASE_URL=" + own, "postgres://app:s3cret@db.example.com:1/shop", true},
+		"not an address":        {"DATABASE_URL=" + own, "postgres://app:12/s3cret@127.0.0.1:1/shop", true},
+		"not in .env":           {"ENV=test", own, false},
+		"no .env":               {"", own, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("DATABASE_URL", c.exported)
+			if c.exported == "" {
+				os.Unsetenv("DATABASE_URL") // restored after the test by Setenv
+			}
+			if c.dotEnv != "" {
+				write(t, ".", ".env", c.dotEnv+"\n")
+			}
+			err := refuseOtherDatabase()
+			if (err != nil) != c.refused {
+				t.Errorf("error = %v, want one: %t", err, c.refused)
+			}
+			if err != nil && strings.Contains(err.Error(), "s3cret") {
+				t.Errorf("error shows the password: %v", err)
+			}
+		})
+	}
+}
+
 func TestResetQuestionNamesTheDatabase(t *testing.T) {
 	got := resetQuestion(db.Local{Host: "127.0.0.1", Port: "5433", User: "ana", Password: "s3cret", Name: "shop"})
 	if !strings.Contains(got, "shop") || !strings.Contains(got, "127.0.0.1:5433") || strings.Contains(got, "s3cret") {
@@ -127,9 +198,13 @@ func TestResetAsksFirst(t *testing.T) {
 		}
 	}
 
+	local, err := db.ParseLocal(url)
+	if err != nil {
+		t.Fatal(err)
+	}
 	code, stdout, stderr := runIn(t, t.TempDir(), "db", "reset", "--yes")
-	if code != 0 || !strings.Contains(stdout, "00001_base.sql") {
-		t.Errorf("run = %d, %q, %q; want 0 and the migrations", code, stdout, stderr)
+	if said := "deleted the database " + local.Name + " on 127.0.0.1:" + local.Port + " and made it again\n"; code != 0 || !strings.HasPrefix(stdout, said) || !strings.Contains(stdout, "00001_base.sql") {
+		t.Errorf("run = %d, %q, %q; want 0, %q and the migrations", code, stdout, stderr, said)
 	}
 	code, stdout, stderr = runIn(t, t.TempDir(), "db", "migrate")
 	if code != 0 || !strings.Contains(stdout, "nothing to apply") {

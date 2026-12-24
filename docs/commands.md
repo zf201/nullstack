@@ -89,7 +89,7 @@ Applies the migrations that the database does not have yet. `null dev` does this
 
 ### `null db reset`
 
-Deletes the database, creates it again and applies all migrations. **All local data is lost.** It works only on a database on your computer.
+Deletes the database, creates it again and applies all migrations. **All local data is lost.** It works only on a database on your computer, and says which one it deleted.
 
 | Flag | Meaning |
 |---|---|

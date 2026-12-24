@@ -121,6 +121,22 @@ func TestParseLocalSSLMode(t *testing.T) {
 	}
 }
 
+func TestDescribe(t *testing.T) {
+	for address, want := range map[string]string{
+		"postgres://app:s3cret@127.0.0.1:5432/shop":                         "shop on 127.0.0.1:5432",
+		"postgres://app:s3cret@[::1]:5432/shop":                             "shop on [::1]:5432",
+		"postgres://app:s3cret@127.0.0.1:1/shop?host=db.example.com&port=2": "shop on db.example.com:2",
+		"postgres://app:s3cret@127.0.0.1:1,db.example.com:2/shop":           "shop on 127.0.0.1:1, db.example.com:2",
+		"postgres://app:s3cret/x@127.0.0.1:1/shop":                          db.Unreadable,
+		"host=127.0.0.1 password=s3cret":                                    db.Unreadable,
+		"":                                                                  db.Unreadable,
+	} {
+		if got := db.Describe(address); got != want {
+			t.Errorf("Describe(%s) = %q, want %q", address, got, want)
+		}
+	}
+}
+
 func TestRecreate(t *testing.T) {
 	url := testkit.EmptyDatabase(t)
 	pool, err := db.Open(t.Context(), url)

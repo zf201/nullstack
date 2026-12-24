@@ -44,6 +44,9 @@ func localDatabase(out io.Writer) (config.Config, db.Local, error) {
 	if err != nil {
 		return config.Config{}, db.Local{}, err
 	}
+	if err := refuseOtherDatabase(); err != nil {
+		return config.Config{}, db.Local{}, err
+	}
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		return cfg, db.Local{}, err
@@ -53,6 +56,27 @@ func localDatabase(out io.Writer) (config.Config, db.Local, error) {
 		return cfg, local, fmt.Errorf("DATABASE_URL: %w", err)
 	}
 	return cfg, local, nil
+}
+
+// refuseOtherDatabase guards against a DATABASE_URL in the environment that was
+// left over from another project. It would win over .env, as servers need it to,
+// and lead these commands to that project's data.
+func refuseOtherDatabase() error {
+	exported, set := os.LookupEnv("DATABASE_URL")
+	file, err := config.ReadDotEnv(".env")
+	if err != nil {
+		return err
+	}
+	own, named := file["DATABASE_URL"]
+	if !set || !named || exported == own {
+		return nil
+	}
+	theirs, ours := db.Describe(exported), db.Describe(own)
+	if theirs == ours && theirs != db.Unreadable {
+		return nil
+	}
+	return fmt.Errorf("DATABASE_URL leads to two databases: %s in the environment, but %s in .env. "+
+		"To use the one in .env, run: unset DATABASE_URL. To use the other one, change .env", theirs, ours)
 }
 
 func dbUp(ctx context.Context, t *tool, _ []string) error {
@@ -157,6 +181,7 @@ func dbReset(ctx context.Context, t *tool, args []string) error {
 	if err := db.Recreate(ctx, cfg.DatabaseURL); err != nil {
 		return err
 	}
+	fmt.Fprintf(t.out, "deleted the database %s on %s:%s and made it again\n", local.Name, local.Host, local.Port)
 	return migrate(ctx, t.out, cfg.DatabaseURL)
 }
 
