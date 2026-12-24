@@ -1,0 +1,104 @@
+package s3
+
+import (
+	"context"
+	"crypto/md5" //nolint:gosec // the protocol wants this checksum; it protects nothing
+	"encoding/base64"
+	"encoding/xml"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// Rule says after how many days the storage itself removes files.
+type Rule struct {
+	ID     string
+	Prefix string // of the keys for which it holds
+	Days   int    // 0 if it removes nothing by age
+	Off    bool
+}
+
+type lifecycle struct {
+	XMLName xml.Name        `xml:"LifecycleConfiguration"`
+	Rules   []lifecycleRule `xml:"Rule"`
+}
+
+type lifecycleRule struct {
+	ID         string
+	Prefix     string `xml:",omitempty"` // where old servers have it
+	Filter     struct{ Prefix string }
+	Status     string
+	Expiration *struct{ Days int }
+	Noncurrent *struct {
+		Days int `xml:"NoncurrentDays"`
+	} `xml:"NoncurrentVersionExpiration"`
+	Abort *struct {
+		Days int `xml:"DaysAfterInitiation"`
+	} `xml:"AbortIncompleteMultipartUpload"`
+}
+
+// Rules returns the rules of the bucket.
+func (c *Client) Rules(ctx context.Context) (rules []Rule, err error) {
+	content, _, err := c.call(ctx, "GET", "", url.Values{"lifecycle": {""}}, nil)
+	if e, ok := errors.AsType[*Error](err); ok && e.Status == http.StatusNotFound && e.Code != "NoSuchBucket" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var found lifecycle
+	if err := xml.Unmarshal(content, &found); err != nil {
+		return nil, err
+	}
+	for _, r := range found.Rules {
+		rule := Rule{ID: r.ID, Prefix: r.Prefix + r.Filter.Prefix, Off: r.Status != "Enabled"}
+		if r.Expiration != nil {
+			rule.Days = r.Expiration.Days
+		}
+		rules = append(rules, rule)
+	}
+	return rules, nil
+}
+
+// abortDays is when the storage forgets an upload that was cut off, and
+// noncurrentDays how long it keeps a file that was deleted or replaced, if the
+// bucket keeps versions.
+const (
+	abortDays      = 2
+	noncurrentDays = 7
+)
+
+// SetRules replaces all rules of the bucket.
+func (c *Client) SetRules(ctx context.Context, rules []Rule) error {
+	content, _, err := c.call(ctx, "GET", "", url.Values{"versioning": {""}}, nil)
+	if err != nil {
+		return err
+	}
+	versions := strings.Contains(string(content), "<Status>") // on, or on once
+
+	var all lifecycle
+	for _, rule := range rules {
+		r := lifecycleRule{ID: rule.ID, Status: "Enabled", Expiration: &struct{ Days int }{rule.Days}}
+		r.Filter.Prefix = rule.Prefix
+		r.Abort = &struct {
+			Days int `xml:"DaysAfterInitiation"`
+		}{abortDays}
+		if versions {
+			r.Noncurrent = &struct {
+				Days int `xml:"NoncurrentDays"`
+			}{noncurrentDays}
+		}
+		all.Rules = append(all.Rules, r)
+	}
+	if content, err = xml.Marshal(all); err != nil {
+		return err
+	}
+	_, _, err = c.call(ctx, "PUT", "", url.Values{"lifecycle": {""}}, content)
+	return err
+}
+
+func md5Of(content []byte) string {
+	sum := md5.Sum(content) //nolint:gosec // see above
+	return base64.StdEncoding.EncodeToString(sum[:])
+}

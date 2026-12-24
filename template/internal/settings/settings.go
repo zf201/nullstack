@@ -96,6 +96,50 @@ const (
 	MailTimeout = 30 * time.Second
 )
 
+// Backups of the database
+const (
+	// BackupName is what the name of each backup starts with.
+	BackupName = "nullapp"
+	// BackupTime is when the daily backup is made. Between 1:00 and 3:00 the clocks
+	// change on some Sundays. BackupCheckTime is when the app looks whether the last
+	// good one is older than BackupMaxAge.
+	BackupTime      = "04:00"
+	BackupCheckTime = "09:00"
+	BackupMaxAge    = 48 * time.Hour
+	// BackupTimeout is how long one attempt at a backup may take. If the app crashes
+	// during one, the next attempt also waits this long. Meanwhile pg_dump holds a
+	// database connection besides those of DatabaseConns, and one of JobWorkers.
+	BackupTimeout = time.Hour
+	// The days for which null backup rules --set tells the bucket to keep the backups
+	// in each folder.
+	BackupDailyDays  = 7
+	BackupWeeklyDays = 70
+	BackupOtherDays  = 70
+)
+
+// BackupWithoutRows are the tables whose rows are not in a backup: what is of use only
+// for a moment, or would let whoever has the backup sign in. The tables themselves are.
+// River's river_job stays with all of its rows: pg_dump cannot leave out only the
+// finished jobs, and those that still wait belong to the data.
+var BackupWithoutRows = []string{
+	"cache_entries",
+	// Which copy of the app does what at this moment.
+	"river_leader",
+	"river_notification",
+}
+
+// S3-compatible storage
+const (
+	// StoragePartSize is how much of a file is in memory while it is uploaded. A file
+	// has at most 10,000 parts, which makes 78 GB.
+	StoragePartSize = 8 << 20 // 8 MB
+	// StorageTimeout is how long one part, or another request, may take.
+	StorageTimeout = 2 * time.Minute
+	// StorageAbortTimeout is how long an upload may take to clean up after itself
+	// when it fails. It has to be shorter than JobInterruptTimeout.
+	StorageAbortTimeout = time.Second
+)
+
 // Log file, when LOG_FILE is set. It takes at most LogFileSize * LogFiles of disk.
 const (
 	// LogFileSize is how large the file may get before a new one is started.
