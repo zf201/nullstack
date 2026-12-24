@@ -1,0 +1,39 @@
+# nullstack
+
+> nullstack starts web apps: Go and Postgres behind a JSON API, Preact in front, shipped as one binary. The `null` command makes a project from a template and runs its commands. The TypeScript client is generated from the Go code.
+
+To start a project, on macOS or Linux with Go, Node.js and Docker with Compose:
+
+```sh
+go install github.com/zf201/nullstack/cli/cmd/null@latest
+null new shop --module github.com/you/shop
+cd shop && npm ci --prefix web
+nohup null dev &
+```
+
+`null` is installed into `$(go env GOPATH)/bin`, which must be in `PATH`. `null dev` prints the address of the app; without `nohup` it ends with the shell that started it.
+
+Working inside a project? Read the `AGENTS.md` in its main folder first. It holds the rules, and it is the version that fits that project. The pages below describe the newest nullstack. A project was made by the version in its `.nullstack-version`, and does not change with nullstack.
+
+Status: early. There is no sign-in and no deployment yet. In development everyone is signed in; elsewhere nobody is.
+
+## Start
+
+- [README](https://raw.githubusercontent.com/zf201/nullstack/main/README.md): to decide whether nullstack fits: what is included, and its status
+- [Getting started](https://raw.githubusercontent.com/zf201/nullstack/main/docs/getting-started.md): to install the tools, make a project, and add a field from the migration to the screen
+- [AGENTS.md of the template](https://raw.githubusercontent.com/zf201/nullstack/main/template/AGENTS.md): before changing code, if you have no project yet; otherwise read the project's own
+
+## Reference
+
+- [Structure](https://raw.githubusercontent.com/zf201/nullstack/main/docs/structure.md): to find out where code belongs, and why
+- [Commands](https://raw.githubusercontent.com/zf201/nullstack/main/docs/commands.md): to look up a command or a flag
+- [Settings](https://raw.githubusercontent.com/zf201/nullstack/main/docs/settings.md): to configure the app or add a setting
+- [API and types](https://raw.githubusercontent.com/zf201/nullstack/main/docs/api-and-types.md): to add an operation, return errors, and call the API from the web app
+- [Jobs and mail](https://raw.githubusercontent.com/zf201/nullstack/main/docs/jobs-and-mail.md): to do work in the background, at regular times, or by mail
+- [Cache](https://raw.githubusercontent.com/zf201/nullstack/main/docs/cache.md): to keep a slow result in Postgres, memory or Redis
+- [Logs](https://raw.githubusercontent.com/zf201/nullstack/main/docs/logs.md): to find out what the app did, or to write to its log
+- [Security](https://raw.githubusercontent.com/zf201/nullstack/main/docs/security.md): to see what is protected, what is missing, and how to report a problem
+
+## Optional
+
+- [Index of the documentation](https://raw.githubusercontent.com/zf201/nullstack/main/docs/README.md): to work on nullstack itself

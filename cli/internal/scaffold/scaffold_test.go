@@ -155,6 +155,7 @@ var ofNullstack = map[string]string{
 	"compose.yaml":             `name: "nullstack-demo-shop-`,
 	"cmd/dev/packages.go":      `"User-Agent", "nullstack"`,
 	"cmd/dev/packages_test.go": `User-Agent`,
+	"README.md":                `github.com/zf201/nullstack/`,
 }
 
 func TestNothingOfTheTemplateIsLeft(t *testing.T) {

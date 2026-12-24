@@ -1,31 +1,47 @@
-# nullstack
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+  <img src="docs/assets/banner-light.svg" alt="nullstack: Preact on Go on Postgres" width="100%">
+</picture>
 
-The project starter used by [2null1](https://2null1.com/): Go on the backend, TypeScript on the frontend, built to be worked on by coding agents.
+[![CI](https://github.com/zf201/nullstack/actions/workflows/ci.yml/badge.svg)](https://github.com/zf201/nullstack/actions/workflows/ci.yml)
 
-**Status:** in development. The template project is in [`template/`](template/); `null new` starts a new project from it.
+nullstack starts web apps with Go and Postgres behind an API and Preact in front, laid out so that coding agents can work on them.
 
-## A new project
-
-With [Go](https://go.dev/dl), [Node.js](https://nodejs.org/en/download) and [Docker](https://docs.docker.com/get-docker/), and the `null` command from below:
+With [Go](https://go.dev/dl), [Node.js](https://nodejs.org/en/download) and [Docker](https://docs.docker.com/get-docker/), on macOS or Linux:
 
 ```sh
-null new shop --module github.com/you/shop
+go install github.com/zf201/nullstack/cli/cmd/null@latest
+null new shop
 cd shop && npm ci --prefix web
 null dev
 ```
 
-Every project has its own database, with its own port and password, also when two have the same name. The version of nullstack that it came from is in `.nullstack-version`. Until there is a release, add `--from` and the path of `template/` in your clone of this repository.
+The last one prints, shortened:
 
-## The `null` command
+```text
+starting the database; the first time downloads it
+api │ 00001_base.sql
+api │ 00002_customers.sql
+api │ built in 1.3 s
 
-Every project has its own commands in `cmd/dev`, listed in [`template/AGENTS.md`](template/AGENTS.md). `null` runs them from any folder inside the project, so `null check` is `go run ./cmd/dev check` from the project's root. Install it with [Go](https://go.dev/dl) on macOS or Linux:
-
-```sh
-go install github.com/zf201/nullstack/cli/cmd/null@latest
+  open http://127.0.0.1:5173
 ```
 
-It goes into `$(go env GOPATH)/bin`, which has to be in your `PATH`. From a clone of this repository, `go -C cli install ./cmd/null` does the same with your copy.
+If your shell does not find `null`, see [Getting started](docs/getting-started.md#install-null).
 
-`null` runs code from the project it is called in, so use it only in projects you trust.
+## What is included
 
-`null version` says which release you have, and `null update` installs the newest one (`--check` only looks). It updates the command only, never a project.
+- **One binary.** The API, the background jobs and the built web app are one program.
+- **Types from Go.** The TypeScript client is generated from the Go code.
+- **An example to copy.** Customers: a table, its rules, an API, a page, and tests for all of them.
+- **Jobs and mail.** A job is saved together with its data. In development, mail is printed.
+- **One check.** `null check` runs the tests and linters, and says how to repair what it finds.
+- **Rules for agents.** Each project has an `AGENTS.md`, and linters guard the layers it describes.
+
+## Read more
+
+- [Getting started](docs/getting-started.md): from nothing to your first change
+- [All pages](docs/README.md): structure, commands, settings, types, jobs, cache, logs, security
+- [llms.txt](llms.txt): the same for coding agents
+
+**Status:** early. Sign-in and deployment are coming; until then nobody can sign in outside development.

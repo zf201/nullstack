@@ -1,0 +1,112 @@
+# API and types
+
+This page shows how a Go type becomes a typed client in the web app, and how to add an operation.
+
+You write a type once, in Go. `null gen` does the rest:
+
+```text
+Go types and operations  →  api/openapi.json  →  web/src/api (types, client, queries)
+```
+
+All generated files are committed. Never edit them.
+
+## Follow one type
+
+In `internal/modules/customers/customers.go`:
+
+```go
+// NewCustomer is what it takes to create a customer.
+type NewCustomer struct {
+	Name  string `json:"name" minLength:"1" maxLength:"200"`
+	Email string `json:"email" format:"email" maxLength:"254"`
+}
+```
+
+The part in backquotes is a tag. `json` gives the name in JSON. The others are checks: a request that breaks them is refused before your code runs.
+
+In `http.go` of the same module, an operation uses the type:
+
+```go
+httpx.Register(a, httpx.SignedIn(), huma.Operation{
+	OperationID:   "create-customer",
+	Method:        http.MethodPost,
+	Path:          "/api/customers",
+	Summary:       "Create a customer",
+	DefaultStatus: http.StatusCreated,
+}, func(ctx context.Context, in *createInput) (*customerOutput, error) {
+	customer, err := s.Create(ctx, in.Body)
+	return &customerOutput{customer}, err
+})
+```
+
+After `null gen`, the web app has the same type:
+
+```ts
+export type NewCustomer = {
+    email: string;
+    name: string;
+};
+```
+
+It also has functions named after the `OperationID`. For TanStack Query, `create-customer` gives `createCustomerMutation`, and `list-customers` gives `listCustomersOptions` and `listCustomersInfiniteOptions`:
+
+```tsx
+import { useMutation } from "@tanstack/preact-query";
+import { createCustomerMutation } from "../../api/@tanstack/preact-query.gen";
+
+const create = useMutation(createCustomerMutation());
+create.mutate({ body: { name: "Ana", email: "ana@example.com" } });
+```
+
+If you rename a field in Go, the web app no longer compiles where it uses the old name. If you forget `null gen`, `null check` fails:
+
+```text
+api/openapi.json is out of date
+web/src/api/types.gen.ts is out of date
+generated files must be as null gen writes them
+fix: null gen
+```
+
+## Add an operation
+
+1. Add the input and output types to `http.go`. Fields tagged `path` or `query` come from the address, and `Body` is the JSON.
+2. Register the operation with `httpx.Register`. Say who may call it: `httpx.SignedIn()` or `httpx.Public()`. Without that, the app does not start.
+3. Call the service. Return its error as it is.
+4. Run `null gen`, then `null routes` to see the result.
+
+How Go types look in TypeScript:
+
+| Go | TypeScript |
+|---|---|
+| `string`, `uuid.UUID`, `time.Time` | `string` |
+| `int`, `float64` | `number` |
+| a field with `omitempty` | an optional field: `phone?: string` |
+| `[]Customer` with `nullable:"false"` | `Array<Customer>` |
+| `[]Customer` without it | `Array<Customer> \| null` |
+
+All modules share one set of type names, so call a type `CustomerPage`, not `Page`.
+
+## Errors
+
+Every failed call has the same form, `Problem`:
+
+```json
+{"status":409,"title":"A customer with this email already exists","code":"email_taken"}
+```
+
+`title` is for people. `code` is for programs, and stays the same when the text changes. With a wrong input, `errors` names the fields:
+
+```json
+{"status":422,"title":"Validation failed","code":"invalid","errors":[{"field":"name","message":"must not be blank"}]}
+```
+
+In a service, return one of these from `internal/platform/apperr`:
+
+| In Go | Answer |
+|---|---|
+| `apperr.NotFound("customer")` | 404, `not_found` |
+| `apperr.Conflict("email_taken", "a customer with this email already exists")` | 409, with your code |
+| `apperr.Invalid("name", "must not be blank")` | 422, `invalid`, with the field |
+| any other error | 500, `internal`; the reason is only [in the log](logs.md) |
+
+In the web app, `messageFor(error)` and `fieldErrors(error)` from `web/src/lib/problem.ts` turn a `Problem` into text for the user.

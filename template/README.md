@@ -1,0 +1,38 @@
+# Nullapp
+
+This is a web app: Go and Postgres behind an API, Preact in front, in one binary.
+
+## Start
+
+You need [Go](https://go.dev/dl), [Node.js](https://nodejs.org/en/download), [Docker](https://docs.docker.com/get-docker/) and the `null` command:
+
+```sh
+go install github.com/zf201/nullstack/cli/cmd/null@latest
+```
+
+Then, in this folder:
+
+```sh
+npm ci --prefix web
+null dev
+```
+
+It prints the address to open. In development everyone is signed in, and mail is printed in the terminal.
+
+## Check
+
+Before each commit:
+
+```sh
+null db up
+null check
+```
+
+`null` alone lists all commands. Without it, `go run ./cmd/dev check` does the same as `null check`.
+
+## Read more
+
+- [AGENTS.md](AGENTS.md): the map of the code and its rules, for people and coding agents
+- [.env.example](.env.example): the settings
+- [docs/decisions](docs/decisions): why things are as they are
+- [Documentation](https://github.com/zf201/nullstack/blob/main/docs/README.md) of the starter that this project came from
