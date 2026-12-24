@@ -31,9 +31,11 @@ var commands = []command{
 Starts the database if needed, applies the migrations, and rebuilds the API when
 a .go, .sql or go.mod file changes. When a build fails, the old API keeps
 running. Ctrl+C stops everything but the database. The ports are PORT and
-WEB_PORT in .env.
+WEB_PORT in .env. It also stops when the shell that started it ends; to keep it
+running then, use nohup.
 
-  null dev`},
+  null dev
+  nohup null dev &`},
 	{group: "Every day", name: "check", summary: "run every check, before each commit", flags: []string{"--fast"}, run: check, help: `
 Compares the generated files, then runs the linters and all tests. It changes
 no file.
@@ -99,10 +101,12 @@ func main() {
 
 // untilStopped returns a context that ends when the command has to stop: at a
 // signal, or when the program that started it is gone. "go run" passes no signal
-// on when it is killed.
+// on when it is killed. Under nohup, which ignores SIGHUP, the command goes on
+// without that program.
 func untilStopped() (context.Context, context.CancelFunc) {
 	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
-	if !signal.Ignored(syscall.SIGHUP) { // nohup ignores it
+	nohup := signal.Ignored(syscall.SIGHUP) // before anything catches it
+	if !nohup {
 		signals = append(signals, syscall.SIGHUP)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
@@ -110,13 +114,15 @@ func untilStopped() (context.Context, context.CancelFunc) {
 	// its children behind. The console stops the command instead.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 
-	parent := os.Getppid()
-	go func() {
-		for os.Getppid() == parent {
-			time.Sleep(time.Second)
-		}
-		stop()
-	}()
+	if !nohup {
+		parent := os.Getppid()
+		go func() {
+			for os.Getppid() == parent {
+				time.Sleep(time.Second)
+			}
+			stop()
+		}()
+	}
 	return ctx, stop
 }
 

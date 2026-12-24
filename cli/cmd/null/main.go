@@ -20,14 +20,21 @@ import (
 // own are the commands that null handles itself, also outside a project. Every
 // other command belongs to the project.
 var own = map[string]func(args []string, stdout, stderr io.Writer) int{
-	"new": makeProject,
+	"new":       makeProject,
+	"version":   versionCommand,
+	"--version": versionCommand,
+	"update":    updateCommand,
 }
+
+// afterBuild lets a test act between the build and the command taking over.
+var afterBuild = func() {}
 
 const help = `null runs the commands of a nullstack project, from any folder inside it.
 
   null          list the project's commands
   null check    run one of them, this one runs every check
   null new shop make a new project in the folder shop
+  null update   install the newest release of null ("null version" says which)
 
 There is no project here: a project has a go.mod and a cmd/dev folder.
 `
@@ -100,6 +107,7 @@ func buildUnlessStopped(root string) (binary string, stopped os.Signal, err erro
 		}
 	}
 	binary, stopped, err = build(root, signals)
+	afterBuild()
 	// When Stop returns, a signal is either in the channel or has its usual
 	// effect, so none gets lost before the command takes over.
 	signal.Stop(signals)

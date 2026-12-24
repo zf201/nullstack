@@ -21,10 +21,32 @@ import (
 // as a process of its own: with signals, exit codes and a folder.
 func TestMain(m *testing.M) {
 	if os.Getenv("RUN_AS_NULL") != "" {
+		stage()
 		main()
 		os.Exit(0)
 	}
 	os.Exit(testMain(m))
+}
+
+// stage makes something happen between the build and the command taking over, or
+// after an update.
+func stage() {
+	switch {
+	case os.Getenv("SIGNAL_AFTER_UPDATE") != "":
+		afterUpdate = func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }
+	case os.Getenv("SIGNAL_AFTER_BUILD") != "":
+		afterBuild = func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }
+	case os.Getenv("HOLD_AFTER_BUILD") != "":
+		afterBuild = func() {
+			release := os.Getenv("HOLD_AFTER_BUILD")
+			os.WriteFile(release+".held", nil, 0o644)
+			for start := time.Now(); time.Since(start) < time.Minute; time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(release); err == nil {
+					return
+				}
+			}
+		}
+	}
 }
 
 // testMain gives the tests a cache folder of their own.
@@ -69,6 +91,8 @@ func main() {
 	switch os.Args[1] {
 	case "fail":
 		os.Exit(3)
+	case "env":
+		fmt.Println(os.Getenv("GOOS"), os.Getenv("GOARCH"))
 	case "pid":
 		fmt.Println(os.Getpid())
 	case "sleep": // handles no signal itself
@@ -85,7 +109,7 @@ func main() {
 		fmt.Println("dir", wd)
 		io.Copy(os.Stdout, os.Stdin)
 		fmt.Fprintln(os.Stderr, "to stderr")
-	case "version":
+	case "which":
 		fmt.Println("VERSION")
 	case "signals":
 		signals := make(chan os.Signal, 8)
@@ -305,9 +329,9 @@ func cached(t *testing.T, name string) []string {
 // newBuild returns the binary that the call added to the cache.
 func newBuild(t *testing.T, call func()) string {
 	t.Helper()
-	before := cached(t, "dev")
+	before := cached(t, "dev-*")
 	call()
-	added := slices.DeleteFunc(cached(t, "dev"), func(path string) bool { return slices.Contains(before, path) })
+	added := slices.DeleteFunc(cached(t, "dev-*"), func(path string) bool { return slices.Contains(before, path) })
 	if len(added) != 1 {
 		t.Fatalf("new builds in the cache = %v, want one", added)
 	}
@@ -316,8 +340,17 @@ func newBuild(t *testing.T, call func()) string {
 
 func version(t *testing.T, root, want string) {
 	t.Helper()
-	if code, stdout, stderr := finish(t, null(t, root, "version")); code != 0 || stdout != want+"\n" {
+	if code, stdout, stderr := finish(t, null(t, root, "which")); code != 0 || stdout != want+"\n" {
 		t.Fatalf("null = %d, %q, %q; want %s", code, stdout, stderr, want)
+	}
+}
+
+// age sets the time a file or folder was last changed to two days ago.
+func age(t *testing.T, path string) {
+	t.Helper()
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -329,74 +362,126 @@ func TestBuildsOnlyWhatChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	// macOS checks a new file when it first runs, which takes a while.
+	age(t, binary)
 	version(t, root, "one")
-	if again, err := os.Stat(binary); err != nil || !os.SameFile(first, again) {
-		t.Errorf("the same sources gave a new file, %v", err)
+	again, err := os.Stat(binary)
+	if err != nil || !os.SameFile(first, again) {
+		t.Fatalf("the same sources gave a new file, %v", err)
+	}
+	// Old builds are removed by their age, so one in use has to stay fresh.
+	if time.Since(again.ModTime()) > time.Hour {
+		t.Errorf("the build in use is dated %s", again.ModTime())
 	}
 
 	write(t, root, "cmd/dev/main.go", strings.Replace(fakeDev, "VERSION", "two", 1))
 	version(t, root, "two")
 }
 
-// A new build takes the place of the old one in one step: calls at the same time
-// find a whole binary, and what runs the old one keeps its file.
-func TestReplacesTheBinaryAtOnce(t *testing.T) {
+// A build has a path of its own, which is never written over.
+func TestAChangeLeavesTheOldBuild(t *testing.T) {
 	root := newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1))
-	var running *exec.Cmd
-	var rest func() string
-	binary := newBuild(t, func() {
-		running = null(t, root, "signals")
-		rest = startReady(t, running)
-	})
-	old, err := os.ReadFile(binary)
+	old := newBuild(t, func() { version(t, root, "one") })
+	content, err := os.ReadFile(old)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := os.Stat(binary)
+	first, err := os.Stat(old)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	write(t, root, "cmd/dev/main.go", strings.Replace(fakeDev, "VERSION", "two", 1))
-	// Everything a call could have found at the path, from before the build until
-	// after it.
-	watching, done, seen := make(chan struct{}), make(chan struct{}), make(chan [][]byte)
-	go func() {
-		var found [][]byte
-		for last := false; ; {
-			content, _ := os.ReadFile(binary) // empty if the file is missing
-			if len(found) == 0 {
-				close(watching)
-			}
-			if len(found) == 0 || !bytes.Equal(found[len(found)-1], content) {
-				found = append(found, content)
-			}
-			if last {
-				seen <- found
-				return
-			}
-			select {
-			case <-done:
-				last = true
-			default:
-			}
-		}
-	}()
-	<-watching
-	version(t, root, "two")
-	close(done)
-	found := <-seen
+	newBuild(t, func() { version(t, root, "two") })
 
-	if len(found) != 2 || !bytes.Equal(found[0], old) {
-		t.Errorf("the path held %d different contents, want the old build and then the new one", len(found))
+	now, err := os.Stat(old)
+	if err != nil || !os.SameFile(first, now) {
+		t.Fatalf("the old build is gone or replaced, %v", err)
 	}
-	if now, err := os.Stat(binary); err != nil || os.SameFile(first, now) {
-		t.Errorf("the old file was written over, %v", err)
+	if got, err := os.ReadFile(old); err != nil || !bytes.Equal(got, content) {
+		t.Errorf("the old build was written over, %v", err)
 	}
-	running.Process.Signal(syscall.SIGTERM)
-	if out := rest(); !strings.Contains(out, "cleaned up") {
-		t.Errorf("the call that was running before gave %q", out)
+}
+
+// Calls of one project can build different things at the same time: the sources
+// change, or a slow build of older sources ends late.
+func TestEachCallRunsWhatItBuilt(t *testing.T) {
+	root := newProject(t, fakeDev)
+	path := fakeGo(t, `printf '#!/bin/sh\necho %s\n' "$BUILDS" > "$4"; chmod +x "$4"`+"\n")
+	call := func(builds string) *exec.Cmd {
+		cmd := null(t, root, "check")
+		cmd.Env = append(cmd.Env, path, "BUILDS="+builds)
+		return cmd
 	}
+	release := filepath.Join(t.TempDir(), "release")
+	first := call("first")
+	first.Env = append(first.Env, "HOLD_AFTER_BUILD="+release)
+	var out bytes.Buffer
+	first.Stdout, first.Stderr = &out, &out
+	if err := first.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-first.Process.Pid, syscall.SIGKILL) })
+	for start := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(release + ".held"); err == nil {
+			break
+		} else if time.Since(start) > 30*time.Second {
+			t.Fatalf("the first call did not get to the end of its build: %s", out.String())
+		}
+	}
+
+	if code, stdout, stderr := finish(t, call("second")); code != 0 || stdout != "second\n" {
+		t.Errorf("the second call = %d, %q, %q", code, stdout, stderr)
+	}
+	write(t, filepath.Dir(release), "release", "")
+	if err := first.Wait(); err != nil || out.String() != "first\n" {
+		t.Errorf("the first call = %v, %q; want what it built itself", err, out.String())
+	}
+}
+
+func TestRemovesWhatIsOld(t *testing.T) {
+	root := newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1))
+	one := newBuild(t, func() { version(t, root, "one") })
+	write(t, root, "cmd/dev/main.go", strings.Replace(fakeDev, "VERSION", "two", 1))
+	two := newBuild(t, func() { version(t, root, "two") })
+	// Left by calls that were killed, one long ago and one just now.
+	dir := filepath.Dir(one)
+	for _, name := range []string{"build-old/dev", "build-new/dev"} {
+		write(t, dir, name, "")
+	}
+	t.Cleanup(func() { os.RemoveAll(filepath.Join(dir, "build-new")) })
+	age(t, filepath.Join(dir, "build-old"))
+
+	// A build that is not old may be about to run.
+	version(t, root, "two")
+	if _, err := os.Stat(one); err != nil {
+		t.Errorf("a build that was just used is gone: %v", err)
+	}
+	age(t, one)
+	version(t, root, "two")
+	for path, want := range map[string]bool{
+		one: false, two: true, filepath.Join(dir, "build-old"): false, filepath.Join(dir, "build-new"): true,
+	} {
+		if _, err := os.Stat(path); (err == nil) != want {
+			t.Errorf("%s: %v, want it there: %t", path, err, want)
+		}
+	}
+}
+
+// The commands run on this computer, whatever the caller builds for.
+func TestBuildsForThisComputer(t *testing.T) {
+	root := newProject(t, fakeDev)
+	cmd := null(t, root, "env")
+	cmd.Env = append(cmd.Env, "GOOS=plan9", "GOARCH=386")
+	if code, stdout, stderr := finish(t, cmd); code != 0 || stdout != "plan9 386\n" {
+		t.Errorf("null = %d, %q, %q; want the command to run, with the caller's settings", code, stdout, stderr)
+	}
+}
+
+func TestLongProjectName(t *testing.T) {
+	root := filepath.Join(newProject(t, fakeDev), strings.Repeat("a", 250))
+	write(t, root, "go.mod", "module x\n\ngo 1.26.0\n")
+	write(t, root, "cmd/dev/main.go", strings.Replace(fakeDev, "VERSION", "long", 1))
+	version(t, root, "long")
 }
 
 func TestForgetsRemovedProjects(t *testing.T) {
@@ -422,7 +507,7 @@ func TestCallsAtTheSameTime(t *testing.T) {
 	root := newProject(t, strings.Replace(fakeDev, "VERSION", "one", 1))
 	results := make(chan string)
 	for range 6 {
-		cmd := null(t, root, "version")
+		cmd := null(t, root, "which")
 		go func() {
 			out, err := cmd.CombinedOutput()
 			results <- string(out) + strconv.FormatBool(err == nil)
@@ -539,22 +624,50 @@ func TestStoppedWhileBuilding(t *testing.T) {
 }
 
 // A signal that arrives after Go has ended, and before the command takes over,
-// still ends null, and the command does not run on.
+// still ends null, and the command does not run.
 func TestSignalAfterTheBuild(t *testing.T) {
 	root := newProject(t, fakeDev)
-	// The fourth argument of go is where the build goes. This one is large, so
-	// that null is still reading it when the signal arrives.
-	path := fakeGo(t, `printf '#!/bin/sh\nsleep 5\necho ran\nexit 0\n' > "$4"
-dd if=/dev/zero bs=1048576 count=64 >> "$4" 2>/dev/null
-chmod +x "$4"
-(sleep 0.01; kill -TERM $PPID) > /dev/null 2>&1 &
-`)
-	for range 5 {
+	path := fakeGo(t, `printf '#!/bin/sh\necho ran\n' > "$4"; chmod +x "$4"`+"\n")
+	for range 20 {
 		cmd := null(t, root, "check")
-		cmd.Env = append(cmd.Env, path)
+		cmd.Env = append(cmd.Env, path, "SIGNAL_AFTER_BUILD=1")
 		code, stdout, stderr := finish(t, cmd)
 		if code != 128+int(syscall.SIGTERM) && endedBy(cmd) != syscall.SIGTERM || stdout != "" {
 			t.Fatalf("null = %d, %q, %q; want it stopped by the signal", code, stdout, stderr)
 		}
+	}
+}
+
+// Interrupted, Go leaves its work folder behind, so it gets one that null removes.
+func TestStoppedBuildLeavesNoWorkFolder(t *testing.T) {
+	root := newProject(t, fakeDev)
+	path := fakeGo(t, `mkdir "$GOTMPDIR/go-build1" && echo "$GOTMPDIR"
+exec sleep 60
+`)
+	tmp := t.TempDir()
+	cmd := null(t, root, "check")
+	cmd.Env = append(cmd.Env, path, "TMPDIR="+tmp)
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	lines := bufio.NewReader(stderr)
+	line, err := lines.ReadString('\n')
+	work := strings.TrimSpace(line)
+	if err != nil || !filepath.IsAbs(work) {
+		t.Fatalf("Go's work folder = %q, %v", line, err)
+	}
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
+	io.Copy(io.Discard, lines)
+	cmd.Wait()
+	if _, err := os.Stat(work); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the work folder %s is still there: %v", work, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "go-build*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
