@@ -165,6 +165,17 @@ func TestLogForPeople(t *testing.T) {
 	}
 }
 
+func TestMailStandsOut(t *testing.T) {
+	var out bytes.Buffer
+	l := (&console{w: &out, person: true, color: true}).labelled("api", true)
+	io.WriteString(l, "before\n--- mail ---\nTo: ana@example.com\n--- end of mail ---\nafter\n")
+	for i, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if isMail := i > 0 && i < 4; strings.Contains(line, cyan) != isMail {
+			t.Errorf("line %d = %q; want only the mail in its colour", i+1, line)
+		}
+	}
+}
+
 func TestOneCauseIsShownOnce(t *testing.T) {
 	fails := func(text string) func(context.Context, io.Writer) error {
 		return func(_ context.Context, w io.Writer) error {

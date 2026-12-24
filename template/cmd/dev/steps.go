@@ -150,7 +150,7 @@ func RunSteps(ctx context.Context, w io.Writer, steps []Step) (failed int) {
 		io.WriteString(w, detail)
 	}
 	if len(same) > 0 {
-		fmt.Fprintf(w, "\nalso failed, but only where the code above is wrong: %s\n", strings.Join(same, ", "))
+		fmt.Fprintf(w, "\n%s\n", wrap("also failed, but only where the code above is wrong: "+strings.Join(same, ", "), room(w, 0)))
 	}
 	return failed
 }
