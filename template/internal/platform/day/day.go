@@ -27,7 +27,8 @@ func Today() time.Time {
 	return Of(time.Now())
 }
 
-// Of returns the day of a moment in settings.TimeZone.
+// Of returns the day of a moment, such as when a customer was created, in
+// settings.TimeZone.
 func Of(t time.Time) time.Time {
 	year, month, d := t.In(Zone()).Date()
 	return time.Date(year, month, d, 0, 0, 0, 0, time.UTC)

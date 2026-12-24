@@ -45,7 +45,9 @@ func New(p *pgxpool.Pool, l *slog.Logger) (*Client, error) {
 		regular: map[string]*river.PeriodicJob{},
 	}
 	client, err := river.NewClient(riverpgxv5.New(p), &river.Config{
+		CancelledJobRetentionPeriod: settings.JobRetention,
 		CompletedJobRetentionPeriod: settings.JobRetention,
+		DiscardedJobRetentionPeriod: settings.JobRetention,
 		ErrorHandler:                failures{l},
 		JobTimeout:                  settings.JobTimeout,
 		Logger:                      slog.New(quiet{l.Handler()}),

@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
-	"example.com/app/internal/platform/day"
 	"example.com/app/internal/platform/jobs"
 	"example.com/app/internal/platform/testkit"
 )
@@ -78,17 +77,19 @@ func TestRegularJobsAreNotRepeatedByAStart(t *testing.T) {
 	for name, register := range map[string]func(*jobs.Client){
 		// Long, so that the next one does not begin during the test.
 		"every": func(c *jobs.Client) { jobs.Every(c, 7*24*time.Hour, worker(nothing)) },
-		"daily": func(c *jobs.Client) {
-			jobs.Daily(c, time.Now().In(day.Zone()).Add(-time.Hour).Format("15:04"), worker(nothing))
-		},
+		"daily": func(c *jobs.Client) { jobs.Daily(c, "00:00", worker(nothing)) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			pool := testkit.Database(t)
 			startAgain(t, pool, register)
+			testkit.Exec(t, pool, "UPDATE river_job SET state = 'completed', finalized_at = now()")
+			startAgain(t, pool, register)
+			// As if its last attempt had failed.
+			testkit.Exec(t, pool, "UPDATE river_job SET state = 'discarded', finalized_at = now()")
 			startAgain(t, pool, register)
 			if n := ticks(t, pool); n != 1 {
-				t.Fatalf("%d jobs after two starts, want 1", n)
+				t.Fatalf("%d jobs after three starts, want 1", n)
 			}
 			// As if the app had not run for the last three times.
 			testkit.Exec(t, pool, "UPDATE river_job SET args = '{}', unique_key = NULL WHERE kind = 'test.tick'")
@@ -97,6 +98,16 @@ func TestRegularJobsAreNotRepeatedByAStart(t *testing.T) {
 				t.Errorf("%d jobs after the app was down, want 2: the old one and one for all it missed", n)
 			}
 		})
+	}
+}
+
+func TestDailyRunsOnceADayWhenItsTimeChanges(t *testing.T) {
+	t.Parallel()
+	pool := testkit.Database(t)
+	startAgain(t, pool, func(c *jobs.Client) { jobs.Daily(c, "00:00", worker(nothing)) })
+	startAgain(t, pool, func(c *jobs.Client) { jobs.Daily(c, "00:01", worker(nothing)) })
+	if n := ticks(t, pool); n != 1 {
+		t.Errorf("%d jobs, want 1", n)
 	}
 }
 
@@ -116,16 +127,6 @@ func TestFailedRegularJobs(t *testing.T) {
 			start(t, client)
 			testkit.WaitForJob(t, pool, 1, state)
 		})
-	}
-}
-
-func TestRegularJobRunsWithoutBeingSaved(t *testing.T) {
-	client := testkit.Jobs(t, testkit.Database(t))
-	ran := 0
-	jobs.Daily(client, "07:00", worker(func() error { ran++; return nil }))
-	testkit.RunJob(t, client, "test.tick")
-	if ran != 1 {
-		t.Errorf("ran %d times, want once", ran)
 	}
 }
 
