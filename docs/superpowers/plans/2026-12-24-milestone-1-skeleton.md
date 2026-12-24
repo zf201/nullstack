@@ -386,6 +386,32 @@ Setting `CACHE_URL`, default `postgres`. Library: `github.com/redis/go-redis/v9`
 
 Cached data must be recomputable. Sessions, sign-in codes and rate limits stay in database tables; `AGENTS.md` says so.
 
+### Task 13: Log files that rotate
+
+**Files:** Create `internal/platform/log/file.go`, `file_test.go`. Modify `config.go`, `cmd/app/app.go`, `.env.example`, `.gitignore`, `AGENTS.md`.
+
+**Interfaces — Produces:**
+```go
+package log
+const MaxFileSize = 5 << 20 // 5 MB
+const MaxFiles = 3          // app.log, app.log.1, app.log.2
+func OpenFile(path string) (io.WriteCloser, error)
+```
+Setting `LOG_FILE`, optional. Set: `serve` logs to that file. Empty: standard output, as in development.
+
+- [ ] **Step 1: Write failing tests** (sizes lowered through unexported fields)
+  - `TestRotates`: after writing five files' worth, exactly three files exist, none over the limit, and the newest lines are in `app.log`.
+  - `TestLinesStayWhole`: every line in every file is complete JSON; a line never spans two files.
+  - `TestTwoProcesses`: two writers on one path, writing at once across several rotations, as in a deploy overlap: no broken line, at most three files, and each writer's last line is present.
+  - `TestContinuesAfterRestart`: opening an existing file appends to it and counts its size.
+  - `TestLongLine`: a single entry over the limit is written whole to a fresh file.
+  - `TestWriteFailureKeepsAppRunning`: when the file cannot be written, the line goes to standard error and the caller gets no panic.
+  - `TestPrivate`: files are created with mode 0600.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3: Implement** with the standard library. Rotation takes a lock on a separate lock file and checks that the open file is still the one at the path, because the other process may have rotated already.
+- [ ] **Step 4:** Run with `-race` → PASS.
+- [ ] **Step 5:** Commit `Add rotating log files`.
+
 ## Finished when
 
 - `null new demo-app` creates a project that passes `null check` untouched.

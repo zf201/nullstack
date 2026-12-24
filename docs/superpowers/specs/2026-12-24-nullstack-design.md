@@ -320,7 +320,7 @@ Every app backs up its database to S3-compatible storage.
 - Two SSH keys per person and project: a **read key** for status and logs, which agents may use, and a **deploy key** whose passphrase is asked for every time, so an agent cannot deploy by calling SSH directly. On the server each is limited to one script with a fixed list of commands. Input is matched, never executed. No shell, file transfer or tunnels.
 - Limit to accept: a stolen key can still deploy code to that one app.
 - Server details live in a local file that git ignores. Secrets stay on the server.
-- Logs never contain codes, sessions, query strings or form contents. Emails are masked. Lines are JSON, so a visitor cannot forge a line.
+- Logs never contain codes, sessions, query strings or form contents. Emails are masked. Lines are JSON, so a visitor cannot forge a line. The app writes its own log files and rotates them: 3 files of at most 5 MB, so they never fill the disk.
 - Public `/health` returns only ok and version. Other numbers are readable over SSH only.
 
 ### Later: GitHub Actions
