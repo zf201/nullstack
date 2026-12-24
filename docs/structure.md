@@ -66,7 +66,9 @@ These are in `internal/platform`:
 | a search with `LIKE` | `db.EscapeLike(search)` |
 | a long list, page by page | `db.After` before the query, `db.Page` after it |
 | several changes that belong together | `db.InTx` |
-| errors for the caller | `apperr.NotFound`, `apperr.Conflict`, `apperr.Invalid` |
+| errors for the caller | `apperr.NotFound`, `apperr.Conflict`, `apperr.Invalid`, `apperr.TooMany` |
+| who is signed in | `httpx.CurrentUser(ctx)`, see [Accounts and sign-in](sign-in.md) |
+| the cookies and the network of a request | `httpx.Caller`, embedded in the input |
 | the ID in a path, and an answer without content | `httpx.ByID`, `httpx.NoContent` |
 | tests | the package `testkit`; `newRig` in the tests of customers uses most of it |
 
@@ -87,6 +89,8 @@ One rule has no check yet: **a module does not write SQL for the tables of anoth
 By hand, copy the layout of `internal/modules/customers`, make its service in `addModules` in `cmd/app/app.go`, and add its jobs and its operations there. A test fails if you forget it. `null gen` finds the `queries.sql` of every module by itself. Add a few rows to `db/seed.sql`, so that a new database has [something to look at](commands.md#null-db-seed).
 
 ## Remove the example
+
+The module `users` stays: it is how people sign in.
 
 Make your first module, without `--belongs-to customers`, and commit. Then remove the customers, in this order:
 

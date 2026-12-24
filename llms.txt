@@ -15,7 +15,7 @@ nohup null dev &
 
 Working inside a project? Read the `AGENTS.md` in its main folder first. It holds the rules, and it is the version that fits that project. The pages below describe the newest nullstack. A project was made by the version in its `.nullstack-version`, and does not change with nullstack.
 
-Status: early. There is no sign-in and no deployment yet. In development everyone is signed in; elsewhere nobody is.
+Status: early. There is no deployment yet. Anyone can sign up, and signs in with a code by email; there are no passwords and no roles. In development the mail with the code is printed by `null dev`, and `dev@example.com` has an account.
 
 ## Start
 
@@ -31,6 +31,7 @@ Status: early. There is no sign-in and no deployment yet. In development everyon
 - [Settings](https://raw.githubusercontent.com/zf201/nullstack/main/docs/settings.md): to configure the app or add a setting
 - [API and types](https://raw.githubusercontent.com/zf201/nullstack/main/docs/api-and-types.md): to add an operation, return errors, and call the API from the web app
 - [The web app](https://raw.githubusercontent.com/zf201/nullstack/main/docs/frontend.md): to make a page or a form from the components that exist, or change the look
+- [Accounts and sign-in](https://raw.githubusercontent.com/zf201/nullstack/main/docs/sign-in.md): to see how people sign in, use the current user, or give records an owner
 - [Jobs and mail](https://raw.githubusercontent.com/zf201/nullstack/main/docs/jobs-and-mail.md): to do work in the background, at regular times, or by mail
 - [Cache](https://raw.githubusercontent.com/zf201/nullstack/main/docs/cache.md): to keep a slow result in Postgres, memory or Redis
 - [Logs](https://raw.githubusercontent.com/zf201/nullstack/main/docs/logs.md): to find out what the app did, or to write to its log

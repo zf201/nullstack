@@ -34,7 +34,7 @@ cmd/dev/                 the commands above
 db/migrations/           goose migrations, numbered
 internal/settings/       settings.go: limits, sizes and times
 internal/platform/       shared technical code, no business rules
-internal/modules/<name>/ one business area each; customers is the example
+internal/modules/<name>/ one business area each; customers is the example, users signs in
   <name>.go                its types
   service.go               its rules
   http.go                  its API operations
@@ -78,6 +78,8 @@ A new module: commit, then `null make module projects --fields "title:string due
 - **Money:** whole cents, as `bigint` and `int64`; `web/src/lib/money.ts` reads and shows them.
 - **Data of another module:** `REFERENCES`, an index, `db.IsMissing`, and `Names` of its
   service for all IDs of a page.
+- **Records of one user:** there are no roles, and anyone can sign up. So `user_id`, with
+  an index, is in every query, from `httpx.CurrentUser(ctx)`: see `users/owned_test.go`.
 - **A daily job:** `jobs.Daily(j, "07:00", worker)` in `RegisterJobs`; or `jobs.Every`.
   It also runs at its first start. Weekly or monthly: check `jobs.PlannedDay(job)`.
   In a test: `testkit.RunJob`. By hand: `null job run`.
@@ -89,12 +91,10 @@ A new module: commit, then `null make module projects --fields "title:string due
   another module's tables; no check finds this yet.
 - Imports go one way: `cmd/app` → `modules` → `platform` → `settings`.
 - For what the caller did wrong, services and Huma resolvers return
-  `apperr.NotFound`, `Conflict` or `Invalid`; the API shows these word for word, so
+  `apperr.NotFound`, `Conflict`, `Invalid` or `TooMany`; the API shows these word for word, so
   they hold no internal detail. Other errors are logged, and the caller sees a 500.
 - Every operation says who may call it: `httpx.SignedIn()`, or `httpx.Public()` and a
   line in `cmd/app/app_test.go`. A GET never changes data: other sites can send one.
-- There are no roles: if records belong to someone, check the owner in the service. For
-  now development signs everyone in as one user, and elsewhere nobody can sign in.
 - API types of all modules share one set of names: `CustomerPage`, not `Page`. A list
   in an answer is never `null`: make it empty and tag it `nullable:"false"`.
 - Do not write these again: `text.Line`, `text.Lines` and `text.Email` for what
@@ -136,7 +136,7 @@ your `NewService`. Never cache sessions, sign-in codes or rate limits: use table
 
 ## Tests in Go
 
-- They run against a real database. Copy `newRig` of `customers`.
+- They run against a real database. Copy `newRig` of `customers`; `testkit.User` signs in.
 - Test the rules of the module, one wrong value for each field, and each operation
   once. The platform has its own tests. Replace only outside services, such as mail.
 

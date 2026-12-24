@@ -51,9 +51,11 @@ Start Docker, then:
 null dev
 ```
 
-The first time, this downloads the database and the Go packages. Then it prints an address. Open it: the page there says what you can do next. Go to Customers, where a new project has a few samples, and add one of your own.
+The first time, this downloads the database and the Go packages. Then it prints an address. Open it, and sign in as `dev@example.com`: the app mails you a code. In development, mail is only printed, so look for the code in the terminal. You can also sign up with an address of your own; [no password is needed](sign-in.md).
 
-Now look at the terminal. The app has "sent" a mail about the new customer. In development, mail is only printed.
+The first page says what you can do next. Go to Customers, where a new project has a few samples, and add one of your own.
+
+Now look at the terminal. The app has also "sent" a mail about the new customer.
 
 `null dev` keeps running and reloads when you save a file. Ctrl+C stops it. If it says that a port is taken, change `PORT` or `WEB_PORT` in `.env`.
 
