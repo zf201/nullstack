@@ -9,6 +9,7 @@ import { useForm } from "../../lib/form";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
+import { CodeInput } from "../../ui/CodeInput";
 import { confirm } from "../../ui/Confirm";
 import { Details } from "../../ui/Details";
 import { Dialog } from "../../ui/Dialog";
@@ -39,6 +40,7 @@ export function ComponentsPage() {
       <div class="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-x-8 gap-y-6">
         <Buttons />
         <Inputs />
+        <Codes />
         <Choices />
         <Pickers />
         <Section title="Badge · Kbd · Time · Link">
@@ -148,6 +150,21 @@ function Buttons() {
         <Button disabled>Disabled</Button>
         <Button class={focused}>Focused</Button>
       </Row>
+    </Section>
+  );
+}
+
+function Codes() {
+  const [code, setCode] = useState("");
+  const [wrong, setWrong] = useState("K7QM-4XRP");
+  return (
+    <Section title="CodeInput">
+      <Field label="Code" hint="We sent it to ana@example.com.">
+        <CodeInput name="code" value={code} onValue={setCode} />
+      </Field>
+      <Field label="Code" error="is not the one from the newest mail; you have 4 more tries">
+        <CodeInput name="wrong" value={wrong} onValue={setWrong} />
+      </Field>
     </Section>
   );
 }

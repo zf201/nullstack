@@ -49,6 +49,7 @@ linters:
             - "!$test"
             - "!${config-path}/internal/modules/*/http.go"
             - "!${config-path}/internal/platform/httpx/**"
+            - "!${config-path}/internal/platform/s3/**"
             - "!${config-path}/internal/platform/testkit/**"
             - "!${config-path}/cmd/**"
           deny:

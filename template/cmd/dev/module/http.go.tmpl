@@ -1,3 +1,4 @@
+[[- $userID := "" -]][[- if .OfUser]][[$userID = "httpx.CurrentUser(ctx).ID, "]][[end -]]
 package [[.Package]]
 
 import (
@@ -33,7 +34,7 @@ func RegisterHTTP(a *httpx.API, s *Service) {
 		Path:        "/api/[[.Path]]",
 		Summary:     "List [[.Plural]], newest first",
 	}, func(ctx context.Context, in *listInput) (*listOutput, error) {
-		page, err := s.List(ctx, in.[[.Type]]Filter, in.After)
+		page, err := s.List(ctx, [[$userID]]in.[[.Type]]Filter, in.After)
 		return &listOutput{page}, err
 	})
 
@@ -44,7 +45,7 @@ func RegisterHTTP(a *httpx.API, s *Service) {
 		Summary:       "Create [[a .One]]",
 		DefaultStatus: http.StatusCreated,
 	}, func(ctx context.Context, in *createInput) (*[[.Var]]Output, error) {
-		[[.Var]], err := s.Create(ctx, in.Body)
+		[[.Var]], err := s.Create(ctx, [[$userID]]in.Body)
 		return &[[.Var]]Output{[[.Var]]}, err
 	})
 
@@ -54,7 +55,7 @@ func RegisterHTTP(a *httpx.API, s *Service) {
 		Path:        "/api/[[.Path]]/{id}",
 		Summary:     "Get [[a .One]]",
 	}, func(ctx context.Context, in *httpx.ByID) (*[[.Var]]Output, error) {
-		[[.Var]], err := s.Get(ctx, in.ID)
+		[[.Var]], err := s.Get(ctx, [[$userID]]in.ID)
 		return &[[.Var]]Output{[[.Var]]}, err
 	})
 
@@ -64,7 +65,7 @@ func RegisterHTTP(a *httpx.API, s *Service) {
 		Path:        "/api/[[.Path]]/{id}",
 		Summary:     "Change [[a .One]]",
 	}, func(ctx context.Context, in *updateInput) (*[[.Var]]Output, error) {
-		[[.Var]], err := s.Update(ctx, in.ID, in.Body)
+		[[.Var]], err := s.Update(ctx, [[$userID]]in.ID, in.Body)
 		return &[[.Var]]Output{[[.Var]]}, err
 	})
 
@@ -74,6 +75,6 @@ func RegisterHTTP(a *httpx.API, s *Service) {
 		Path:        "/api/[[.Path]]/{id}",
 		Summary:     "Delete [[a .One]] for good",
 	}, func(ctx context.Context, in *httpx.ByID) (*httpx.NoContent, error) {
-		return nil, s.Delete(ctx, in.ID)
+		return nil, s.Delete(ctx, [[$userID]]in.ID)
 	})
 }

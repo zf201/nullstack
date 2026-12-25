@@ -33,6 +33,21 @@ func RunJob(t testing.TB, client *jobs.Client, kind string) {
 	}
 }
 
+// WaitingJobs returns the data of the jobs of this kind that are saved and not done,
+// the oldest first, for the test of what saves them. IDs in it are strings.
+func WaitingJobs(t testing.TB, pool *pgxpool.Pool, kind string) []map[string]any {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), "SELECT args FROM river_job WHERE kind = $1 AND finalized_at IS NULL ORDER BY id", kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := pgx.CollectRows(rows, pgx.RowTo[map[string]any])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return waiting
+}
+
 // WaitForJob waits until a job is saved and in the state, such as "completed", and
 // returns its number of attempts. In a new database the first job has ID 1.
 func WaitForJob(t testing.TB, pool *pgxpool.Pool, id int64, state string) (attempts int) {

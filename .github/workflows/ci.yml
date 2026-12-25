@@ -158,12 +158,17 @@ jobs:
         run: |
           cp -R "$RUNNER_TEMP/demo-app" "$RUNNER_TEMP/compared"
           .github/compare-example.sh "$RUNNER_TEMP/compared"
-      # One with every kind of field and one that belongs to it, both as they are written.
+      # One with every kind of field, one that belongs to it, three of each user that
+      # belong to each other, and one with a single field, all as they are written.
       - name: They pass null check as they are
         run: |
-          null make module orders --belongs-to customers --fields "number:string label:string? details:text notes:text? contact:email copy_to:email?
+          null make module orders --owner everyone --belongs-to customers --fields "number:string label:string? details:text notes:text? contact:email copy_to:email?
             quantity:int priority:int? is_paid:bool ordered_on:date due_on:date? total:money discount:money? status:open|in_progress|done"
-          null make module order-lines --belongs-to orders --fields "title:string price:money"
+          null make module order-lines --owner everyone --belongs-to orders --fields "title:string price:money"
+          null make module notes --owner user --belongs-to customers --fields "title:string text:text?"
+          null make module reminders --owner user --belongs-to notes --fields "title:string due:date"
+          null make module steps --owner user --belongs-to reminders --fields "name:string"
+          null make module tags --owner everyone --fields "name:string"
           null check
         working-directory: ${{ runner.temp }}/demo-app
         env:

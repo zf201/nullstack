@@ -30,7 +30,7 @@ export type NavItem = {
 
 export type User = { name: string; email: string };
 
-type AppShellProps = { nav: readonly NavItem[]; user?: User; children: ComponentChildren };
+type AppShellProps = { nav: readonly NavItem[]; user: User; onSignOut: () => void; children: ComponentChildren };
 
 /**
  * The frame of every page: the sidebar with the navigation of src/nav.ts, which on a
@@ -38,9 +38,9 @@ type AppShellProps = { nav: readonly NavItem[]; user?: User; children: Component
  * it already, so a page only returns its content.
  *
  * @example
- * <AppShell nav={nav} user={user}><Router>…</Router></AppShell>
+ * <AppShell nav={nav} user={user} onSignOut={signOut}><Router>…</Router></AppShell>
  */
-export function AppShell({ nav, user, children }: AppShellProps) {
+export function AppShell({ nav, user, onSignOut, children }: AppShellProps) {
   const location = useSafeLocation();
   const { path } = location;
   const [isRail, toggleRail] = useRail();
@@ -59,6 +59,7 @@ export function AppShell({ nav, user, children }: AppShellProps) {
   }, [path]);
 
   const goTo = () => setOpen("goTo");
+  const account = { user, onSignOut };
   return (
     <LocationProvider.ctx.Provider value={location}>
       <a
@@ -74,14 +75,14 @@ export function AppShell({ nav, user, children }: AppShellProps) {
         )}
       >
         <aside class="sticky top-0 h-dvh overflow-hidden border-r border-line bg-panel max-md:hidden">
-          <Sidebar nav={nav} user={user} path={path} isRail={isRail} onToggle={toggleRail} onGoTo={goTo} />
+          <Sidebar nav={nav} account={account} path={path} isRail={isRail} onToggle={toggleRail} onGoTo={goTo} />
         </aside>
         <div class="min-w-0">
           <header class="sticky top-0 z-20 flex h-[calc(48px+env(safe-area-inset-top))] items-center gap-1 border-b border-line bg-[color-mix(in_oklab,var(--color-page)_88%,transparent)] px-1 pt-[env(safe-area-inset-top)] backdrop-blur-md md:hidden">
             <Button variant="ghost" icon="menu" label={texts.shell.openNavigation} onClick={() => setOpen("drawer")} />
             <Brand />
             <Button variant="ghost" icon="search" label={texts.goTo.title} onClick={goTo} class="ml-auto" />
-            <AccountMenu user={user} look="avatar" side="bottom" />
+            <AccountMenu {...account} look="avatar" side="bottom" />
           </header>
           <main ref={main} id="content" tabIndex={-1} class="mx-auto max-w-280 px-8 pt-6 pb-24 outline-none max-md:px-4 max-md:pt-4">
             <Boundary path={path}>{children}</Boundary>
@@ -94,7 +95,7 @@ export function AppShell({ nav, user, children }: AppShellProps) {
           onClose={() => setOpen((now) => (now === "drawer" ? null : now))}
           class="drawer h-dvh max-h-none w-[min(288px,86vw)] max-w-none border-r border-line bg-panel"
         >
-          {(close) => <Sidebar nav={nav} user={user} path={path} onFollow={close} onGoTo={goTo} />}
+          {(close) => <Sidebar nav={nav} account={account} path={path} onFollow={close} onGoTo={goTo} />}
         </Modal>
       )}
       {open === "goTo" && <GoTo nav={nav} onClose={() => setOpen(null)} />}
@@ -177,9 +178,11 @@ function useRail(): [boolean, () => void] {
   return [isRail, toggle];
 }
 
+type Account = Pick<AppShellProps, "user" | "onSignOut">;
+
 type SidebarProps = {
   nav: readonly NavItem[];
-  user?: User;
+  account: Account;
   path: string;
   isRail?: boolean;
   /** Missing in the drawer, which has no rail. */
@@ -188,7 +191,7 @@ type SidebarProps = {
   onGoTo: () => void;
 };
 
-function Sidebar({ nav, user, path, isRail = false, onToggle, onFollow, onGoTo }: SidebarProps) {
+function Sidebar({ nav, account, path, isRail = false, onToggle, onFollow, onGoTo }: SidebarProps) {
   const toggleLabel = isRail ? texts.shell.expand : texts.shell.collapse;
   return (
     <div class={cx("flex h-full flex-col gap-3 pt-3", isRail && "items-center")}>
@@ -240,7 +243,7 @@ function Sidebar({ nav, user, path, isRail = false, onToggle, onFollow, onGoTo }
         })}
       </nav>
       <div class="self-stretch border-t border-line px-3 py-2">
-        <AccountMenu user={user} look={isRail ? "avatar" : "full"} side="top" />
+        <AccountMenu {...account} onFollow={onFollow} look={isRail ? "avatar" : "full"} side="top" />
       </div>
     </div>
   );
@@ -263,9 +266,11 @@ const themes = [
   { value: "system", label: texts.shell.themes.system, icon: "monitor" },
 ] as const;
 
-function AccountMenu({ user, look, side }: { user?: User; look: "full" | "avatar"; side: "top" | "bottom" }) {
+type AccountMenuProps = Account & { look: "full" | "avatar"; side: "top" | "bottom"; onFollow?: (() => void) | undefined };
+
+function AccountMenu({ user: { name, email }, onSignOut, onFollow, look, side }: AccountMenuProps) {
+  const { route } = useLocation();
   const theme = useTheme();
-  const name = user?.name ?? texts.shell.signedOut;
   const initials = name
     .split(/\s+/)
     .slice(0, 2)
@@ -277,10 +282,20 @@ function AccountMenu({ user, look, side }: { user?: User; look: "full" | "avatar
       side={side}
       align={side === "top" ? "start" : "end"}
       items={[
-        { heading: user?.email ?? texts.shell.signedOut },
+        { heading: email },
+        {
+          label: texts.shell.profile,
+          icon: "user",
+          onSelect: () => {
+            onFollow?.();
+            route("/profile");
+          },
+        },
         { separator: true },
         { heading: texts.shell.theme },
         { radio: { value: theme, options: themes, onValue: (value) => setTheme(value as Theme) } },
+        { separator: true },
+        { label: texts.shell.signOut, icon: "log-out", onSelect: onSignOut },
       ]}
     >
       {(trigger) => (
@@ -294,13 +309,13 @@ function AccountMenu({ user, look, side }: { user?: User; look: "full" | "avatar
           )}
         >
           <span aria-hidden="true" class="grid size-6 shrink-0 place-items-center rounded-full bg-accent-soft text-2xs font-semibold text-accent">
-            {user ? initials : <Icon name="settings" />}
+            {initials}
           </span>
           {look === "full" && (
             <>
               <span class="min-w-0 flex-1 leading-4">
                 <span class="block truncate font-medium">{name}</span>
-                {user && <span class="block truncate text-xs text-ink-2">{user.email}</span>}
+                <span class="block truncate text-xs text-ink-2">{email}</span>
               </span>
               <Icon name="chevrons-up-down" class="text-ink-2" />
             </>

@@ -11,12 +11,14 @@ This page lists the documentation, and says how to work on nullstack itself.
 | [Settings](settings.md) | configure the app, or add a setting |
 | [API and types](api-and-types.md) | add an operation and call it from the web app |
 | [The web app](frontend.md) | make a page or a form, or change the look |
+| [Accounts and sign-in](sign-in.md) | see how people sign in, and give records an owner |
 | [Jobs and mail](jobs-and-mail.md) | do work in the background, or send mail |
 | [Cache](cache.md) | keep a slow result for a while |
+| [Backups](backups.md) | save the database every day, test a restore, and get data back |
 | [Logs](logs.md) | find out what the app did |
 | [Security](security.md) | see what is protected, and what is not yet |
 
-Coming: sign-in, and deployment to a server. Neither exists yet.
+Coming: deployment to a server.
 
 Inside a project, `AGENTS.md` holds the rules for changing code. Here it is [template/AGENTS.md](../template/AGENTS.md).
 

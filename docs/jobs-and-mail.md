@@ -93,6 +93,34 @@ Only the last missed time is made up for. So if no app runs from that time on th
 
 For what depends on now, such as what is overdue, use `day.Today()` in `internal/platform/day`. It gives the day in your time zone.
 
+### A mail for each user
+
+A daily mail such as "your tasks for today" takes two jobs, so that one address that fails does not hold up the others:
+
+1. The daily job finds the users who get a mail, and saves a job with the `UserID` and the day for each, with `InsertTx`. Its query is for all users, so it says so: `-- All users: everybody with a task due on this day gets a mail.`
+2. The other job gets the user with `Get` of the module `users`, reads what is due, and sends the mail to `user.Email`. If the user is not found, the account was deleted: return `nil`. Never save the address in the job; a test refuses text there.
+
+The daily job can run twice on one day: when it is new, or made up for in the morning, and again at its hour. So that nobody gets two mails, note what was planned, in the transaction that saves the jobs:
+
+```sql
+CREATE TABLE task_reminders (
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    day     date NOT NULL,
+    PRIMARY KEY (user_id, day)
+);
+```
+
+```sql
+-- name: PlanReminders :many
+-- All users: everybody with a task due on this day gets a mail.
+INSERT INTO task_reminders (user_id, day)
+SELECT DISTINCT user_id, @day::date FROM tasks WHERE due_on = @day AND NOT done
+ON CONFLICT DO NOTHING
+RETURNING user_id;
+```
+
+It returns only the users who have no mail planned for this day yet.
+
 ## Run a job now
 
 While you develop, do not wait until 7:00:
@@ -103,7 +131,7 @@ null job run customers.created
 
 It runs the job at once and prints its mail and its error in this terminal. A job that is saved with data, such as this one, runs again with the data of the newest one. Without a kind, `null job run` lists the jobs. It works only in development.
 
-In a test, `testkit.RunJob(t, client, "customers.created")` does the same.
+In a test, `testkit.RunJob(t, client, "customers.created")` does the same. If a job saves other jobs, such as a daily one that orders a mail for each invoice, `testkit.WaitingJobs(t, pool, "invoices.overdue")` returns the data of those that wait: check that there is one for each, and that a second run adds none.
 
 ## Send mail
 
@@ -117,6 +145,8 @@ err := sender.Send(ctx, mail.Message{
 	HTML:    "<p>Hello Ana</p>", // optional
 })
 ```
+
+An amount is in cents. From 0 up, write it with `fmt.Sprintf("%d.%02d EUR", total/100, total%100)`.
 
 Without `SMTP_URL`, nothing is sent. `null dev` prints the mail instead, but only its text, not its HTML:
 

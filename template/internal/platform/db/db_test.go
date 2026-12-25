@@ -40,12 +40,12 @@ func TestOpenBadAddressHidesIt(t *testing.T) {
 func TestInTxCommitsOnlyWithoutError(t *testing.T) {
 	ctx := context.Background()
 	pool := testkit.Database(t)
-	if _, err := pool.Exec(ctx, "CREATE TABLE notes (body text)"); err != nil {
+	if _, err := pool.Exec(ctx, "CREATE TABLE test_notes (body text)"); err != nil {
 		t.Fatal(err)
 	}
 	insert := func(body string, result error) error {
 		return db.InTx(ctx, pool, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, "INSERT INTO notes VALUES ($1)", body); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO test_notes VALUES ($1)", body); err != nil {
 				return err
 			}
 			return result
@@ -61,7 +61,7 @@ func TestInTxCommitsOnlyWithoutError(t *testing.T) {
 	}
 
 	var bodies string
-	if err := pool.QueryRow(ctx, "SELECT string_agg(body, ',') FROM notes").Scan(&bodies); err != nil {
+	if err := pool.QueryRow(ctx, "SELECT string_agg(body, ',') FROM test_notes").Scan(&bodies); err != nil {
 		t.Fatal(err)
 	}
 	if bodies != "kept" {

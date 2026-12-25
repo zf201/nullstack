@@ -37,7 +37,7 @@ var builtWeb = fstest.MapFS{
 
 func newTestApp(t *testing.T, env string, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
-	cfg := config.Config{Env: env, MailFrom: "app@example.com"}
+	cfg := config.Config{Env: env, BaseURL: "http://127.0.0.1:8080", MailFrom: "app@example.com"}
 	h, _, err := newApp(cfg, pool, mail.NewConsole(io.Discard), testCache(t), builtWeb, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestSecurityHeaders(t *testing.T) {
 }
 
 func TestAllowedOriginsReachTheAPI(t *testing.T) {
-	cfg := config.Config{Env: "test", MailFrom: "app@example.com", AllowedOrigins: []string{"https://app.example.com"}}
+	cfg := config.Config{Env: "test", BaseURL: "http://127.0.0.1:8080", MailFrom: "app@example.com", AllowedOrigins: []string{"https://app.example.com"}}
 	h, _, err := newApp(cfg, testkit.Database(t), mail.NewConsole(io.Discard), testCache(t), builtWeb, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestAllowedOriginsReachTheAPI(t *testing.T) {
 }
 
 func TestRunRejectsUnknownCommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run", "a", "extra"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run", "a", "extra"}, {"backup", "extra"}} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), args, &bytes.Buffer{}, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "serve") {
@@ -193,7 +193,8 @@ func freePort(t *testing.T) string {
 
 func waitFor(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
+	// Long, because pg_dump runs in Docker here, maybe while everything is compiled.
+	for deadline := time.Now().Add(30 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("gave up waiting for " + what)
 		}
@@ -468,7 +469,7 @@ func TestRunOpenAPI(t *testing.T) {
 
 // Everyone on the internet may call these. An operation belongs here only if that is
 // what it is for, such as signing in.
-var publicOperations = []string{}
+var publicOperations = []string{"sign-up", "sign-in", "enter-code"}
 
 func TestOnlyTheseOperationsArePublic(t *testing.T) {
 	var public []string
@@ -559,6 +560,9 @@ func TestRunRoutes(t *testing.T) {
 	}
 }
 
+// testKey is an APP_KEY.
+const testKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
 // setEnv gives the app valid settings, apart from a developer's .env.
 func setEnv(t *testing.T, name, value string) {
 	t.Helper()
@@ -567,10 +571,12 @@ func setEnv(t *testing.T, name, value string) {
 		"ENV":          "test",
 		"DATABASE_URL": "postgres://app:app@127.0.0.1:5432/app",
 		"BASE_URL":     "http://127.0.0.1:8080",
+		"APP_KEY":      testKey,
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "",
 		"LOG_FILE":     "",
 		"CACHE_URL":    "",
+		"BACKUP":       "off",
 		name:           value,
 	} {
 		t.Setenv(k, v)
@@ -582,6 +588,10 @@ func TestExampleSettingsAreValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if example["APP_KEY"] != "" {
+		t.Error("the example has an APP_KEY, which every project would share")
+	}
+	example["APP_KEY"] = testKey // as null new and null dev do
 	if _, err := config.Load(func(k string) string { return example[k] }); err != nil {
 		t.Error(err)
 	}

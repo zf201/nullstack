@@ -51,11 +51,13 @@ Start Docker, then:
 null dev
 ```
 
-The first time, this downloads the database and the Go packages. Then it prints an address. Open it: the page there says what you can do next. Go to Customers, where a new project has a few samples, and add one of your own.
+The first time, this downloads the database and the Go packages. Then it prints an address. Open it, and sign in as `dev@example.com`: the app mails you a code. In development, mail is only printed, so look for the code in the terminal. You can also sign up with an address of your own; [no password is needed](sign-in.md).
 
-Now look at the terminal. The app has "sent" a mail about the new customer. In development, mail is only printed.
+The first page says what you can do next. Go to Customers, where a new project has a few samples, and add one of your own.
 
-`null dev` keeps running and reloads when you save a file. Ctrl+C stops it. If it says that a port is taken, change `PORT` or `WEB_PORT` in `.env`.
+Now look at the terminal. The app has also "sent" a mail about the new customer.
+
+`null dev` keeps running and reloads when you save a file. Ctrl+C stops it. If it says that a port is taken, it also says what to do.
 
 If anything else does not work, run [`null doctor`](commands.md#null-doctor). It checks your computer and the project, and says how to repair what it finds.
 
@@ -64,10 +66,10 @@ If anything else does not work, run [`null doctor`](commands.md#null-doctor). It
 Say your customers have projects. This command makes everything for them, from the table to the pages. Leave `null dev` running, and use a second terminal in the folder `shop`:
 
 ```sh
-null make module projects --fields "title:string status:open|active|done dueOn:date? total:money? notes:text?" --belongs-to customers
+null make module projects --fields "title:string status:open|active|done dueOn:date? total:money? notes:text?" --owner everyone --belongs-to customers
 ```
 
-A `?` means that a field may be empty. [Commands](commands.md#null-make-module) lists all kinds of fields.
+A `?` means that a field may be empty. `--owner everyone` means that all who sign in share the projects, as they do the customers; with `--owner user`, each has their own. [Commands](commands.md#null-make-module) lists all kinds of fields.
 
 Look at the browser: there is a page Projects. Add a project for one of your customers. Search, filter by status, open it, change it, delete it. Then try to delete a customer who has a project.
 

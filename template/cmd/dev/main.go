@@ -60,7 +60,7 @@ the comment above a component, which is in the index web/src/ui/README.md.
 
   null gen`},
 	{group: "Every day", name: "make module", summary: "write a module, from the table to the web page", takes: "<name>",
-		flags: []string{"--fields", "--belongs-to", "--singular", "--dry-run"}, parses: true, run: makeModule, help: `
+		flags: []string{"--fields", "--owner", "--belongs-to", "--icon", "--singular", "--dry-run"}, parses: true, run: makeModule, help: `
 Give it a name in the plural and its fields. It writes a migration, queries,
 service, API and web pages with their tests, and samples, connects them and
 runs null gen. It overwrites nothing, and changes nothing if something is
@@ -69,8 +69,12 @@ wrong. Afterwards the code is yours: add the rules.
   --fields       name:kind, with spaces between them. A kind is string, text
                  (of several lines), email, int, bool, date, money, or a
                  choice such as open|done. A ? at the end means that it may
-                 be empty. The first string names the record in lists
+                 be empty. The first string names the record in lists. A
+                 list shows up to four more: choices, amounts, days, others
+  --owner        who may see and change a record: user, only the one who made
+                 it, or everyone who signs in. Anyone can sign up
   --belongs-to   a module of which each new record needs one
+  --icon         one of web/src/ui/icons.tsx, for the navigation
   --singular     if the singular of the name is guessed wrong
   --dry-run      only say which files it would write
 
@@ -124,6 +128,37 @@ Without a kind it lists them.
 
   null job run
   null job run customers.created`},
+	{group: "Backups of the app on the server", name: "backup keygen", summary: "make the key with which backups can be read", flags: []string{"--replace"}, run: backupKeygen, help: `
+Saves the private key in a file outside the project, which only you can read,
+and prints the public key for the server. The other commands for backups read
+that file: the first call makes it, and you fill in where the storage is.
+
+  --replace   make a new key, and keep the old one for the backups there are
+
+  null backup keygen`},
+	{group: "Backups of the app on the server", name: "backup list", summary: "list the backups in the storage, the newest first", run: backupList, help: `
+  null backup list`},
+	{group: "Backups of the app on the server", name: "backup verify", summary: "restore the newest one to test it, and count rows", takes: "<name>", run: backupVerify, help: `
+Restores into a database of its own on this computer, shows the tables with
+their rows, and drops it. It fails if something is odd, also if the newest
+backup is too old. A backup that nobody has restored does not count as one.
+
+  null backup verify`},
+	{group: "Backups of the app on the server", name: "backup restore", summary: "load a backup into a new local database", takes: "<name>",
+		flags: []string{"--keep-jobs"}, run: backupRestore, help: `
+Makes a new database next to the one of DATABASE_URL, which it leaves alone,
+and says how to use it and how to delete it.
+
+  --keep-jobs   keep the jobs that were waiting, such as mails not yet sent
+
+  null backup restore daily/<file>`},
+	{group: "Backups of the app on the server", name: "backup rules", summary: "show when the storage removes old backups", flags: []string{"--set"}, run: backupRules, help: `
+The bucket removes old backups itself, by its rules. This needs a key that may
+read and change them, which the app's key must not.
+
+  --set   set them, from the days in internal/settings/settings.go
+
+  null backup rules --set`},
 }
 
 // tool is what every command works with. The current folder is the project's root.

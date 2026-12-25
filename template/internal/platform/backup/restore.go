@@ -1,0 +1,174 @@
+package backup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"filippo.io/age"
+	"github.com/jackc/pgx/v5"
+
+	"example.com/app/internal/platform/db"
+	"example.com/app/internal/platform/s3"
+)
+
+// This part needs the private key, so it runs on a person's computer, never on the
+// server.
+
+// ParsePrivateKeys reads the private keys, with spaces between them. A new key has to
+// be used with the old one for as long as there are backups for that.
+func ParsePrivateKeys(keys string) (all []age.Identity, err error) {
+	for _, key := range strings.Fields(keys) {
+		parsed, err := age.ParseIdentities(strings.NewReader(key))
+		if err != nil {
+			return nil, errors.New("must be a private key that null backup keygen made, which starts with AGE-SECRET-KEY-") // without the key
+		}
+		all = append(all, parsed...)
+	}
+	return all, nil
+}
+
+// Restore loads a backup into an empty database with the command, which has to be a
+// pg_restore that reads standard input and is all or nothing. The plain backup is
+// never on the disk.
+func Restore(ctx context.Context, storage *s3.Client, name string, keys []age.Identity, cmd *exec.Cmd) error {
+	file, err := storage.Get(ctx, name)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	defer file.Close()
+	plain, err := age.Decrypt(file, keys...)
+	if _, wrong := errors.AsType[*age.NoIdentityMatchError](err); wrong {
+		return fmt.Errorf("%s was made for another key than the private key here", name)
+	}
+	if err != nil {
+		return fmt.Errorf("%s cannot be decrypted: %w", name, err)
+	}
+
+	source := &failingReader{r: plain}
+	said := &tail{}
+	cmd.Stderr = said
+	cmd.WaitDelay = time.Second
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("pg_restore failed: %w", err)
+	}
+	_, _ = io.Copy(stdin, source) // ends early if pg_restore does; source keeps its own error
+	stdin.Close()
+	if err = cmd.Wait(); err == nil {
+		_, _ = io.Copy(io.Discard, source) // what pg_restore did not need has to be right too
+	}
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case source.err != nil: // which is why pg_restore failed, if it did
+		return fmt.Errorf("%s is damaged, or was cut off on its way: %w", name, source.err)
+	case err != nil && strings.Contains(said.String(), "unsupported version"):
+		return fmt.Errorf("%s was made by a newer pg_dump than the Postgres here can read: use the version of the server "+
+			"for the image in compose.yaml, or the one of its pg_dump if that is newer (%s)", name, said)
+	case err != nil:
+		return fmt.Errorf("pg_restore failed: %w: %s", err, said)
+	}
+	return nil
+}
+
+// RestoreCommand returns the command for Restore into the local database at url: the
+// pg_restore in the server's container, where a file made to harm it can do the least.
+// Without a container it is the one in PATH, if that has the version of the server: a
+// newer one can write SQL that the server does not know.
+func RestoreCommand(ctx context.Context, url string) (*exec.Cmd, error) {
+	local, err := db.ParseLocal(url)
+	if err != nil {
+		return nil, err
+	}
+	server, err := db.ServerVersion(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"--single-transaction", "--no-owner", "--no-privileges", "--no-comments", "--dbname=" + local.Name}
+	id, notFound := local.Container(ctx)
+	if notFound == nil {
+		args = append([]string{"exec", "--interactive", id, "pg_restore", "--username=" + local.User}, args...)
+		return exec.CommandContext(ctx, "docker", args...), nil
+	}
+	if path, err := exec.LookPath("pg_restore"); err == nil {
+		if version, err := ProgramVersion(ctx, path); err == nil && db.Major(version) == db.Major(server) {
+			cmd := exec.CommandContext(ctx, path, append(args, "--no-password")...)
+			cmd.Env, err = db.ToolEnvironment(os.Environ(), url)
+			return cmd, err
+		}
+	}
+	return nil, fmt.Errorf("restoring needs a database in Docker, or the pg_restore of Postgres %d in PATH: %w", db.Major(server), notFound)
+}
+
+// failingReader keeps the error of a source, which a program that reads it does not
+// see.
+type failingReader struct {
+	r   io.Reader
+	err error
+}
+
+func (f *failingReader) Read(p []byte) (int, error) {
+	n, err := f.r.Read(p)
+	if err != nil && err != io.EOF {
+		f.err = err
+	}
+	return n, err
+}
+
+// DropJobs deletes the jobs in the restored database at url: those that were waiting when
+// the backup was made may be done long ago.
+func DropJobs(ctx context.Context, url string) error {
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	_, err = pool.Exec(ctx, "TRUNCATE river_job")
+	return err
+}
+
+// Table is one that a database has.
+type Table struct {
+	Name string
+	Rows int64
+}
+
+// Tables counts the rows of all tables of the database at url, sorted by name.
+func Tables(ctx context.Context, url string) (all []Table, err error) {
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "SET statement_timeout = 0"); err != nil { // a large table takes long to count
+		return nil, err
+	}
+	rows, _ := conn.Query(ctx, `SELECT format('%I.%I', schemaname, tablename) FROM pg_tables
+		WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1`)
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		t := Table{Name: strings.TrimPrefix(name, "public.")}
+		if err := conn.QueryRow(ctx, "SELECT count(*) FROM "+name).Scan(&t.Rows); err != nil { // the name is quoted by Postgres
+			return nil, err
+		}
+		all = append(all, t)
+	}
+	return all, nil
+}

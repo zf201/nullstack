@@ -18,7 +18,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # The word is as long as customers, so nothing is aligned or broken differently.
-go run ./cmd/dev make module merchants --fields "name:string email:email status:lead|active|former notes:text?" >/dev/null
+go run ./cmd/dev make module merchants --owner everyone --fields "name:string email:email status:lead|active|former notes:text?" >/dev/null
 
 collect() { # <name of the module> <type>
   mkdir -p "$work/$1"

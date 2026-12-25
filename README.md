@@ -19,13 +19,13 @@ null dev
 The last one prints, shortened:
 
 ```text
-✓ Database         shop on 127.0.0.1:23594                          0.0 s
-✓ Migrations       4 of the app, 8 of the job queue                 0.5 s
-✓ Sample data      12 rows added to shop on 127.0.0.1:23594
+✓ Database         shop on 127.0.0.1:23592                          0.0 s
+✓ Migrations       5 of the app, 8 of the job queue                 0.5 s
+✓ Sample data      13 rows added to shop on 127.0.0.1:23592
 ✓ API              built                                            1.3 s
 ✓ Web              ready                                            1.3 s
 
-➜ Open   http://127.0.0.1:5173
+➜ Open   http://127.0.0.1:23595
 ```
 
 If your shell does not find `null`, see [Getting started](docs/getting-started.md#install-null).
@@ -42,7 +42,7 @@ If your shell does not find `null`, see [Getting started](docs/getting-started.m
 ## Read more
 
 - [Getting started](docs/getting-started.md): from nothing to your first change
-- [All pages](docs/README.md): structure, commands, settings, types, jobs, cache, logs, security
+- [All pages](docs/README.md): structure, commands, settings, types, sign-in, jobs, cache, logs, security
 - [llms.txt](llms.txt): the same for coding agents
 
-**Status:** early. Sign-in and deployment are coming; until then nobody can sign in outside development.
+**Status:** early. Deployment is coming.

@@ -1,6 +1,6 @@
+import { hasUnsaved } from "../lib/leave";
 import { isSignedOut, messageFor } from "../lib/problem";
 import { texts } from "../lib/texts";
-import { EmptyState } from "../ui/EmptyState";
 import { Notice } from "../ui/Notice";
 
 type LoadErrorProps = { what: string; error: unknown; isLoading: boolean; onTryAgain: () => void };
@@ -12,10 +12,10 @@ type LoadErrorProps = { what: string; error: unknown; isLoading: boolean; onTryA
  * if (query.isError) return <LoadError what="The report" error={query.error} isLoading={query.isFetching} onTryAgain={() => void query.refetch()} />;
  */
 export function LoadError({ what, error, isLoading, onTryAgain }: LoadErrorProps) {
-  if (isSignedOut(error)) return <EmptyState title={messageFor(error)} />;
+  if (isSignedOut(error) && !hasUnsaved()) return null; // the sign-in is about to take its place
   return (
     <Notice tone="danger" title={texts.couldNotLoad(what)} action={{ label: texts.tryAgain, icon: "rotate-cw", busy: isLoading, onClick: onTryAgain }}>
-      {messageFor(error)}
+      {isSignedOut(error) ? texts.problem.signedOutHere : messageFor(error)}
     </Notice>
   );
 }

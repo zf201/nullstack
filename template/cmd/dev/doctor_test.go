@@ -68,8 +68,9 @@ func newHealthy(t *testing.T) healthy {
 func newHealthyWith(t *testing.T, database string) healthy {
 	t.Helper()
 	h := healthy{root: t.TempDir(), bin: t.TempDir(), database: database}
-	h.env = "ENV=development\nDATABASE_URL=" + h.database + "\nBASE_URL=http://127.0.0.1:8080\nMAIL_FROM=app@example.com\nSMTP_URL=\n" +
-		"PORT=" + freePort(t) + "\nWEB_PORT=" + freePort(t) + "\n"
+	web := freePort(t)
+	h.env = "ENV=development\nDATABASE_URL=" + h.database + "\nBASE_URL=http://127.0.0.1:" + web + "\nAPP_KEY=" + testKey + "\nMAIL_FROM=app@example.com\nSMTP_URL=\n" +
+		"PORT=" + freePort(t) + "\nWEB_PORT=" + web + "\n"
 	const lock = `{"packages": {"": {"name": "web"}, "node_modules/a": {"version": "1.0.0", "integrity": "x"}%s}}`
 	for name, content := range map[string]string{
 		"go.mod":                              "module example.com/shop\n\ngo 1.27.5\n\nrequire example.com/lib v1.2.3\n\nrequire example.com/other v1.0.0 // indirect\n",
@@ -92,7 +93,7 @@ func newHealthyWith(t *testing.T, database string) healthy {
 		program(t, h.bin, name, script)
 	}
 	t.Setenv("PATH", h.bin)
-	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "MAIL_FROM", "SMTP_URL", "PORT", "WEB_PORT", "CACHE_URL", "ALLOWED_ORIGINS", "LOG_FILE", "DOCKER_HOST"} {
+	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "APP_KEY", "MAIL_FROM", "SMTP_URL", "PORT", "WEB_PORT", "CACHE_URL", "ALLOWED_ORIGINS", "LOG_FILE", "DOCKER_HOST"} {
 		t.Setenv(name, "")
 		os.Unsetenv(name) // restored after the test by Setenv
 	}
@@ -139,6 +140,14 @@ func waitLess(t *testing.T) {
 	databaseWait = 500 * time.Millisecond
 }
 
+// ahead makes a database with a migration that no file has.
+func ahead(t *testing.T) (url string) {
+	t.Helper()
+	pool := testkit.Database(t)
+	testkit.Exec(t, pool, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true)")
+	return pool.Config().ConnString()
+}
+
 func TestDoctorSaysHowToRepair(t *testing.T) {
 	const secret = "s3cret"
 	database := testkit.Database(t).Config().ConnString() // one for all, which none changes
@@ -150,6 +159,8 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 	}{
 		"wrong Node": {func(t *testing.T, h healthy) { program(t, h.bin, "node", "echo v23.1.0") },
 			"✗ Node.js ", []string{"23.1.0", "^24.15.0", "fix: https://nodejs.org"}, 1},
+		"Node between two lines": {func(t *testing.T, h healthy) { program(t, h.bin, "node", "echo v25.4.0") },
+			"! Node.js ", []string{"25.4.0", "^24.15.0", "fix: https://nodejs.org"}, 0},
 		"no Node": {func(t *testing.T, h healthy) { os.Remove(filepath.Join(h.bin, "node")) },
 			"✗ Node.js ", []string{"not installed", "fix: https://nodejs.org"}, 1},
 		"broken Node": {func(t *testing.T, h healthy) { program(t, h.bin, "node", "echo 'libuv is missing' >&2; exit 1") },
@@ -179,9 +190,9 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		}, "✗ Docker ", []string{"no Compose", "fix: https://docs.docker.com"}, 1},
 
 		"no .env": {func(t *testing.T, h healthy) { h.remove(t, ".env") },
-			"! .env ", []string{"missing", "fix: install -m 600 .env.example .env"}, 0},
+			"! .env ", []string{"missing", "fix: null db up"}, 0},
 		"broken .env": {func(t *testing.T, h healthy) { write(t, h.root, ".env", h.env+"s3cret\n") },
-			"✗ .env ", []string{"line 8 is not NAME=value", "fix: correct .env; .env.example explains each setting\n"}, 1},
+			"✗ .env ", []string{"line 9 is not NAME=value", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"broken .env is one problem": {func(t *testing.T, h healthy) { write(t, h.root, ".env", h.env+"s3cret\n") },
 			"– database ", []string{"because the settings are not right"}, 1},
 		"no DATABASE_URL": {func(t *testing.T, h healthy) { h.setting(t, "DATABASE_URL", "") },
@@ -191,11 +202,9 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		"line that is no setting": {func(t *testing.T, h healthy) {
 			write(t, h.root, ".env", h.env+"s3cret\n")
 			t.Setenv("NAME", "x")
-		}, "✗ .env ", []string{"line 8 is not NAME=value", "fix: correct .env; .env.example explains each setting\n"}, 1},
-		"wrong setting that names another": {func(t *testing.T, h healthy) {
-			h.setting(t, "BASE_URL", "https://app.example.com")
-			t.Setenv("ENV", "development")
-		}, "✗ .env ", []string{"BASE_URL must be on this computer", "fix: correct .env; .env.example explains each setting\n"}, 1},
+		}, "✗ .env ", []string{"line 9 is not NAME=value", "fix: correct .env; .env.example explains each setting\n"}, 1},
+		"no APP_KEY": {func(t *testing.T, h healthy) { h.setting(t, "APP_KEY", "") },
+			"✗ .env ", []string{"APP_KEY is required", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"wrong settings of both": {func(t *testing.T, h healthy) {
 			t.Setenv("ENV", "s3cret")
 			h.setting(t, "MAIL_FROM", "s3cret")
@@ -206,6 +215,10 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 			h.remove(t, ".env")
 			t.Setenv("ENV", "test")
 		}, "✗ .env ", []string{"DATABASE_URL is required", "fix: set what is missing in the environment\n"}, 1},
+		"example without a key": {func(t *testing.T, h healthy) {
+			h.remove(t, ".env")
+			write(t, h.root, ".env.example", strings.Replace(h.env, testKey, "", 1))
+		}, "! .env ", []string{"missing", "fix: null db up"}, 0},
 		"wrong example": {func(t *testing.T, h healthy) {
 			h.remove(t, ".env")
 			write(t, h.root, ".env.example", strings.Replace(h.env, "ENV=development", "ENV=s3cret", 1))
@@ -216,7 +229,7 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		"wrong login of the example": {func(t *testing.T, h healthy) {
 			h.remove(t, ".env")
 			write(t, h.root, ".env.example", regexp.MustCompile(`//[^@]*@127`).ReplaceAllString(h.env, "//nobody:s3cret@127"))
-		}, "✗ database ", []string{"nobody", "fix: copy .env.example to .env, and change DATABASE_URL there\n"}, 1},
+		}, "✗ database ", []string{"nobody", "fix: run null db up, which makes .env, and change DATABASE_URL there\n"}, 1},
 		"wrong port of the environment": {func(t *testing.T, h healthy) { t.Setenv("WEB_PORT", "s3cret") },
 			"✗ WEB_PORT ", []string{"fix: unset WEB_PORT\n"}, 1},
 		"port of the environment is also PORT": {func(t *testing.T, h healthy) {
@@ -230,6 +243,10 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		}, "✗ .env ", []string{"ENV must be", "\n                   MAIL_FROM must be", "CACHE_URL", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"settings of the environment": {func(t *testing.T, h healthy) { t.Setenv("SMTP_URL", "smtp://a:s3cret@127.0.0.1:25") },
 			"✓ .env ", []string{"valid", "The environment wins over .env for SMTP_URL"}, 0},
+		"BASE_URL of another project": {func(t *testing.T, h healthy) { h.setting(t, "BASE_URL", "http://localhost:18460") },
+			"✗ WEB_PORT ", []string{"BASE_URL has port 18460", "links in mails", "fix: change BASE_URL in .env\n"}, 1},
+		"BASE_URL elsewhere": {func(t *testing.T, h healthy) { h.setting(t, "BASE_URL", "http://shop.localhost") },
+			"✓ WEB_PORT ", nil, 0},
 		"another DATABASE_URL": {func(t *testing.T, h healthy) { t.Setenv("DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/blog") },
 			"✗ database ", []string{"blog on 127.0.0.1:1 in the environment", "fix: unset DATABASE_URL"}, 1},
 
@@ -275,6 +292,8 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		}, "✗ database ", []string{"it refuses: ", "nobody", "fix: change DATABASE_URL in .env\n"}, 1},
 		"pending migrations": {func(t *testing.T, h healthy) { h.setting(t, "DATABASE_URL", testkit.EmptyDatabase(t)) },
 			"! migrations ", []string{"pending: 00001_base.sql, ", " more", "fix: null db migrate"}, 0},
+		"database ahead of the branch": {func(t *testing.T, h healthy) { h.setting(t, "DATABASE_URL", ahead(t)) },
+			"! migrations ", []string{"the local database has number 99999, which this branch does not", "fix: to keep your data, go back"}, 0},
 
 		"wrong port": {func(t *testing.T, h healthy) { h.setting(t, "WEB_PORT", "s3cret") },
 			"✗ WEB_PORT ", []string{"number from 1 to 65535", "fix: change WEB_PORT in .env\n"}, 1},
@@ -373,14 +392,6 @@ func silent(t *testing.T) string {
 	}
 	t.Cleanup(func() { l.Close() })
 	return l.Addr().String()
-}
-
-func TestMajorVersion(t *testing.T) {
-	for version, want := range map[string]int{"13.23": 13, "19beta1": 19, "9.6.24": 9, "": 0, "devel": 0} {
-		if got := major(version); got != want {
-			t.Errorf("major(%q) = %d, want %d", version, got, want)
-		}
-	}
 }
 
 // findingOf returns the finding that starts with this, with its other lines.

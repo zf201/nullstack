@@ -5,7 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -16,15 +16,20 @@ import (
 	"example.com/app/internal/platform/testkit"
 )
 
+// testKey is an APP_KEY.
+const testKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
 // setEnv gives valid settings, so that no .env is read or made.
 func setEnv(t *testing.T, name, value string) {
 	t.Helper()
 	for k, v := range map[string]string{
 		"ENV":          "test",
 		"DATABASE_URL": "postgres://app:s3cret@127.0.0.1:1/app?sslmode=disable",
-		"BASE_URL":     "http://127.0.0.1:8080",
+		"BASE_URL":     "http://app.localhost",
+		"APP_KEY":      testKey,
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "smtp://mail.example.com",
+		"BACKUP":       "off",
 	} {
 		t.Setenv(k, v)
 	}
@@ -153,6 +158,16 @@ func TestTakenDatabasePortIsNamed(t *testing.T) {
 }
 
 // The port, the names and the password stand in three files.
+func TestStoppedDockerIsNamed(t *testing.T) {
+	bin := t.TempDir()
+	program(t, bin, "docker", "echo 'failed to connect to the docker API at unix:///x.sock' >&2; exit 1")
+	t.Setenv("PATH", bin)
+	err := startDatabase(t.Context(), io.Discard, "postgres://a:b@127.0.0.1:1/a?sslmode=disable")
+	if err == nil || !strings.Contains(err.Error(), "failed to connect to the docker API") || !strings.HasSuffix(err.Error(), "\nDocker does not answer. To start it: "+startDocker(errNoAnswer)) {
+		t.Errorf("error = %v, want what Docker says and how to start it", err)
+	}
+}
+
 func TestDatabaseIsTheSameEverywhere(t *testing.T) {
 	t.Setenv("TEST_DATABASE_URL", "")
 	example, err := config.ReadDotEnv("../../.env.example")
@@ -236,41 +251,18 @@ func TestDotEnvIsMadeFromTheExample(t *testing.T) {
 	setEnv(t, "ENV", "")
 	os.Unsetenv("ENV") // restored after the test by setEnv
 	root := t.TempDir()
-	write(t, root, ".env.example", "ENV=production\n")
+	write(t, root, ".env.example", "ENV=production\nAPP_KEY=\nMAIL_FROM=\n")
 	t.Setenv("BASE_URL", "https://app.example.com")
 	_, stdout, _ := runIn(t, root, "db", "reset", "--yes")
-	if got := read(t, root, ".env"); got != "ENV=production\n" || !strings.Contains(stdout, ".env.example") {
-		t.Errorf(".env = %q after %q, want the example and a word about it", got, stdout)
+	made := regexp.MustCompile(`^ENV=production\nAPP_KEY=[A-Za-z0-9+/]{43}=\nMAIL_FROM=\n$`)
+	if got := read(t, root, ".env"); !made.MatchString(got) || !strings.Contains(stdout, ".env.example") {
+		t.Errorf(".env = %q after %q, want the example with a key, and a word about it", got, stdout)
 	}
 
 	write(t, root, ".env", "ENV=production\nMINE=1\n")
 	_, stdout, _ = runIn(t, root, "db", "reset", "--yes")
 	if got := read(t, root, ".env"); !strings.Contains(got, "MINE") || strings.Contains(stdout, ".env") {
 		t.Errorf(".env = %q after %q, want it left alone", got, stdout)
-	}
-}
-
-func TestShellGoesOnlyToTheCheckedDatabase(t *testing.T) {
-	inherited := []string{
-		"PATH=/bin", "PGHOSTADDR=10.0.0.5", "PGSERVICE=other", "PGSERVICEFILE=/x", "PGOPTIONS=-c x=y",
-		"PGHOST=db.example.com", "PGDATABASE=othershop", "PGSSLMODE=require", "PSQL_PAGER=less",
-	}
-	local := db.Local{Host: "127.0.0.1", Port: "5432", User: "ana", Password: "s3cret", Name: "shop", SSLMode: "disable"}
-	got := shellEnvironment(inherited, local)
-	slices.Sort(got)
-	want := []string{
-		"PATH=/bin", "PGDATABASE=shop", "PGHOST=127.0.0.1", "PGPASSWORD=s3cret", "PGPORT=5432",
-		"PGSSLMODE=disable", "PGUSER=ana", "PSQL_PAGER=less",
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("environment = %q, want %q", got, want)
-	}
-
-	local.SSLMode, local.Password = "", ""
-	for _, entry := range shellEnvironment(inherited, local) {
-		if strings.HasPrefix(entry, "PGSSLMODE") || strings.HasPrefix(entry, "PGPASSWORD") {
-			t.Errorf("environment has %q, want nothing for what is not set", entry)
-		}
 	}
 }
 

@@ -83,7 +83,7 @@ func small() fstest.MapFS {
 		"go.mod":              {Data: []byte("module example.com/app\n\ngo 1.26.0\n")},
 		"cmd/dev/main.go":     {Data: []byte("package main\n")},
 		"compose.yaml":        {Data: []byte("name: \"nullstack-nullapp\"\n# \"nullapp-password\" \"127.0.0.1:55432:5432\" \"127.0.0.1:55379:6379\"\n")},
-		".env.example":        {Data: []byte("DATABASE_URL=postgres://nullapp:nullapp-password@127.0.0.1:55432/nullapp\n")},
+		".env.example":        {Data: []byte("ENV=development\nPORT=8080\nBASE_URL=http://127.0.0.1:5173\nWEB_PORT=5173\nDATABASE_URL=postgres://nullapp:nullapp-password@127.0.0.1:55432/nullapp\nAPP_KEY=\n")},
 		".gitignore":          {Data: []byte(".env\n")},
 		"web/package.json":    {Data: []byte(`{"engines": {"node": ">=1.0.0"}}`)},
 		"web/dist/.gitkeep":   {},
@@ -148,17 +148,21 @@ func onlyEntry(t *testing.T, folder string, want ...string) {
 
 // leftover matches what belongs to the template alone, also in the forms that
 // Create does not know, such as NULL_APP or a port without its host.
-var leftover = regexp.MustCompile(`(?i)null[^a-z0-9]?app|example\.com/app\b|\b(55432|55379)\b|nullstack`)
+var leftover = regexp.MustCompile(`(?i)null[^a-z0-9]?app|example\.com/app\b|\b(55432|55379)\b|PORT=(8080|5173)|BASE_URL=.*:5173|nullstack`)
 
 // Where the word nullstack is right in a project.
 var ofNullstack = map[string][]string{
-	"compose.yaml":             {`name: "nullstack-demo-shop-`},
-	"cmd/dev/packages.go":      {`"User-Agent", "nullstack"`},
-	"cmd/dev/packages_test.go": {`User-Agent`},
-	"README.md":                {`github.com/zf201/nullstack/`},
-	"cmd/dev/about.go":         {`"` + versionFile + `"`, `json:"nullstack"`, `row("nullstack", `},
-	"cmd/dev/main.go":          {`"nullstack "+strings.TrimPrefix(madeFrom()`},
-	"cmd/dev/about_test.go":    {`"` + versionFile + `"`, `"nullstack"`},
+	"compose.yaml":                          {`name: "nullstack-demo-shop-`},
+	"cmd/dev/backup.go":                     {`projectID = "nullstack-demo-shop-`},
+	"cmd/app/users_test.go":                 {`"nullstack-demo-shop-`},
+	"internal/modules/users/http.go":        {`return "nullstack-demo-shop-`},
+	"internal/modules/users/signin_test.go": {`"nullstack-demo-shop-`},
+	"cmd/dev/packages.go":                   {`"User-Agent", "nullstack"`},
+	"cmd/dev/packages_test.go":              {`User-Agent`},
+	"README.md":                             {`github.com/zf201/nullstack/`},
+	"cmd/dev/about.go":                      {`"` + versionFile + `"`, `json:"nullstack"`, `row("nullstack", `},
+	"cmd/dev/main.go":                       {`"nullstack "+strings.TrimPrefix(madeFrom()`},
+	"cmd/dev/about_test.go":                 {`"` + versionFile + `"`, `"nullstack"`},
 }
 
 func TestNothingOfTheTemplateIsLeft(t *testing.T) {
@@ -194,11 +198,13 @@ func TestCreateRenames(t *testing.T) {
 	own := identityOf(t, dir)
 	address := fmt.Sprintf("postgres://demo_shop:%s@127.0.0.1:%s/demo_shop?sslmode=disable", own.password, own.postgres)
 	for file, wants := range map[string][]string{
-		"go.mod":                                {"module github.com/ana/demo-shop\n"},
-		"tools/go.mod":                          {"module github.com/ana/demo-shop/tools\n"},
-		"cmd/app/app.go":                        {`"github.com/ana/demo-shop/internal/platform/config"`},
-		".golangci.yml":                         {`"github.com/ana/demo-shop/internal/modules"`, `"github.com/ana/demo-shop/"`},
-		".env.example":                          {"DATABASE_URL=" + address + "\n", "MAIL_FROM=Demo Shop <", "redis://127.0.0.1:" + own.redis},
+		"go.mod":         {"module github.com/ana/demo-shop\n"},
+		"tools/go.mod":   {"module github.com/ana/demo-shop/tools\n"},
+		"cmd/app/app.go": {`"github.com/ana/demo-shop/internal/platform/config"`},
+		".golangci.yml":  {`"github.com/ana/demo-shop/internal/modules"`, `"github.com/ana/demo-shop/"`},
+		".env.example": {"DATABASE_URL=" + address + "\n", "MAIL_FROM=Demo Shop <", "redis://127.0.0.1:" + own.redis,
+			"\nPORT=" + own.api + "\n", "\nWEB_PORT=" + own.web + "\n", "\nBASE_URL=http://127.0.0.1:" + own.web + "\n"},
+		"internal/modules/users/http.go":        {`"` + own.compose + `_"`},
 		"compose.yaml":                          {`POSTGRES_USER: "demo_shop"`, `POSTGRES_DB: "demo_shop"`, `POSTGRES_PASSWORD: "` + own.password + `"`},
 		"web/index.html":                        {"<title>Demo Shop</title>"},
 		versionFile:                             {"v1.2.3\n"},
@@ -211,8 +217,9 @@ func TestCreateRenames(t *testing.T) {
 			}
 		}
 	}
-	if got := read(t, dir, ".env"); got != read(t, dir, ".env.example") {
-		t.Errorf(".env = %q, want a copy of .env.example", got)
+	key := regexp.MustCompile(`(?m)^APP_KEY=[A-Za-z0-9+/]{43}=$`)
+	if got := read(t, dir, ".env"); !key.MatchString(got) || key.ReplaceAllString(got, "APP_KEY=") != read(t, dir, ".env.example") {
+		t.Errorf(".env = %q, want a copy of .env.example with a key", got)
 	}
 	info, err := os.Stat(filepath.Join(dir, ".env"))
 	if err != nil || info.Mode().Perm() != 0o600 {
@@ -220,8 +227,8 @@ func TestCreateRenames(t *testing.T) {
 	}
 }
 
-// ownIdentity is what keeps a project's database apart from all others.
-type ownIdentity struct{ compose, password, postgres, redis string }
+// ownIdentity is what keeps a project apart from all others.
+type ownIdentity struct{ compose, password, postgres, redis, api, web string }
 
 func identityOf(t *testing.T, dir string) ownIdentity {
 	t.Helper()
@@ -233,11 +240,14 @@ func identityOf(t *testing.T, dir string) ownIdentity {
 		}
 		return found[1]
 	}
+	env := read(t, dir, ".env")
 	return ownIdentity{
 		compose:  one(compose, `(?m)^name: "(\S+)"$`),
-		password: one(read(t, dir, ".env"), `(?m)^DATABASE_URL=postgres://\w+:(\w+)@`),
+		password: one(env, `(?m)^DATABASE_URL=postgres://\w+:(\w+)@`),
 		postgres: one(compose, `"127\.0\.0\.1:(\d+):5432"`),
 		redis:    one(compose, `"127\.0\.0\.1:(\d+):6379"`),
+		api:      one(env, `(?m)^PORT=(\d+)$`),
+		web:      one(env, `(?m)^WEB_PORT=(\d+)$`),
 	}
 }
 
@@ -253,7 +263,7 @@ func TestProjectsOfTheSameNameAreSeparate(t *testing.T) {
 		if len(own.password) < 20 {
 			t.Errorf("password = %q, want a random one", own.password)
 		}
-		for _, value := range []string{own.compose, own.password, own.postgres, own.redis} {
+		for _, value := range []string{own.compose, own.password, own.postgres, own.redis, own.api, own.web} {
 			if seen[value] {
 				t.Errorf("both projects have %s", value)
 			}
@@ -331,7 +341,7 @@ func TestBadNames(t *testing.T) {
 		"-x":                    "lower-case",
 		"shop-":                 "lower-case",
 		"ab":                    "3 to 40",
-		"1shop":                 "lower-case",
+		"1shop":                 "Start with a letter",
 		"shop_one":              "lower-case",
 		"shop--one":             "lower-case", // see testPrefix
 		strings.Repeat("a", 41): "3 to 40",
@@ -416,36 +426,38 @@ func TestPorts(t *testing.T) {
 	seen := map[int]bool{}
 	for i := range 2000 {
 		name := fmt.Sprintf("shop-%d", i)
-		postgres, redis, err := ports(name, always)
+		got, err := ports(name, always)
 		if err != nil {
 			t.Fatal(err)
 		}
-		again, _, _ := ports(name, always)
-		if postgres != again {
-			t.Fatalf("%s gets port %d and then %d", name, postgres, again)
+		if again, _ := ports(name, always); got != again {
+			t.Fatalf("%s gets ports %d and then %d", name, got, again)
 		}
-		for _, port := range []int{postgres, redis} {
-			if port < 10000 || port >= 32768 || slices.Contains(commonPorts, port) {
+		own := map[int]bool{}
+		for _, port := range got {
+			// Browsers refuse some ports, all of them below 10081.
+			if port < 10081 || port >= 32768 || slices.Contains(commonPorts, port) {
 				t.Errorf("%s gets port %d", name, port)
 			}
+			own[port] = true
 		}
-		if postgres == redis {
-			t.Errorf("%s gets port %d twice", name, redis)
+		if len(own) != len(got) {
+			t.Errorf("%s gets a port twice: %d", name, got)
 		}
-		seen[postgres] = true
+		seen[got[0]] = true
 	}
 	if len(seen) < 1200 {
-		t.Errorf("2000 names share %d ports", len(seen))
+		t.Errorf("2000 names share %d groups of ports", len(seen))
 	}
 
-	first, second, _ := ports("shop", always)
-	for _, taken := range []int{first, second} {
-		postgres, redis, err := ports("shop", func(port int) bool { return port != taken })
-		if err != nil || postgres == taken || redis == taken || postgres >= 32768 {
-			t.Errorf("with %d taken, the ports are %d and %d, %v", taken, postgres, redis, err)
+	first, _ := ports("shop", always)
+	for _, taken := range first {
+		got, err := ports("shop", func(port int) bool { return port != taken })
+		if err != nil || slices.Contains(got[:], taken) || slices.Max(got[:]) >= 32768 {
+			t.Errorf("with %d taken, the ports are %d, %v", taken, got, err)
 		}
 	}
-	if _, _, err := ports("shop", func(int) bool { return false }); err == nil {
+	if _, err := ports("shop", func(int) bool { return false }); err == nil {
 		t.Error("no error although every port is taken")
 	}
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	appdb "example.com/app/db"
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/db"
 )
@@ -31,10 +32,19 @@ type settingsFacts struct {
 
 func findSettings() settingsFacts {
 	s := settingsFacts{file: ".env"}
-	if needsDotEnv() {
+	example := needsDotEnv()
+	if example {
 		s.file = ".env.example"
 	}
 	s.getenv, s.err = config.Environment(s.file)
+	if getenv := s.getenv; example && s.err == nil {
+		s.getenv = func(name string) string {
+			if value := getenv(name); value != "" || name != "APP_KEY" {
+				return value
+			}
+			return strings.TrimPrefix(string(withAppKey([]byte("APP_KEY="))), "APP_KEY=") // as in the new .env
+		}
+	}
 	return s
 }
 
@@ -49,7 +59,7 @@ func (s settingsFacts) change(name string) string {
 	case exported || !isFile(s.file):
 		return "change " + name + " in the environment"
 	case s.file != ".env":
-		return "copy " + s.file + " to .env, and change " + name + " there"
+		return "run null db up, which makes .env, and change " + name + " there"
 	}
 	return "change " + name + " in .env"
 }
@@ -64,7 +74,8 @@ func settingNames() ([]string, error) {
 type databaseFacts struct {
 	name    string // with its server, without the user
 	version string
-	pending []string // migrations
+	pending []string  // migrations
+	changed []finding // what else is to say of them
 
 	problem  string // why the rest is not known
 	fix      string
@@ -101,7 +112,10 @@ func findDatabase(ctx context.Context, s settingsFacts) (d databaseFacts) {
 	defer cancel()
 	d.name = db.Describe(address)
 	if d.version, err = db.ServerVersion(limited, address); err == nil {
-		d.pending, err = db.Pending(limited, address)
+		var files migrations
+		if files, err = readMigrations(appdb.Migrations); err == nil {
+			d.pending, d.changed, err = askMigrations(limited, address, files)
+		}
 	}
 	refused, answered := errors.AsType[*pgconn.PgError](err)
 	const noDatabase, startsOrStops, loginClass, again = "3D000", "57P03", "28", "try again in a moment"

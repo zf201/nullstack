@@ -1,16 +1,17 @@
 -- name: Create[[.Type]] :one
-INSERT INTO [[.Table]] ([[join .Columns ", "]])
-VALUES (@[[join .Columns ", @"]])
+INSERT INTO [[.Table]] ([[join .Inserted ", "]])
+VALUES (@[[join .Inserted ", @"]])
 RETURNING *;
 
 -- name: Get[[.Type]] :one
-SELECT * FROM [[.Table]] WHERE id = @id;
+SELECT * FROM [[.Table]] WHERE id = @id[[if .OfUser]] AND user_id = @user_id[[end]];
 
 -- name: List[[.Types]] :many
 -- Without a position the list starts at the newest [[.One]]. An "IS NULL OR"
 -- would say the same, but then Postgres reads every newer row to reach a page.
 SELECT * FROM [[.Table]]
-WHERE [[$many := gt (len .Searched) 1]][[if $many]]([[end]][[range $i, $f := .Searched]][[if $i]] OR [[end]][[$f.Column]] ILIKE @pattern[[end]][[if $many]])[[end]]
+WHERE [[if .OfUser]]user_id = @user_id
+  AND [[end]][[$many := gt (len .Searched) 1]][[if $many]]([[end]][[range $i, $f := .Searched]][[if $i]] OR [[end]][[$f.Column]] ILIKE @pattern[[end]][[if $many]])[[end]]
 [[- range .ChoiceFields]]
   AND (@[[.Column]]::text = '' OR [[.Column]] = @[[.Column]])
 [[- end]]
@@ -27,8 +28,8 @@ LIMIT @max_rows;
 -- No row means that there is no such [[.One]], or no longer with this version.
 UPDATE [[.Table]]
 SET [[range .Columns]][[.]] = @[[.]], [[end]]version = version + 1
-WHERE id = @id AND version = @version
+WHERE id = @id[[if .OfUser]] AND user_id = @user_id[[end]] AND version = @version
 RETURNING *;
 
 -- name: Delete[[.Type]] :one
-DELETE FROM [[.Table]] WHERE id = @id RETURNING id;
+DELETE FROM [[.Table]] WHERE id = @id[[if .OfUser]] AND user_id = @user_id[[end]] RETURNING id;

@@ -26,8 +26,17 @@ import (
 //go:embed module
 var moduleTemplates embed.FS
 
-const moduleExample = `null make module projects --belongs-to customers \
+const moduleExample = `null make module projects --owner everyone --belongs-to customers \
     --fields "title:string status:open|done due:date? total:money"`
+
+// ownerChoices is the answer without --owner. Anyone can sign up, so a guess here would
+// show somebody's data to the world, or hide it from their colleagues.
+const ownerChoices = `say who may see and change %s, with --owner:
+  user       only the user who made one; for everybody else it does not exist
+  everyone   everybody who signs in, and anyone can sign up
+so run one of these:
+  %s --owner user
+  %[2]s --owner everyone`
 
 // module is what the templates know. A name is there in each spelling: order lines
 // are the table order_lines, the package orderlines and the type OrderLine.
@@ -40,6 +49,8 @@ type module struct {
 	Fields               []field
 	Label                field // what a record is called in lists: the first string
 	Parent               *parent
+	OfUser               bool // each record belongs to the user who made it
+	Icon                 string
 }
 
 // makeModule writes a module through every layer. It tries everything in a copy of
@@ -50,8 +61,10 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 	fields := flags.String("fields", "", "")
 	singular := flags.String("singular", "", "")
 	belongsTo := flags.String("belongs-to", "", "")
+	owner := flags.String("owner", "", "")
+	icon := flags.String("icon", "package", "")
 	dryRun := flags.Bool("dry-run", false, "")
-	name := ""
+	name, all := "", args
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		name, args = args[0], args[1:]
 	}
@@ -77,8 +90,23 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 			return fmt.Errorf("--belongs-to makes the fields %s and %s itself: leave them out of --fields", m.Parent.JSON, m.Parent.NameJSON)
 		}
 	}
-	if len(m.Columns()) < 2 {
-		return errors.New("give the module at least two fields")
+	switch *owner {
+	case "":
+		return fmt.Errorf(ownerChoices, m.Plural, "null make module "+quoted(all))
+	case "user", "everyone":
+		m.OfUser = *owner == "user"
+	default:
+		return fmt.Errorf("--owner %q does not work: it is user or everyone", *owner)
+	}
+	if m.OfUser && slices.Contains(m.Columns(), "user_id") {
+		return errors.New("--owner user makes the column user_id itself: leave it out of --fields")
+	}
+	if m.Parent != nil && m.Parent.OfUser && !m.OfUser {
+		return fmt.Errorf("each of the %s belongs to a user, so what belongs to one does too, or everybody would see whose it is: use --owner user", m.Parent.Plural)
+	}
+	m.Icon = *icon
+	if err := checkIcon(m.Icon); err != nil {
+		return err
 	}
 	files := m.files()
 	for _, p := range m.newPaths(files) {
@@ -125,8 +153,29 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 	if isFile(seedFile) {
 		fmt.Fprintf(t.out, "Its samples are at the end of %s: make them yours, and add them with: %s\n", seedFile, paint(t.out, cyan, "null db seed"))
 	}
+	if m.Parent != nil && !m.isLinked(edits) {
+		fmt.Fprintf(t.out, "The page of %s has no usual list of details, so link to /%s?%s=… there yourself.\n",
+			article(m.Parent.One)+" "+m.Parent.One, m.Path, m.Parent.JSON)
+	}
+	if m.OfUser {
+		fmt.Fprintf(t.out, "Who deletes their account also deletes their %s: say so in web/src/lib/texts.ts.\n", m.Plural)
+	}
+	if m.OfUser && m.Parent != nil && !m.Parent.OfUser {
+		fmt.Fprintf(t.out, "All users share the %s. Whoever tries to delete one that has %s learns that it has some,\nbut not whose.\n", m.Parent.Plural, m.Plural)
+	}
 	fmt.Fprintf(t.out, "Next: null check, and look at /%s while null dev runs. Then write its rules, in\n%s, each with a test.\n", m.Path, files[0].path)
 	return nil
+}
+
+// quoted are the arguments as somebody types them.
+func quoted(args []string) string {
+	typed := slices.Clone(args)
+	for i, arg := range typed {
+		if strings.ContainsAny(arg, " |?*") {
+			typed[i] = `"` + arg + `"`
+		}
+	}
+	return strings.Join(typed, " ")
 }
 
 var moduleName = regexp.MustCompile(`^[a-z][a-z0-9]*([_-][a-z0-9]+)*$`)
@@ -234,6 +283,23 @@ func pluralOf(word string) string {
 		return one + "ies"
 	}
 	return word + "s"
+}
+
+const iconFile = "web/src/ui/icons.tsx"
+
+func checkIcon(name string) error {
+	code, err := os.ReadFile(iconFile)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, found := range regexp.MustCompile(`(?m)^  "?([a-z][a-z0-9-]*)"?: `).FindAllSubmatch(code, -1) {
+		names = append(names, string(found[1]))
+	}
+	if !slices.Contains(names, name) {
+		return fmt.Errorf("there is no icon %q in %s, whose first lines say how to add one. Choose with --icon among: %s", name, iconFile, strings.Join(names, ", "))
+	}
+	return nil
 }
 
 // article is right for most words.
@@ -563,6 +629,17 @@ func (m *module) Columns() (columns []string) {
 	return columns
 }
 
+// Inserted are the columns of a new record that have no default.
+func (m *module) Inserted() []string {
+	if m.OfUser {
+		return append([]string{"user_id"}, m.Columns()...)
+	}
+	return m.Columns()
+}
+
+// IsSingle says that sqlc takes the one value of a new record as it is, not in a struct.
+func (m *module) IsSingle() bool { return len(m.Inserted()) == 1 }
+
 // Gos are Columns in Go.
 func (m *module) Gos() (names []string) {
 	if m.Parent != nil {
@@ -612,6 +689,9 @@ func (m *module) RequiredColumns() (columns []string) {
 	for _, f := range only(m.Fields, field.IsRequired) {
 		columns = append(columns, f.Column)
 	}
+	if m.OfUser {
+		columns = append(columns, "user_id")
+	}
 	return columns
 }
 
@@ -623,6 +703,11 @@ func (m *module) RequiredSQL() string {
 	for _, f := range only(m.Fields, field.IsRequired) {
 		values = append(values, f.sqlOne)
 	}
+	if m.OfUser && m.Parent != nil {
+		values = append(values, "$3")
+	} else if m.OfUser {
+		values = append(values, "$2")
+	}
 	return strings.Join(values, ", ")
 }
 
@@ -630,36 +715,47 @@ func (m *module) RequiredSQL() string {
 const maxColumns = 4
 
 // Shown are the fields in the list, after the label and the parent: every choice, and
-// others as long as there is room.
+// as long as there is room amounts, then days, then others.
 func (m *module) Shown() []field {
 	room := maxColumns - len(m.ChoiceFields())
 	if m.Parent != nil {
 		room--
 	}
-	return only(m.Fields, func(f field) bool {
-		if isChoice(f) {
-			return true
+	var chosen []string
+	choose := func(pass func(kind string) bool) {
+		for _, f := range m.Fields {
+			if room > 0 && !isChoice(f) && f.JSON != m.Label.JSON && !slices.Contains(chosen, f.JSON) && pass(strings.TrimSuffix(f.Kind, "?")) {
+				chosen = append(chosen, f.JSON)
+				room--
+			}
 		}
-		if f.JSON == m.Label.JSON || strings.HasPrefix(f.Kind, "text") {
-			return false
-		}
-		room--
-		return room >= 0
-	})
+	}
+	choose(func(kind string) bool { return kind == "money" })
+	choose(func(kind string) bool { return kind == "date" })
+	choose(func(kind string) bool { return kind != "text" })
+	return only(m.Fields, func(f field) bool { return isChoice(f) || slices.Contains(chosen, f.JSON) })
 }
 
 func (m *module) ShowsDays() bool { return uses(m.Details(), "date") }
 
 func (m *module) InList(kind string) bool { return uses(m.Shown(), kind) }
 
-// Secondary is what a phone shows below the label.
+// Secondary is what a phone shows below the label: the first amount or day of the
+// list, or else what the record belongs to, or another text.
 func (m *module) Secondary() string {
+	for _, kind := range []string{"money", "date"} {
+		for _, f := range m.Shown() {
+			if f.Kind == kind {
+				return f.Show(m.Var)
+			}
+		}
+	}
 	if m.Parent != nil {
-		return m.Parent.NameJSON
+		return m.Var + "." + m.Parent.NameJSON
 	}
 	for _, f := range m.Shown() {
 		if f.Kind == "email" || f.Kind == "string" {
-			return f.JSON
+			return m.Var + "." + f.JSON
 		}
 	}
 	return ""
@@ -720,7 +816,7 @@ func (m *module) TSSample(version int) string {
 // Pad fills up the name of a column, so that their types stand below each other.
 func (m *module) Pad(column string) string {
 	width := len("created_at")
-	for _, c := range m.Columns() {
+	for _, c := range m.Inserted() {
 		width = max(width, len(c))
 	}
 	return fmt.Sprintf("%-*s", width, column)

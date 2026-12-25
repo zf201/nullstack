@@ -96,12 +96,104 @@ const (
 	MailTimeout = 30 * time.Second
 )
 
+// Backups of the database
+const (
+	// BackupName is what the name of each backup starts with. The host of BASE_URL
+	// follows, because the app counts only its own backups.
+	BackupName = "nullapp"
+	// BackupTime is when the daily backup is made. Between 1:00 and 3:00 the clocks
+	// change on some Sundays. BackupCheckTime is when the app looks whether the last
+	// good one is older than BackupMaxAge.
+	BackupTime      = "04:00"
+	BackupCheckTime = "09:00"
+	BackupMaxAge    = 48 * time.Hour
+	// BackupTimeout is how long one attempt at a backup may take. If the app crashes
+	// during one, the next attempt also waits this long. Meanwhile pg_dump holds a
+	// database connection besides those of DatabaseConns, and one of JobWorkers.
+	BackupTimeout = time.Hour
+	// The days for which null backup rules --set tells the bucket to keep the backups
+	// in each folder.
+	BackupDailyDays  = 7
+	BackupWeeklyDays = 70
+	BackupOtherDays  = 70
+	// BackupReplacedDays is how long a bucket that keeps versions of its files has those
+	// that were replaced or deleted.
+	BackupReplacedDays = 7
+)
+
+// BackupWithoutRows are the tables whose rows are not in a backup: what is of use only
+// for a moment, or would let whoever has the backup sign in. The tables themselves are.
+// River's river_job stays with all of its rows: pg_dump cannot leave out only the
+// finished jobs, and those that still wait belong to the data.
+var BackupWithoutRows = []string{
+	"cache_entries",
+	// With these, whoever has a backup could sign in, or bring back a session that ended.
+	"sessions",
+	"sign_in_limits",
+	"sign_in_requests",
+	// Which copy of the app does what at this moment.
+	"river_leader",
+	"river_notification",
+}
+
+// S3-compatible storage
+const (
+	// StoragePartSize is how much of a file is in memory while it is uploaded. A file
+	// has at most 10,000 parts, which makes 78 GB.
+	StoragePartSize = 8 << 20 // 8 MB
+	// StorageTimeout is how long one part, or another request, may take.
+	StorageTimeout = 2 * time.Minute
+	// StorageAbortTimeout is how long an upload may take to clean up after itself when
+	// it fails, and StorageStopTimeout the same while the app stops, which has to be
+	// shorter than JobInterruptTimeout.
+	StorageAbortTimeout = 30 * time.Second
+	StorageStopTimeout  = time.Second
+)
+
 // Log file, when LOG_FILE is set. It takes at most LogFileSize * LogFiles of disk.
 const (
 	// LogFileSize is how large the file may get before a new one is started.
 	LogFileSize = 5 << 20 // 5 MB
 	// LogFiles is how many files are kept: app.log, app.log.1 and app.log.2.
 	LogFiles = 3
+)
+
+// Signing in
+const (
+	// AppName is what mails call the app. The web app has it in web/src/lib/app.ts.
+	AppName = "Nullapp"
+	// SignInCodeTTL is how long a code works, from the moment its mail is sent.
+	SignInCodeTTL = 10 * time.Minute
+	// SignInCodeAttempts is how often somebody may type a code before it is used up.
+	// Of the 32^8 codes that is so few that nobody guesses one, also not with all the
+	// codes that the limits below allow.
+	SignInCodeAttempts = 5
+	// SignInMailPeriod is the time in which only so many mails with codes are sent:
+	SignInMailPeriod = 30 * time.Minute
+	// - to one address for one person, who is known by the network or the browser,
+	SignInMailsPerPerson = 5
+	// - to one address for all networks. Whoever has many networks can use it up, so
+	// it does not count for a browser in which the address has signed in before,
+	SignInMailsPerAddress = 12
+	// - to all addresses for one network, which can be a whole office.
+	SignInMailsPerNetwork = 40
+	// - and for one site, which is up to 65536 networks of IPv6.
+	SignInMailsPerSite = 120
+	// SignInMailsPerHour is after how many mails in an hour, in the whole app, only
+	// people with an account still get one. Then nobody new can sign up, so an app in
+	// which more people ask for a code in an hour has to raise it. It has to be below
+	// what the mail server allows.
+	SignInMailsPerHour = 200
+	// SessionIdle is how long somebody stays signed in without using the app, and
+	// SessionLongest how long at most.
+	SessionIdle    = 7 * 24 * time.Hour
+	SessionLongest = 30 * 24 * time.Hour
+	// SessionTouch is how often at most the last use of a session is written down.
+	SessionTouch = 5 * time.Minute
+	// KnownBrowserAge is how long a browser is known after somebody signed in there.
+	KnownBrowserAge = 365 * 24 * time.Hour
+	// SignInCleanInterval is how often what has expired is removed.
+	SignInCleanInterval = time.Hour
 )
 
 // Lists
@@ -127,7 +219,7 @@ const (
 	HSTSMaxAge = 365 * 24 * time.Hour
 	// CORSAllowedHeaders are the request headers that sites in ALLOWED_ORIGINS may
 	// send, besides those that browsers always allow.
-	CORSAllowedHeaders = "Content-Type"
+	CORSAllowedHeaders = "Content-Type, X-User-Id"
 	// CORSMaxAge is how long browsers may remember what such a site may do.
 	CORSMaxAge = 10 * time.Minute
 )

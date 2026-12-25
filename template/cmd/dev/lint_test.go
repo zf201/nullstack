@@ -32,6 +32,12 @@ import (
 
 func Handle(http.ResponseWriter, huma.API) {}
 `,
+	"internal/platform/s3/s3.go": `package s3
+
+import "net/http"
+
+var Client = http.DefaultClient
+`,
 	"internal/platform/testkit/testkit.go": `package testkit
 
 import (

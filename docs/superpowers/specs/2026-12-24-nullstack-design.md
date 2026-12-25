@@ -335,7 +335,7 @@ Not part of the first version. A workflow for push-to-deploy, off by default. It
 Each ends with something that runs and is reviewed.
 
 1. **Skeleton.** Template with one module end to end, generated types, test kit, basic mail and jobs, the `null` command with `new`, `update`, `dev`, `check`, `gen` and `db`, CI on Postgres 13 and current.
-2. **Deploy.** The server commands of `null`, on cPanel. Daily encrypted backup to S3, migrations, rollback, restore. Tested with a failing migration and under traffic.
+2. **Deploy.** The server commands of `null`, on cPanel. Daily encrypted backup to S3, migrations, rollback, restore. Tested with a failing migration and under traffic. To do here: the app checks `X-Proxy-Secret` (section 12), because without it a neighbour on a shared server can call the app directly with any `X-Forwarded-For`, and so get around the limits of signing in; and the `.htaccess` example of docs/sign-in.md is tried on a real server.
 3. **Frontend base.** Tokens, seed components, SearchPicker, layouts, generated index, lint rules, `/dev/ui`.
 4. **Sign-in and users.** Sign-up, codes, sessions, profile, access tests, screens.
 5. **Services and example.** Files, audit log, mail templates in both languages, example feature. The example then becomes the pattern for `null make`.

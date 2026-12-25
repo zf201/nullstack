@@ -59,6 +59,10 @@ func NewAPI(mux *http.ServeMux, version string, allowedOrigins []string, auth Au
 	return a
 }
 
+// TrustOrigin lets the app's own pages call the API also when the web server in front
+// passes on another Host, and the browser is too old to say itself that they are its own.
+func (a *API) TrustOrigin(origin string) error { return a.crossSite.AddTrustedOrigin(origin) }
+
 // encode makes the JSON before Huma sends the status, so that a body that cannot
 // be encoded is a 500 and not a broken 200.
 func encode(_ huma.Context, _ string, body any) (any, error) {

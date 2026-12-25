@@ -26,6 +26,12 @@ export function confirm(question: Question): Promise<boolean> {
   return new Promise((answer) => asked.set({ ...question, id: ++lastId, answer }));
 }
 
+/** Asks whether what was typed may be lost. */
+export function confirmDiscard(): Promise<boolean> {
+  const { title, text, confirm: confirmLabel, cancel: cancelLabel } = texts.discard;
+  return confirm({ title, text, confirmLabel, cancelLabel, danger: true });
+}
+
 /** Shows the question of confirm. AppShell has it already. */
 export function Confirmer() {
   const question = asked.use();

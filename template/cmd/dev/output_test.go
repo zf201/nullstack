@@ -163,10 +163,13 @@ func TestLogForPeople(t *testing.T) {
 func TestMailStandsOut(t *testing.T) {
 	var out bytes.Buffer
 	l := (&console{w: &out, person: true, color: true}).labelled("api", true)
-	io.WriteString(l, "--- end of mail ---\nbefore\n--- mail ---\nTo: ana@example.com\n--- end of mail ---\nafter\n")
+	io.WriteString(l, "ABCD-1234\n--- end of mail ---\nbefore\n--- mail ---\nTo: ana@example.com\nABCD-1234\n--- end of mail ---\nafter\n")
 	for i, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
-		if isMail := i > 1 && i < 5; strings.Contains(line, cyan) != isMail {
+		if isMail := i > 2 && i < 7; strings.Contains(line, cyan) != isMail {
 			t.Errorf("line %d = %q; want only the mail in its colour", i+1, line)
+		}
+		if isCode := i == 5; strings.Contains(line, bold) != isCode {
+			t.Errorf("line %d = %q; want only the code in bold", i+1, line)
 		}
 	}
 }

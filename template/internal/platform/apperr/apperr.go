@@ -2,6 +2,8 @@
 // is unexpected: it is logged, and the caller only learns that something failed.
 package apperr
 
+import "time"
+
 // Kind says what went wrong, without tying services to HTTP.
 type Kind int
 
@@ -9,14 +11,16 @@ const (
 	KindNotFound Kind = iota + 1
 	KindConflict
 	KindInvalid
+	KindTooMany
 )
 
 // Error is safe to show to the caller, all of it.
 type Error struct {
 	Kind    Kind
-	Code    string // snake_case, for programs
-	Message string // for people
-	Field   string // JSON name of the wrong field, for KindInvalid
+	Code    string        // snake_case, for programs
+	Message string        // for people
+	Field   string        // JSON name of the wrong field, for KindInvalid
+	Wait    time.Duration // until it works again, for KindTooMany
 }
 
 func (e *Error) Error() string {
@@ -40,4 +44,9 @@ func Conflict(code, message string) error {
 // Invalid reports a wrong value in one field of the input.
 func Invalid(field, message string) error {
 	return &Error{Kind: KindInvalid, Code: "invalid", Message: message, Field: field}
+}
+
+// TooMany reports that somebody did something too often, and has to wait.
+func TooMany(message string, wait time.Duration) error {
+	return &Error{Kind: KindTooMany, Code: "too_many_requests", Message: message, Wait: wait}
 }

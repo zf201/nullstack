@@ -1,0 +1,182 @@
+# Backups
+
+This page shows how to back up the database of an app every day, how to find out whether that works, and how to get the data back.
+
+Once a day the app runs `pg_dump`, encrypts what it writes, and uploads it to S3-compatible storage. All three happen at the same time, so nothing readable touches the disk of the server.
+
+| Folder in the bucket | Holds | Kept for |
+|---|---|---|
+| `daily/` | the backup of each day but Sunday | 7 days |
+| `weekly/` | Sunday's, which is that day's daily one too | 10 weeks |
+| `other/` | those that you make by hand with `app backup` | 10 weeks |
+
+A name says which app, the host of its [`BASE_URL`](settings.md#base_url), when in UTC, and which version of the app: `daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age`. The bucket deletes old backups itself, so the app needs no right to delete.
+
+**A backup is encrypted for one private key, which only you have. If you lose it, you lose all backups.** Nobody can repair that, and the server cannot help: it only has the public key.
+
+## What is not in a backup
+
+- **Uploaded files, and everything else that is not in the database.** If your app keeps files, back them up separately.
+- **The settings of the server**, such as passwords. Keep a copy where your team keeps its secrets.
+- **The rows of the tables in `BackupWithoutRows`** in `internal/settings/settings.go`, such as the cache. The tables are there, but empty. Add a table to that list if its rows are of no use after a restore, or would let somebody sign in. A test fails if a table in the list does not exist, or if another table refers to its rows.
+
+## Set it up
+
+You need a bucket of its own for each app, and for each server of it, such as production and a test server. Any provider with an S3-compatible API will do. An app counts only the backups with its own name and host, so another one in the same bucket does not hide that its own are missing. When you change `BASE_URL`, run `app backup` afterwards, because older backups have the old host in their names. Until the next backup, a mail or `app backup --status` may say that there is none at the new address, and name the newest of the old one.
+
+Choose another provider or at least another place than the server's, so that one accident cannot take both.
+
+1. **Make the bucket.** It must be private. Turn on versioning if the provider has it: whoever breaks into the server can then replace backups, but the replaced ones stay for 7 more days. Note the endpoint, the region and the name.
+
+2. **Make the key of the app.** It may add files and list them, and nothing else: whoever breaks into the server cannot read or delete backups with it. Where the provider takes a policy, this is it, with the name of your bucket in both places:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
+         "Resource": "arn:aws:s3:::my-bucket/*"
+       },
+       {
+         "Effect": "Allow",
+         "Action": "s3:ListBucket",
+         "Resource": "arn:aws:s3:::my-bucket"
+       }
+     ]
+   }
+   ```
+
+   Some providers only offer "read and write", which includes deleting. Then versioning matters more. If the provider has no versioning either, look for a lock that keeps files from being changed or deleted, and set it to at most 7 days, or the rules cannot delete the daily backups in time. Check that the key is limited to this one bucket.
+
+3. **Make a key for yourself**, for your computer. It needs `s3:GetObject` in the first statement. For step 6 it also needs `s3:GetLifecycleConfiguration`, `s3:PutLifecycleConfiguration` and `s3:GetBucketVersioning` in the second. Where there are no policies, take the kind of key that may change the settings of buckets. Never put this key on the server.
+
+4. **Make the key pair for the encryption**, in the folder of the project:
+
+   ```sh
+   null backup keygen
+   ```
+
+   It saves the private key in a file outside the project and prints the public one. Copy the file to two safe places now, such as the password manager of your team and a disk that is not in this computer. Put a copy of the [age](https://github.com/FiloSottile/age/releases) program next to it, version 1.3 or newer: with both you can read a backup even without this project.
+
+5. **Tell your computer where the bucket is.** Open the file that step 4 named, and fill in the endpoint, the region, the bucket and your own key.
+
+6. **Set the rules that delete old backups:**
+
+   ```sh
+   null backup rules --set
+   ```
+
+   It refuses if the bucket has other rules, because it would replace them. Only a rule for unfinished uploads, which some providers give each new bucket, is replaced without a question: the new rules do the same after 2 days. `null backup rules` shows them, and fails if something is missing. If you turn on versioning later, run `--set` again, or the bucket keeps every replaced backup for good. If the provider does not know such rules in its API, set them in its web pages: delete `daily/` after 7 days, `weekly/` and `other/` after 70 days, and unfinished uploads after 2 days.
+
+7. **Set up the server.** It needs `pg_dump`. Take the version of the database server, and the same Postgres in `compose.yaml`: an older one refuses to work, and what a newer one writes may need a newer Postgres to restore. If the server has several, put the path of the right one into [`BACKUP_PG_DUMP`](settings.md#backup_pg_dump). Then set the endpoint, the region, the bucket, the key of the app, the public key and [`ALERT_EMAIL`](settings.md#alert_email). [Settings](settings.md#backups) explains each.
+
+8. **Try it.** On the server:
+
+   ```sh
+   app backup
+   app backup --status
+   app backup --test-alarm
+   ```
+
+   The second one needs the right to list the bucket, as the daily check does. The third one sends a test to `ALERT_EMAIL`: look whether it arrives, also in the folder for spam. Then on your computer:
+
+   ```sh
+   null backup verify
+   ```
+
+   Only now you have a backup.
+
+An endpoint is such as `https://s3.eu-1.example.com`, and the name of the bucket goes into the path. If the provider wants it in the name of the host, write it there: `https://my-bucket.s3.eu-1.example.com`.
+
+## What is checked
+
+**When the app starts**, it checks that all settings are there and have the right form. Without them production does not start, unless [`BACKUP=off`](settings.md#backup) says that this is on purpose. If `pg_dump` is missing or older than the database, the app starts, but its [log](logs.md) has the error `backups will fail`: people can work a day without backups, but not without the app.
+
+**At its first start** the app also makes a backup, so you see at once whether the bucket, the key and the network work.
+
+**During a backup**, an upload counts only if `pg_dump` ended without an error. Otherwise it is given up, and nothing appears in the bucket. After it, the app asks the storage whether the file is there with the right size.
+
+**When a backup fails**, it is tried again, 10 times in all. After the last time `ALERT_EMAIL` gets a mail. That is about four hours after the first try if each fails quickly, but up to 14 hours if each runs into its time limit of an hour.
+
+**Each morning at 9:00** the app looks into the bucket. If the newest backup is older than 48 hours, or there is none, `ALERT_EMAIL` gets a mail, every day until it is repaired. This also notices what the backup itself cannot, such as an emptied bucket.
+
+The app cannot send a mail when it does not run at all, or when its mail does not work. Something outside has to watch for that. `app backup --status` ends with an error if the last backup is too old, so a check of your own can use it.
+
+**`null doctor`** checks on your computer that nobody else can read the file with the private key. If the backups are set up in `.env`, it also checks `pg_dump`.
+
+## Test a restore
+
+Do this once a month, and after each large change of the database:
+
+```sh
+null backup verify
+```
+
+It restores the newest backup into a database of its own on your computer, shows each table with its number of rows, and deletes it again. It fails if the backup is too old, damaged, or not from this app, and warns if it is less than half as large as the one before it. Whether 12 invoices are the right number, only you can tell.
+
+To look inside, restore it into a new database:
+
+```sh
+null backup list
+null backup restore daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age
+```
+
+It never touches the database that you work with. It prints the name of the new one and its user. To run the app on it, change both in `DATABASE_URL` in `.env`; the password stays. Then `null dev` and `null db shell` use it. `null db reset`, `null backup verify` and `null backup restore` refuse until you change `.env` back, because that user may not create databases. Change `.env` back afterwards, and delete the new database with the command that was printed: it holds the data of real people, so do not keep it longer than you need.
+
+The jobs that were waiting on the server are deleted from the new database. With `--keep-jobs` they stay, and then an app that uses it does them. **Do not set `SMTP_URL` then**, or it sends mails to real people. Without it, `null dev` only prints them.
+
+**Restoring runs SQL that is in the backup.** Whoever breaks into the server can make a backup too, with SQL of their own in it. So `null` restores as a database user that is no superuser: it cannot run programs or read files of the database server. After a break-in, restore only backups from before it.
+
+**If an extension stops the restore** with `permission denied to create extension`, only a superuser may create it, such as `pg_stat_statements`. Create it once in `template1`, from which Postgres copies each new database, with the user of `compose.yaml`:
+
+```sh
+docker compose exec postgres psql --username shop --dbname template1 --command 'CREATE EXTENSION pg_stat_statements'
+```
+
+Do this only for extensions that your app really uses, not for any that a backup asks for.
+
+The Postgres on your computer must be able to read the backup. If it cannot, `null` says so: set the version of the server, or of its `pg_dump` if that is newer, for the image in `compose.yaml`. That needs a new local database: the files of one Postgres do not open in another.
+
+## The worst day
+
+The database is gone, or its data is wrong.
+
+1. **Stop the app**, so that it changes nothing more. If the database still answers, make a copy of it first, even of a broken one.
+2. **Choose a backup.** `null backup list` shows them. If somebody deleted data yesterday, take the one before. **After a break-in, take one from before it**, because a newer one may hold SQL of the attacker, which runs when you restore it. If files were replaced, look for their older versions in the web pages of the provider.
+3. **Try it on your computer:** `null backup verify <name>`.
+4. **Restore it into a new, empty database** on the server. There is no command for this yet. You need [age](https://github.com/FiloSottile/age) 1.3 or newer and the `pg_restore` of the server's version, or of the `pg_dump` that made the backup if that is newer, both on your computer, and a connection to the server's database, for example through an SSH tunnel. The private key stays on your computer. Connect as the ordinary user of the app, **never as a superuser** such as `postgres`: a superuser would let the SQL in the backup run programs on the server.
+
+   Download the file from the bucket. Copy the private key, the line that starts with `AGE-SECRET-KEY-`, into a file `key.txt` that only you can read. Then:
+
+   ```sh
+   set -o pipefail
+   age --decrypt --identity key.txt shop-app.example.com-20270131T030000Z-v1.4.0.dump.age |
+     pg_restore --single-transaction --no-owner --no-privileges --dbname "host=127.0.0.1 port=6543 user=shop dbname=shop_new"
+   ```
+
+   Delete `key.txt` afterwards.
+
+   If it fails with `permission denied to create extension`, have an administrator of the database create that extension in the new database, and run it again with `--no-comments` after `--no-privileges`.
+5. **Point `DATABASE_URL` to the new database**, run `app migrate`, and start the app. Keep the old database until you are sure.
+6. **Think of what came after the backup.** Data from after it is lost. Jobs that were waiting then run again, such as mails. If they must not, run `TRUNCATE river_job` in the new database before you start the app.
+7. Run `app backup`.
+
+## Change the key
+
+If somebody leaves who had the private key, or it may have leaked:
+
+```sh
+null backup keygen --replace
+```
+
+Put the new public key on the server, and copy the file to your safe places again. The old private key stays in the file behind the new one, because the backups there are still need it. After 10 weeks you can remove it. A leaked key opens the old backups for as long as they exist, so also replace the keys of the bucket.
+
+## Where your access is kept
+
+`null backup` reads `~/.config/nullstack-<project>-<number>/backup.env`, or the same under `XDG_CONFIG_HOME`; `null backup keygen` prints the exact path. It is outside the project, so it cannot be committed, and only you can read it: if others can, the commands refuse. An environment variable of the same name wins, for a computer without that file. The `.env` of the project is not used, so the private key never gets near the app.
+
+A colleague who clones the project gets the file from you, through the password manager, and runs `chmod 600` on it.
+
+To change when a backup runs, how long it may take or how long it is kept, see the [constants](settings.md#constants-in-settingsgo). After you change how long, run `null backup rules --set`.

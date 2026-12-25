@@ -45,12 +45,15 @@ func IsMissing(err error, constraint string) bool {
 	return ok && e.Code == foreignKeyViolation && e.ConstraintName == constraint
 }
 
-// IsInUse reports whether err, from a DELETE, says that other rows still refer to
-// the row, through any foreign key.
-func IsInUse(err error) bool {
+// UsedBy returns what still refers to a row, if err says that this is why it cannot be
+// deleted, and otherwise "". It is the name of the table, in words: order lines.
+func UsedBy(err error) string {
 	e, ok := errors.AsType[*pgconn.PgError](err)
 	// Newer versions of Postgres have a code of its own for ON DELETE RESTRICT.
-	return ok && slices.Contains([]string{foreignKeyViolation, restrictViolation}, e.Code)
+	if !ok || !slices.Contains([]string{foreignKeyViolation, restrictViolation}, e.Code) {
+		return ""
+	}
+	return strings.ReplaceAll(e.TableName, "_", " ")
 }
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)

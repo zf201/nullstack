@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -29,13 +31,22 @@ func environment(out io.Writer) (getenv func(string) string, err error) {
 		if err != nil {
 			return nil, err
 		}
-		// Only for this user, because passwords may be added to it.
-		if err := createFile(".env", example, 0o600); err != nil {
+		// Only for this user, because of the secrets in it.
+		if err := createFile(".env", withAppKey(example), 0o600); err != nil {
 			return nil, err
 		}
 		fmt.Fprintln(out, "made .env from .env.example")
 	}
 	return config.Environment(".env")
+}
+
+var emptyAppKey = regexp.MustCompile(`(?m)^APP_KEY=$`)
+
+// withAppKey writes a new random key into the content of .env.example, which has none.
+func withAppKey(example []byte) []byte {
+	key := make([]byte, 32)
+	rand.Read(key) // never fails
+	return emptyAppKey.ReplaceAllLiteral(example, []byte("APP_KEY="+base64.StdEncoding.EncodeToString(key)))
 }
 
 func needsDotEnv() bool {
@@ -117,7 +128,13 @@ func startDatabase(ctx context.Context, out io.Writer, url string) error {
 		_, err := output(ctx, "", "docker", "compose", "up", "--detach", "--wait", "postgres")
 		done()
 		if err != nil {
-			return explainTakenPort(err)
+			if taken := explainTakenPort(err); taken != nil {
+				return taken
+			}
+			if _, silent := ask(ctx, "docker", "version", "--format", "{{.Server.Version}}"); silent != nil {
+				return fmt.Errorf("%w\nDocker does not answer. To start it: %s", err, startDocker(silent))
+			}
+			return err
 		}
 		if err := ping(ctx, url); err != nil {
 			return fmt.Errorf("the container from compose.yaml runs, but DATABASE_URL does not lead to a working database in it: %w", err)
@@ -142,11 +159,12 @@ func startDatabase(ctx context.Context, out io.Writer, url string) error {
 // publishedPort finds the port in Docker's error, whose wording has changed often.
 var publishedPort = regexp.MustCompile(`127\.0\.0\.1:(\d+)`)
 
+// explainTakenPort returns nil for an error with another reason.
 func explainTakenPort(err error) error {
 	message := err.Error()
 	port := publishedPort.FindStringSubmatch(message)
 	if port == nil || !strings.Contains(message, "port is already allocated") && !strings.Contains(message, "address already in use") {
-		return err
+		return nil
 	}
 	return fmt.Errorf("the database cannot start, because port %s is taken: stop the program that uses it, or change the port in compose.yaml, .env, .env.example and internal/platform/testkit/database.go", port[1])
 }
@@ -187,7 +205,7 @@ func migrate(ctx context.Context, out io.Writer, cfg config.Config) error {
 	}
 	// Also after a failure, which an edited file may explain.
 	if files, readErr := readMigrations(appdb.Migrations); readErr == nil && cfg.Env != "production" {
-		warnEdited(ctx, out, cfg.DatabaseURL, files, true)
+		warnChanged(ctx, out, cfg.DatabaseURL, files, true)
 	}
 	return err
 }
@@ -270,13 +288,16 @@ func confirm(ctx context.Context, in io.Reader, out io.Writer, question string) 
 
 // dbShell becomes psql, so that the terminal and its signals are psql's alone.
 func dbShell(ctx context.Context, t *tool, _ []string) error {
-	_, local, err := localDatabase(t.out)
+	cfg, local, err := localDatabase(t.out)
 	if err != nil {
 		return err
 	}
 	if path, err := exec.LookPath("psql"); err == nil {
-		// The password is not an argument, which other users of the computer can see.
-		return syscall.Exec(path, []string{"psql"}, shellEnvironment(os.Environ(), local))
+		env, err := db.ToolEnvironment(os.Environ(), cfg.DatabaseURL)
+		if err != nil {
+			return err
+		}
+		return syscall.Exec(path, []string{"psql"}, env)
 	}
 
 	docker, err := exec.LookPath("docker")
@@ -296,20 +317,4 @@ func dbShell(ctx context.Context, t *tool, _ []string) error {
 	}
 	args = append(args, "postgres", "psql", "--username", local.User, "--dbname", local.Name)
 	return syscall.Exec(docker, args, os.Environ())
-}
-
-// shellEnvironment leads psql to the database that was checked, and to no other.
-// All inherited PG variables go, because some win over PGHOST: PGHOSTADDR and
-// PGSERVICE.
-func shellEnvironment(inherited []string, local db.Local) []string {
-	env := slices.DeleteFunc(slices.Clone(inherited), func(entry string) bool { return strings.HasPrefix(entry, "PG") })
-	for _, v := range [][2]string{
-		{"PGHOST", local.Host}, {"PGPORT", local.Port}, {"PGUSER", local.User},
-		{"PGPASSWORD", local.Password}, {"PGDATABASE", local.Name}, {"PGSSLMODE", local.SSLMode},
-	} {
-		if v[1] != "" {
-			env = append(env, v[0]+"="+v[1])
-		}
-	}
-	return env
 }

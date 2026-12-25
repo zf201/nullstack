@@ -180,6 +180,89 @@ type Order struct{ Name string }
 	}
 }
 
+func TestQueriesAskForTheUser(t *testing.T) {
+	problems, err := queriesOfAllUsers("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+}
+
+func TestQueryOfAllUsersIsReported(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"db/migrations/00001_notes.sql": `-- +goose Up
+CREATE TABLE notes (
+    id      uuid PRIMARY KEY, -- not a list; of anything
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE
+);
+CREATE TABLE customers (id uuid PRIMARY KEY, notes text);
+CREATE TABLE tags (id uuid PRIMARY KEY);
+CREATE TABLE prices (id uuid PRIMARY KEY); -- without a user_id uuid
+`,
+		"db/migrations/00002_tags.sql": "-- +goose Up\nALTER TABLE tags\n    ADD COLUMN name text,\n    ADD COLUMN user_id uuid REFERENCES users;\n",
+		"internal/modules/notes/queries.sql": `-- name: GetNote :one
+SELECT * FROM notes WHERE id = @id AND user_id = @user_id;
+
+-- name: AddNote :one
+INSERT INTO notes (id, user_id) VALUES (@id, @user_id) RETURNING *;
+
+-- name: AddNoteOfNobody :exec
+INSERT INTO notes (id) VALUES (@id);
+
+-- name: CountNotes :one
+-- Counts them, whatever their user_id = @user_id is.
+SELECT count(*) FROM notes;
+
+-- name: ShowOwner :one
+SELECT id, user_id FROM notes AS n WHERE n.id = @id;
+
+-- name: GiveAway :exec
+UPDATE notes SET user_id = @user_id WHERE id = @id;
+
+-- name: ListWithNames :many
+SELECT users.name FROM users JOIN notes ON users.id = notes.user_id;
+
+-- name: ListWithTags :many
+SELECT notes.id FROM customers, notes JOIN tags ON tags.user_id = notes.user_id WHERE notes.user_id = @user_id;
+
+-- name: ListPairs :many
+SELECT 1 FROM customers c, tags;
+
+-- name: DeleteOld :exec
+-- All users: the daily job removes them.
+DELETE FROM notes WHERE id < @id;
+
+-- name: DeleteOlder :exec
+-- All users:
+DELETE FROM notes WHERE id < @id;
+`,
+		"internal/modules/customers/queries.sql": "-- name: ListCustomers :many\nSELECT id, notes FROM customers ORDER BY notes;\n",
+	})
+	problems, err := queriesOfAllUsers(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, problem := range problems {
+		found = append(found, strings.Join(strings.Fields(problem)[:5], " "))
+	}
+	want := []string{
+		"internal/modules/notes/queries.sql: AddNoteOfNobody saves notes without",
+		"internal/modules/notes/queries.sql: CountNotes uses notes of",
+		"internal/modules/notes/queries.sql: ShowOwner uses notes of",
+		"internal/modules/notes/queries.sql: GiveAway uses notes of",
+		"internal/modules/notes/queries.sql: ListWithNames uses notes of",
+		"internal/modules/notes/queries.sql: ListPairs uses tags of",
+		"internal/modules/notes/queries.sql: DeleteOlder uses notes of",
+	}
+	if !slices.Equal(found, want) {
+		t.Errorf("found\n%s\nwant\n%s", strings.Join(problems, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func writeProject(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for name, content := range files {
@@ -298,6 +381,80 @@ func jobsWithText(root string) (problems []string, err error) {
 				}
 				problems = append(problems, fmt.Sprintf("internal/modules/%s: %s holds %s%s, but a job may hold only IDs, numbers and times, because it stays in the database and its backups: read the rest when it runs. If the type cannot hold personal data, add it to harmless in boundaries_test.go",
 					filepath.Base(dir), job, strings.Join(names, ""), kind))
+			}
+		}
+	}
+	return problems, nil
+}
+
+var (
+	sqlComment = regexp.MustCompile(`--.*`)
+	ownedTable = regexp.MustCompile(`(?is)\b(?:CREATE\s+TABLE|ALTER\s+TABLE)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(\w+)\b.*?(?:[(,]|\bADD(?:\s+COLUMN)?(?:\s+IF\s+NOT\s+EXISTS)?)\s*user_id\s+uuid\b`)
+	// usedTables has the names after such a word, also "notes n, tags".
+	usedTables = regexp.MustCompile(`(?i)\b(FROM|JOIN|INTO|UPDATE|USING)\s+((?:\w+(?:\s+(?:AS\s+)?\w+)?\s*,\s*)*\w+)`)
+	allUsers   = regexp.MustCompile(`(?m)^-- All users: *\S`)
+	newValues  = regexp.MustCompile(`(?is)\bSET\b.*?(\bWHERE\b|$)`)
+	savesUser  = regexp.MustCompile(`(?is)\bINTO\s+\w+(?:\s+AS\s+\w+)?\s*\([^)]*\buser_id\b`)
+	asksUser   = regexp.MustCompile(`(?i)\buser_id\s*=\s*(@|sqlc\.)`)
+)
+
+// queriesOfAllUsers returns the queries that use a table with a user_id, and neither
+// compare it with a parameter nor say why not. It reads words and not SQL, so it finds
+// what somebody forgot, but it is no proof.
+func queriesOfAllUsers(root string) (problems []string, err error) {
+	migrations, err := filepath.Glob(filepath.Join(root, "db", "migrations", "*.sql"))
+	if err != nil {
+		return nil, err
+	}
+	owned := map[string]bool{}
+	for _, file := range migrations {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		for statement := range strings.SplitSeq(sqlComment.ReplaceAllString(string(content), ""), ";") {
+			if table := ownedTable.FindStringSubmatch(statement); table != nil {
+				owned[table[1]] = true
+			}
+		}
+	}
+
+	files, err := filepath.Glob(filepath.Join(root, "internal", "modules", "*", "queries.sql"))
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range files {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		for _, query := range strings.Split(string(content), "-- name: ")[1:] {
+			if allUsers.MatchString(query) {
+				continue
+			}
+			name, _, _ := strings.Cut(query, " ")
+			_, query, _ = strings.Cut(query, "\n")
+			sql := sqlComment.ReplaceAllString(query, "")
+			where := fmt.Sprintf("internal/modules/%s/queries.sql: %s", filepath.Base(filepath.Dir(file)), name)
+			for _, used := range usedTables.FindAllStringSubmatch(sql, -1) {
+				problem := ""
+				for part := range strings.SplitSeq(used[2], ",") {
+					table := strings.Fields(part)[0]
+					switch {
+					case !owned[table]:
+					case strings.EqualFold(used[1], "INTO"):
+						if !savesUser.MatchString(sql) {
+							problem = where + " saves " + table + " without their user: add the column user_id, from httpx.CurrentUser(ctx).ID in http.go"
+						}
+					case !asksUser.MatchString(newValues.ReplaceAllString(sql, "$1")):
+						problem = where + " uses " + table + " of all users: add user_id = @user_id to its WHERE, from httpx.CurrentUser(ctx).ID in http.go. " +
+							"Only if it is really for all, such as in a daily job, say why in a line below its name: -- All users: <why>"
+					}
+				}
+				if problem != "" {
+					problems = append(problems, problem)
+					break
+				}
 			}
 		}
 	}

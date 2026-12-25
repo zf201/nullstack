@@ -12,4 +12,4 @@ test("the build leaves out what is only for development", async () => {
   expect(names.filter((name) => name.endsWith(".js"))).toHaveLength(1);
   expect(code).toContain("Page not found");
   for (const text of ["every state", "is running", "dev@example.com"]) expect(code, text).not.toContain(text);
-});
+}, 60_000); // milliseconds: it builds the app

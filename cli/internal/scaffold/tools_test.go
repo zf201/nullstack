@@ -19,6 +19,14 @@ func TestInRange(t *testing.T) {
 			t.Errorf("inRange(%s) = %t, want %t", version, got, want)
 		}
 	}
+	for version, want := range map[string]bool{"v22.12.0": false, "v23.3.0": false, "v24.4.1": false, "v25.4.0": true, "devel": false} {
+		if got := isNewer(version, node); got != want {
+			t.Errorf("isNewer(%s) = %t, want %t", version, got, want)
+		}
+	}
+	if isNewer("v3.0.0", ">=2.1.1") {
+		t.Error("a range without a line has no newest one")
+	}
 	if !inRange("v1.0.0", "~2.0") {
 		t.Error("a range of an unknown form must not lead to a complaint")
 	}
@@ -79,6 +87,7 @@ func TestMissingTools(t *testing.T) {
 		"unknown Go":                 {map[string]string{"go": "echo devel; echo local"}, nil},
 		"no Node":                    {map[string]string{"node": ""}, []string{"Node.js", "https://nodejs.org"}},
 		"old Node":                   {map[string]string{"node": "echo v23.0.0"}, []string{"Node.js", "23.0.0", "https://nodejs.org"}},
+		"Node between two lines":     {map[string]string{"node": "echo v25.4.0"}, nil},
 		"no Docker":                  {map[string]string{"docker": ""}, []string{"Docker", "https://docs.docker.com"}},
 		"no compose":                 {map[string]string{"docker": "exit 1"}, []string{"Docker", "Compose", "https://docs.docker.com"}},
 	} {

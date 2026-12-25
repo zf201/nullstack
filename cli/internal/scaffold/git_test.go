@@ -42,8 +42,8 @@ func TestFirstCommit(t *testing.T) {
 	if got := gitOutput(t, dir, "status", "--porcelain"); got != "" {
 		t.Errorf("status = %q, want nothing left to commit", got)
 	}
-	if got := gitOutput(t, dir, "branch", "--show-current"); got != "trunk" {
-		t.Errorf("branch = %q, want the user's default", got)
+	if got := gitOutput(t, dir, "branch", "--show-current"); got != "main" {
+		t.Errorf("branch = %q, want main, as the commands and the documentation say", got)
 	}
 	tracked := strings.Fields(gitOutput(t, dir, "ls-files"))
 	if slices.Contains(tracked, ".env") || !slices.Contains(tracked, ".env.example") || !slices.Contains(tracked, versionFile) {

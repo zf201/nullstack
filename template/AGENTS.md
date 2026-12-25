@@ -18,13 +18,12 @@ If `null` is not installed, `go run ./cmd/dev check` is `null check`, and so on.
 | `null db reset` | to start over, after stopping `null dev`; deletes all local data, so without a terminal it needs `--yes` |
 | `null db shell` | to look into the database: `echo 'SELECT 1' \| null db shell` |
 | `null job run <kind>` | to run a job now; without a kind it lists them |
-| `null routes` | to see the API |
-| `null about --json` | to see versions, settings that are set, and pending migrations |
+| `null routes`, `null about --json` | to see the API; versions, which settings are set, pending migrations |
 | `null doctor` | when something does not work here; it says how to repair it |
 
-The linters guard the layers below; each finding says what to do. One Go test:
-`go test ./internal/modules/customers -run TestName`. One web test:
-`npm test --prefix web -- CustomerForm`. After cloning: `npm ci --prefix web`.
+The linters guard the layers below; each finding says what to do. After cloning:
+`npm ci --prefix web`. One Go test: `go test ./internal/modules/users -run TestName`.
+One web test, by a part of its file name: `npm test --prefix web -- FormDialog`.
 
 ## Map
 
@@ -34,7 +33,7 @@ cmd/dev/                 the commands above
 db/migrations/           goose migrations, numbered
 internal/settings/       settings.go: limits, sizes and times
 internal/platform/       shared technical code, no business rules
-internal/modules/<name>/ one business area each; customers is the example
+internal/modules/<name>/ one business area each; users is how people sign in
   <name>.go                its types
   service.go               its rules
   http.go                  its API operations
@@ -48,7 +47,7 @@ web/src/features/<name>/ the parts of the pages
 web/src/layouts/         whole pages and dialogs: ListPage, DetailPage, FormDialog
 web/src/ui/              components; README.md there is the index of all of them
 web/src/lib/             shared helpers
-web/src/test/            helpers for web tests
+web/src/test/            helpers for web tests, such as serve, which answers requests
 ```
 
 ## A change, step by step
@@ -62,25 +61,36 @@ web/src/test/            helpers for web tests
 5. `null check`. Then try the change in the running app.
 
 A new module: commit, then `null make module projects --fields "title:string due:date?"
---belongs-to customers` does all of this. Then add its rules, those of the input in `clean`.
+--owner user` does all of this. `--owner everyone` shows the records to all who sign in, and
+anyone can sign up: ask if you are not sure. `--belongs-to <module>` connects it to another.
+Then add its rules, those of the input in `clean`. By hand, follow what it writes.
 
 ## Recipes
 
-- **Update:** PUT with all that can change and the `version` that the user saw. Every
-  field is required: a client that does not know a new one would erase it.
-- **Delete:** `httpx.ByID` in, `httpx.NoContent` out, `db.IsInUse` if rows refer to it.
+- **Update:** PUT with the `version` that the user saw and every field, all required.
+- **Delete:** `httpx.ByID` in, `httpx.NoContent` out, `db.UsedBy` if rows refer to it.
 - **A choice:** a string type with constants, `enum:"a,b"` in each tag, a `CHECK` in the
   table. A new value needs all three, with a migration that replaces the `CHECK`.
-- **Optional text:** `NOT NULL DEFAULT ''`; `omitempty` in `NewCustomer` only.
+- **Optional text:** `NOT NULL DEFAULT ''`; `omitempty` only in the type of a new record.
 - **A day:** `date` in the table, a `string` with `format:"date"` in the API,
   `day.Parse` and `Format(time.DateOnly)` between them. `day.Today()` for today. If it
   may be missing: a nullable column, a `*string` without `omitempty`, `ParseOptional`.
 - **Money:** whole cents, as `bigint` and `int64`; `web/src/lib/money.ts` reads and shows them.
-- **Data of another module:** `REFERENCES`, an index, `db.IsMissing`, and `Names` of its
-  service for all IDs of a page.
+  In a mail, from 0 up: `fmt.Sprintf("%d.%02d EUR", total/100, total%100)`.
+- **A number that the app gives**, such as 2026-001: the `DEFAULT` of its column is a SQL function
+  that counts in a table; never `max + 1`. Only for records of everyone: for those of a user, the
+  service counts per `(user_id, year)` in the same transaction, with `UNIQUE (user_id, number)`.
+- **Data of another module:** `REFERENCES`, an index, `db.IsMissing`, its `Names` for a page.
+- **Records of one user:** there are no roles. So `user_id`, from `httpx.CurrentUser(ctx)`, is in
+  every query (or a comment `-- All users: <why>`), `UNIQUE`, cache key, and foreign key to
+  other records of the user: `(user_id, note_id)`. Others get a 404. Test it with two users.
 - **A daily job:** `jobs.Daily(j, "07:00", worker)` in `RegisterJobs`; or `jobs.Every`.
   It also runs at its first start. Weekly or monthly: check `jobs.PlannedDay(job)`.
-  In a test: `testkit.RunJob`. By hand: `null job run`.
+  In a test: `testkit.RunJob`, and `WaitingJobs` for those it saves. By hand: `null job run`.
+- **A button that does something:** `useMutation`. `onSuccess`: `setQueryData` for the record,
+  `saveRow` for its lists, `toast`. `onError`: `toast(messageFor(error), { tone: "error" })`.
+- **Cache:** `cache.Remember(ctx, c, "offer:v1:"+id, ttl, load)`, and `c.Forget` after the data
+  changes; `addModules` has the cache. Never for sessions, codes or limits: use tables.
 
 ## Go
 
@@ -89,13 +99,11 @@ A new module: commit, then `null make module projects --fields "title:string due
   another module's tables; no check finds this yet.
 - Imports go one way: `cmd/app` → `modules` → `platform` → `settings`.
 - For what the caller did wrong, services and Huma resolvers return
-  `apperr.NotFound`, `Conflict` or `Invalid`; the API shows these word for word, so
+  `apperr.NotFound`, `Conflict`, `Invalid` or `TooMany`; the API shows these word for word, so
   they hold no internal detail. Other errors are logged, and the caller sees a 500.
 - Every operation says who may call it: `httpx.SignedIn()`, or `httpx.Public()` and a
   line in `cmd/app/app_test.go`. A GET never changes data: other sites can send one.
-- There are no roles: if records belong to someone, check the owner in the service. For
-  now development signs everyone in as one user, and elsewhere nobody can sign in.
-- API types of all modules share one set of names: `CustomerPage`, not `Page`. A list
+- API types of all modules share one set of names: `ProjectPage`, not `Page`. A list
   in an answer is never `null`: make it empty and tag it `nullable:"false"`.
 - Do not write these again: `text.Line`, `text.Lines` and `text.Email` for what
   people type; `db.OrNotFound`, `db.IsDuplicate`, `db.EscapeLike` for a search,
@@ -111,37 +119,29 @@ A new module: commit, then `null make module projects --fields "title:string due
 - During a deploy the old version of the app runs on the new tables. So add first, and
   remove or rename in a later release. A new required column needs a default.
 - A migration runs once, in a transaction. Never edit one that was applied: add another.
+- Rows that must not be in a backup: `settings.BackupWithoutRows`. Files are in none.
 
 ## Web
 
-- Imports go one way: `pages` → `features` → `layouts` → `ui`. All use `lib`. Only pages
+- Imports go one way: `pages` → `features` → `layouts` → `ui`. All use `lib`. A feature never
+  imports another: the page puts them together, one as the `children` of the other. Only pages
   and features call the API, with `src/api/@tanstack/preact-query.gen.ts`, not `fetch`.
 - Build from `src/ui/README.md`; `/dev/ui` shows it all. The linter refuses raw controls
-  and colours that are not in `src/styles.css`. `features/customers` is the example.
+  and colours that are not in `src/styles.css`.
 - `ListPage` and `useForm` show the server's errors; elsewhere use `messageFor`.
 - There is no `preact/compat`, so libraries made for React do not work.
-- Tests answer requests with `serve` from `src/test/server.ts`.
-
-## Cache
-
-`cache.Remember(ctx, c, "offer:v1:"+id, ttl, load)` returns the stored value or
-loads it; `c.Forget` after the data changes. `addModules` has the `*cache.Cache` for
-your `NewService`. Never cache sessions, sign-in codes or rate limits: use tables.
-
-## Where values go
-
-- The same on every server, and worth tuning: `internal/settings/settings.go`.
-- Different per server, or secret: the environment, read in `internal/platform/config`,
-  with a line in `.env.example`. Locally it is in `.env`, which is never committed.
 
 ## Tests in Go
 
-- They run against a real database. Copy `newRig` of `customers`.
-- Test the rules of the module, one wrong value for each field, and each operation
-  once. The platform has its own tests. Replace only outside services, such as mail.
+- They run against a real database, a new one for each `newRig`; `testkit.User` signs in.
+- Test the module's rules, one wrong value for each field, and each operation once.
+  Replace only outside services, such as mail.
 
 ## Rules
 
+- Values that are the same on every server: `internal/settings/settings.go`. Others, and
+  secrets: the environment, read in `internal/platform/config`, with a line in
+  `.env.example`. Locally they are in `.env`, which is never committed.
 - Never edit a generated file. Change its source and run `null gen`.
 - A new dependency, Go or npm, needs a good reason. An npm package must be at least 7
   days old, also one that another brings along. Install scripts stay off.

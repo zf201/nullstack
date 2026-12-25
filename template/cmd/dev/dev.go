@@ -2,15 +2,18 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,7 +45,10 @@ func dev(ctx context.Context, t *tool, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(nodeModules(), portFree("PORT", cfg.Port), portFree("WEB_PORT", web)); err != nil {
+	if err := alreadyRuns(ctx, cfg.Port, web); err != nil {
+		return err
+	}
+	if err := errors.Join(nodeModules(), sameWebPort(getenv, web), portFree("PORT", cfg.Port), portFree("WEB_PORT and BASE_URL", web)); err != nil {
 		return err
 	}
 	unlock, free := lockProject(syscall.LOCK_SH)
@@ -101,7 +107,7 @@ func dev(ctx context.Context, t *tool, args []string) error {
 			return
 		}
 		finished(out, "Web", "ready", begin).write(out)
-		mail := "is printed here"
+		mail := "is printed here, also the codes to sign in"
 		if cfg.SMTPURL != "" {
 			mail = "goes to the server of SMTP_URL"
 		}
@@ -172,6 +178,55 @@ func webPort(getenv func(string) string) (int, error) {
 	return port, nil
 }
 
+// sameWebPort guards against a WEB_PORT that was changed without BASE_URL, which has
+// it too: links in mails would open the app of another project.
+func sameWebPort(getenv func(string) string, web int) error {
+	base, err := url.Parse(getenv("BASE_URL"))
+	if err != nil || base.Hostname() != "127.0.0.1" && base.Hostname() != "localhost" || base.Port() == strconv.Itoa(web) {
+		return nil
+	}
+	return fmt.Errorf("BASE_URL has port %s, but WEB_PORT is %d; links in mails would not open this app", cmp.Or(base.Port(), "80"), web)
+}
+
+// builtApp is the name that null dev gives to a build of the app.
+var builtApp = regexp.MustCompile(`^app\d+, `)
+
+// alreadyRuns names the programs of this project that have its ports: null dev in
+// another terminal, or what it left behind when it was killed.
+func alreadyRuns(ctx context.Context, ports ...int) error {
+	var names, processes []string
+	var runs portUser
+	certain := false
+	for _, port := range ports {
+		if !errors.Is(tryPort(port), syscall.EADDRINUSE) {
+			continue
+		}
+		user := findPortUser(ctx, strconv.Itoa(port))
+		if !user.ours {
+			continue
+		}
+		names = append(names, user.name)
+		if !slices.Contains(processes, user.process) {
+			processes = append(processes, user.process)
+		}
+		runs.dev = runs.dev || user.dev
+		certain = certain || user.dev || builtApp.MatchString(user.name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	runs.process = strings.Join(processes, " ")
+	who, them := "this project already runs", "it"
+	switch {
+	case certain:
+	case len(names) == 1:
+		who = "a program in this project's folder has the port"
+	default:
+		who, them = "programs in this project's folder have its ports", "them"
+	}
+	return fmt.Errorf("%s: %s\nTo stop %s: %s", who, strings.Join(names, ", and "), them, runs.stop())
+}
+
 func portFree(setting string, port int) error {
 	err := tryPort(port)
 	if errors.Is(err, syscall.EADDRINUSE) {
@@ -193,9 +248,10 @@ type apiServer struct {
 	out   io.Writer
 	bin   string // folder for the builds
 	grace time.Duration
-	// database is where edited migrations are looked for; none if empty.
+	// database is where changed migrations are looked for; none if empty.
 	database string
-	samples  bool // the database is new, and gets the sample data after its migrations
+	warned   []finding // what was said of them last
+	samples  bool      // the database is new, and gets the sample data after its migrations
 
 	builds  int
 	binary  string   // the build that runs
@@ -238,7 +294,13 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 			a.sayApplied(string(applied), built)
 		}
 		if a.database != "" {
-			warnEdited(ctx, a.console(), a.database, files, true)
+			found := changedFindings(ctx, a.database, files, true)
+			if !slices.Equal(found, a.warned) {
+				for _, f := range found {
+					f.write(a.console())
+				}
+			}
+			a.warned = found
 		}
 		if err == nil && a.samples {
 			a.samples = false

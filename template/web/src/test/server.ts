@@ -13,6 +13,12 @@ export function serve(answer: Answer): Request[] {
   return requests;
 }
 
+export const user = { id: "u1", name: "Eva Kos", email: "eva@example.com", createdAt: "2026-01-01T02:00:00Z" };
+
+/** The same for tests of the whole app, in which this user is signed in. */
+export const serveSignedIn = (answer: Answer): Request[] =>
+  serve((request) => (request.method === "GET" && request.url.endsWith("/api/profile") ? json(user) : answer(request)));
+
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }

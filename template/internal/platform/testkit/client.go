@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/platform/httpx"
 )
@@ -31,25 +34,55 @@ type APIClient struct {
 	t       testing.TB
 	handler http.Handler
 	user    *httpx.User
+	header  http.Header
+	cookies map[string]*http.Cookie
+}
+
+// User adds a user to the database, for data that belongs to somebody:
+//
+//	ana := r.api(t).As(testkit.User(t, r.pool, "Ana"))
+func User(t testing.TB, pool *pgxpool.Pool, name string) *httpx.User {
+	t.Helper()
+	user := &httpx.User{Name: name, Email: strings.ToLower(name) + "@example.com"}
+	if err := pool.QueryRow(t.Context(), "INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id", user.Name, user.Email).Scan(&user.ID); err != nil {
+		t.Fatal(err)
+	}
+	return user
 }
 
 // API returns a client for the operations that register adds, signed in as some user.
 func API(t testing.TB, register func(*httpx.API)) *APIClient {
 	mux := http.NewServeMux()
 	register(httpx.NewAPI(mux, "test", nil, Authenticator{}, slog.New(slog.DiscardHandler)))
-	return Client(t, mux).As(&httpx.User{ID: uuid.New(), Email: "user@example.com"})
+	return Client(t, mux).As(&httpx.User{ID: uuid.New(), Name: "User", Email: "user@example.com"})
 }
 
-// Client returns a client that is not signed in. For As to work, h must be built
-// with Authenticator.
+// Client returns a client that is not signed in. It keeps cookies as a browser does.
+// For As to work, h must be built with Authenticator.
 func Client(t testing.TB, h http.Handler) *APIClient {
-	return &APIClient{t: t, handler: h}
+	return &APIClient{t: t, handler: h, header: http.Header{}, cookies: map[string]*http.Cookie{}}
 }
 
 // As returns a client signed in as user; nil is not signed in.
 func (c *APIClient) As(user *httpx.User) *APIClient {
-	return &APIClient{t: c.t, handler: c.handler, user: user}
+	other := *c
+	other.user = user
+	return &other
 }
+
+// With returns a client that also sends this header.
+func (c *APIClient) With(name, value string) *APIClient {
+	other := *c
+	other.header = c.header.Clone()
+	other.header.Set(name, value)
+	return &other
+}
+
+// Cookie returns a cookie that the app has set and not removed, or nil.
+func (c *APIClient) Cookie(name string) *http.Cookie { return c.cookies[name] }
+
+// SetCookie makes the client send this cookie from now on.
+func (c *APIClient) SetCookie(cookie *http.Cookie) { c.cookies[cookie.Name] = cookie }
 
 func (c *APIClient) Get(path string) *Response {
 	c.t.Helper()
@@ -86,9 +119,20 @@ func (c *APIClient) Do(method, path string, body any) *Response {
 	if body != nil {
 		r.Header.Set("Content-Type", "application/json")
 	}
+	maps.Copy(r.Header, c.header)
+	for _, cookie := range c.cookies {
+		r.AddCookie(cookie)
+	}
 	r = r.WithContext(context.WithValue(r.Context(), userKey{}, c.user))
 	rec := httptest.NewRecorder()
 	c.handler.ServeHTTP(rec, r)
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.MaxAge < 0 {
+			delete(c.cookies, cookie.Name)
+		} else {
+			c.SetCookie(cookie)
+		}
+	}
 	return &Response{t: c.t, Status: rec.Code, Header: rec.Result().Header, Body: rec.Body.Bytes()}
 }
 

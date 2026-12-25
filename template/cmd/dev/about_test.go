@@ -49,7 +49,7 @@ func TestAbout(t *testing.T) {
 	const want = `{"database":{"pendingMigrations":[],"problem":null},"environment":"development",` +
 		`"libraries":{"go":{"example.com/lib":"1.2.3"},"web":{"preact":"11.3.0"}},` +
 		`"module":"example.com/shop","modules":["orders"],"name":"Bits \u0026 Bobs","nullstack":"v1.2.3","operations":2,` +
-		`"settings":{"BASE_URL":true,"DATABASE_URL":true,"ENV":true,"MAIL_FROM":true,"PORT":true,"SMTP_URL":false,"WEB_PORT":true},` +
+		`"settings":{"APP_KEY":true,"BASE_URL":true,"DATABASE_URL":true,"ENV":true,"MAIL_FROM":true,"PORT":true,"SMTP_URL":false,"WEB_PORT":true},` +
 		`"versions":{"go":"1.27.5","node":"24.16.0"}}`
 	if string(got) != want {
 		t.Errorf("facts = %s\nwant    %s", got, want)
@@ -95,7 +95,7 @@ func TestAboutWithoutSettings(t *testing.T) {
 	write(t, h.root, ".env", h.env+"s3cret\n")
 	facts, text := aboutJSON(t, h)
 	problem, _ := facts["database"].(map[string]any)["problem"].(string)
-	if facts["settings"] != nil || facts["environment"] != "unknown" || facts["operations"] != 2.0 || !strings.Contains(problem, "line 8") || strings.Contains(text, "s3cret") {
+	if facts["settings"] != nil || facts["environment"] != "unknown" || facts["operations"] != 2.0 || !strings.Contains(problem, "line 9") || strings.Contains(text, "s3cret") {
 		t.Errorf("broken .env: facts = %s", text)
 	}
 

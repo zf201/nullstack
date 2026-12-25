@@ -6,13 +6,15 @@ Look here before you write interface code. Everything is shown in every state at
 
 ## How to make a page
 
-1. A list: copy `src/features/customers/CustomerList.tsx`. `ListPage` shows it in every state; the operation answers `{ items, next }`.
-2. One record: copy `src/features/customers/CustomerDetails.tsx`, and `useDeleteCustomer.ts` for deleting.
+`null make module` writes all of this for a new module, in `src/features/<name>`. By hand, start from the files of a module that has them:
+
+1. A list: `<Type>List.tsx`. `ListPage` shows it in every state; the operation answers `{ items, next }`.
+2. One record: `<Type>Details.tsx`, and `useDelete<Type>.ts` for deleting.
 3. Return it from a page in `src/pages`, add the page to `src/App.tsx`, and to `src/nav.ts` if it belongs in the sidebar.
 
 ## How to make a form
 
-This one adds and changes an order. In a feature, `save` is the `mutateAsync` of a mutation: `src/features/customers/CustomerForm.tsx` shows that, what to refresh, and `reload` for when two people change the same record.
+This one adds and changes an order. In a feature, `save` is the `mutateAsync` of a mutation: the `<Type>Form.tsx` of a module shows that, what to refresh, and `reload` for when two people change the same record.
 
 ```tsx
 import { listCustomers } from "../../api";
@@ -88,7 +90,17 @@ export function OrderForm({ order, save, onClose }: OrderFormProps) {
 `src/layouts/AppShell`: The frame of every page: the sidebar with the navigation of src/nav.ts, which on a phone comes in from the left, the theme, "Go to", toasts and confirm. App.tsx has it already, so a page only returns its content.
 
 ```tsx
-<AppShell nav={nav} user={user}><Router>…</Router></AppShell>
+<AppShell nav={nav} user={user} onSignOut={signOut}><Router>…</Router></AppShell>
+```
+
+### AuthPage
+
+`src/layouts/AuthPage`: A page for people who are not signed in: one narrow column with the name of the app, and without its navigation.
+
+```tsx
+<AuthPage title="Sign in" footer={<a href="/sign-up">Create an account</a>}>
+  <form {...form.props}>…</form>
+</AuthPage>
 ```
 
 ### DetailPage
@@ -189,6 +201,16 @@ remove({ id: order.id, name: order.number }, () => route("/orders"));
 
 ```tsx
 <Checkbox label="Send a copy to me" error={form.errors.copy} {...form.field("copy")} />
+```
+
+### CodeInput
+
+`src/ui/CodeInput`: The code from a mail, in one field that takes it in any form, also the whole mail. It sends its form by itself once the code is complete.
+
+```tsx
+<Field label="Code" error={form.errors.code}>
+  <CodeInput {...form.field("code")} />
+</Field>
 ```
 
 ### Details
@@ -427,4 +449,4 @@ const list = useList(listCustomersInfiniteOptions({ query: { search } }));
 
 ## Icons
 
-arrow-left, blocks, check, chevron-down, chevrons-up-down, circle-check, copy, ellipsis, eye, info, loader-circle, menu, monitor, moon, package, panel-left, pencil, plus, rotate-cw, search, settings, sun, users, x, circle-alert, trash-2, triangle-alert. To add one, see the comment in src/ui/icons.tsx.
+arrow-left, blocks, check, chevron-down, chevrons-up-down, circle-check, copy, ellipsis, eye, info, loader-circle, log-out, menu, monitor, moon, package, panel-left, pencil, plus, rotate-cw, search, settings, sun, user, users, x, circle-alert, trash-2, triangle-alert. To add one, see the comment in src/ui/icons.tsx.
