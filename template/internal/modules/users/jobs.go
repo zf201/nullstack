@@ -57,7 +57,7 @@ type planWorker struct {
 func (w *planWorker) Work(ctx context.Context, _ *river.Job[planJob]) error {
 	isUsedUp, err := w.service.planMails(ctx)
 	if err == nil && isUsedUp {
-		w.log.Warn("so many codes were asked for that addresses without an account get no mail for up to an hour", "mails", settings.SignInMailsToStrangers)
+		w.log.Warn("so many codes were asked for that addresses without an account get no mail for up to an hour", "mails", settings.SignInMailsPerHour)
 	}
 	return err
 }

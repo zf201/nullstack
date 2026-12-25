@@ -2,6 +2,7 @@ package users_test
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
@@ -224,8 +225,8 @@ func TestFloodOfUnknownAddresses(t *testing.T) {
 			if m.To != "ana@example.com" {
 				continue
 			}
-			if n := r.count(t, "SELECT count(*) FROM river_job WHERE kind = 'users.sign_in_code' AND priority > 1"); n > settings.SignInMailsToStrangers {
-				t.Errorf("%d mails to addresses without an account, want at most %d", n, settings.SignInMailsToStrangers)
+			if n := r.count(t, "SELECT count(*) FROM river_job WHERE kind = 'users.sign_in_code' AND priority > 1"); n > settings.SignInMailsPerHour {
+				t.Errorf("%d mails to addresses without an account, want at most %d", n, settings.SignInMailsPerHour)
 			}
 			return
 		case <-late:
@@ -239,13 +240,13 @@ func TestMailsToStrangers(t *testing.T) {
 	testkit.User(t, r.pool, "Ana")
 	testkit.Exec(t, r.pool, `INSERT INTO sign_in_requests (token_hash, email, name, expires_at)
 		SELECT sha256(n::text::bytea), 'a' || n || '@example.com', nullif('Eve', repeat('Eve', n % 2)), now() + interval '1 minute' FROM generate_series(1, $1::int) n`,
-		settings.SignInMailsToStrangers+30)
+		settings.SignInMailsPerHour+30)
 	r.browser(t).Post("/api/sign-in", body{"email": "ana@example.com"}).Want(http.StatusNoContent)
 	for range 10 {
 		testkit.RunJob(t, r.jobs, "users.plan_sign_in_mails")
 	}
-	if n := r.count(t, "SELECT count(*) FROM river_job WHERE kind = 'users.sign_in_code' AND priority > 1"); n != settings.SignInMailsToStrangers {
-		t.Errorf("%d mails to addresses without an account, want %d", n, settings.SignInMailsToStrangers)
+	if n := r.count(t, "SELECT count(*) FROM river_job WHERE kind = 'users.sign_in_code' AND priority > 1"); n != settings.SignInMailsPerHour {
+		t.Errorf("%d mails to addresses without an account, want %d", n, settings.SignInMailsPerHour)
 	}
 	if n := r.count(t, "SELECT count(*) FROM river_job WHERE kind = 'users.sign_in_code' AND priority = 1"); n != 1 {
 		t.Errorf("%d mails to the one with an account, want 1", n)
@@ -257,6 +258,59 @@ func TestMailsToStrangers(t *testing.T) {
 	if got := strings.Count(r.logged.String(), "without an account"); got != 1 || strings.Contains(r.logged.String(), "@") {
 		t.Errorf("log = %s, want one line about it, without addresses", r.logged.String())
 	}
+}
+
+// Whoever counts the mails that still go to their own addresses must not learn whether
+// the one that they asked for in between has an account.
+func TestBudgetDoesNotTellWhoHasAnAccount(t *testing.T) {
+	r := newRig(t)
+	testkit.User(t, r.pool, "Ana")
+	planned := func(email string) (mails int) {
+		t.Helper()
+		before := r.count(t, "SELECT count(*) FROM river_job WHERE kind = 'users.sign_in_code'")
+		if got := r.askFrom(t, "203.0.113.7", email); got != http.StatusNoContent {
+			t.Fatalf("%s = %d, want 204", email, got)
+		}
+		testkit.RunJob(t, r.jobs, "users.plan_sign_in_mails")
+		return r.count(t, "SELECT count(*) FROM river_job WHERE kind = 'users.sign_in_code'") - before
+	}
+	ask := map[string]func(string){
+		"sign in":       func(email string) { planned(email) },
+		"sign in twice": func(email string) { planned(email); planned(email) },
+		"sign up": func(email string) {
+			r.browser(t).Post("/api/sign-up", body{"name": "Eve", "email": email}).Want(http.StatusNoContent)
+			testkit.RunJob(t, r.jobs, "users.plan_sign_in_mails")
+		},
+	}
+	for name, victim := range ask {
+		for left := range 4 { // mails until the budget is used up
+			var probes [2]string
+			for i, email := range []string{"ana@example.com", "nobody@example.com"} {
+				testkit.Exec(t, r.pool, "DELETE FROM sign_in_limits")
+				planned("first@example.com") // makes the row of the budget
+				testkit.Exec(t, r.pool, "UPDATE sign_in_limits SET used = $1 WHERE key = $2", settings.SignInMailsPerHour-left, budgetKey())
+				victim(email)
+				for n := range 4 {
+					probes[i] += strconv.Itoa(planned(fmt.Sprintf("probe%d@example.com", n)))
+				}
+			}
+			if probes[0] != probes[1] {
+				t.Errorf("%s, %d left: the mails after it are %s with an account, and %s without", name, left, probes[0], probes[1])
+			}
+		}
+	}
+	// Nobody with an account is refused, however much was sent.
+	testkit.Exec(t, r.pool, "UPDATE sign_in_limits SET used = 10000 WHERE key = $1", budgetKey())
+	if planned("ana@example.com") != 1 || planned("nobody@example.com") != 0 {
+		t.Error("want a mail with an account, and none without")
+	}
+}
+
+// budgetKey is the row that counts all mails of the app.
+func budgetKey() []byte {
+	h := hmac.New(sha256.New, testKey)
+	h.Write([]byte("limit\x00all"))
+	return h.Sum(nil)
 }
 
 func TestMailsAreCountedAtOnce(t *testing.T) {

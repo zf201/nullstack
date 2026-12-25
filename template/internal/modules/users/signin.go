@@ -82,10 +82,13 @@ func newCode() string {
 }
 
 // planMails decides about the mails of the oldest requests, and saves a job for each.
-// Mails to people with an account go first. The others, which sign up or have
-// mistyped, share a budget: anybody can ask for any number of these, and the mail
-// server would be busy with them, or refuse to take more. It returns whether the budget
-// has just been used up.
+// Mails to people with an account go first, and always. The others, to people who sign up
+// or have mistyped, go only while the budget of the hour lasts: anybody can ask for any
+// number of these, and the mail server would be busy with them, or refuse to take more.
+// It returns whether the budget has just been used up.
+//
+// Every mail counts, or else what is left of the budget after a request would tell
+// whether the address has an account.
 //
 // It takes many requests at once, or a flood of them would wait in line only to find out
 // which are more important.
@@ -97,15 +100,13 @@ func (s *Service) planMails(ctx context.Context) (isUsedUp bool, err error) {
 			return err
 		}
 		for _, request := range requests {
-			if !request.HasAccount {
-				used, err := q.CountUse(ctx, db.CountUseParams{Key: s.keyed("limit", "strangers"), Period: time.Hour})
-				if err != nil {
-					return err
-				}
-				isUsedUp = isUsedUp || used.Used == settings.SignInMailsToStrangers+1
-				if used.Used > settings.SignInMailsToStrangers {
-					continue
-				}
+			used, err := q.CountUse(ctx, db.CountUseParams{Key: s.keyed("limit", "all"), Period: time.Hour})
+			if err != nil {
+				return err
+			}
+			isUsedUp = isUsedUp || used.Used == settings.SignInMailsPerHour+1
+			if used.Used > settings.SignInMailsPerHour && !request.HasAccount {
+				continue
 			}
 			if err := s.jobs.InsertTx(ctx, tx, codeJob{RequestID: request.ID, IsStranger: !request.HasAccount}); err != nil {
 				return err
