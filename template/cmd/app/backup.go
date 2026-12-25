@@ -15,10 +15,11 @@ import (
 
 // backupNow makes a backup by hand, and names it on stdout.
 func backupNow(ctx context.Context, stdout io.Writer) error {
-	maker, err := backupMaker()
+	cfg, err := backupConfig()
 	if err != nil {
 		return err
 	}
+	maker := backup.New(*cfg.Backup, cfg.DatabaseURL, version)
 	b, err := maker.Make(ctx, backup.Other)
 	if err != nil {
 		return err
@@ -29,29 +30,46 @@ func backupNow(ctx context.Context, stdout io.Writer) error {
 
 // backupStatus names the last good backup. That it is missing or too old is an error.
 func backupStatus(ctx context.Context, stdout io.Writer) error {
-	maker, err := backupMaker()
+	cfg, err := backupConfig()
 	if err != nil {
 		return err
 	}
-	b, err := maker.Newest(ctx)
+	maker := backup.New(*cfg.Backup, cfg.DatabaseURL, version)
+	b, problem, err := maker.Check(ctx)
 	if err != nil {
 		return err
 	}
 	if b.Name != "" {
 		fmt.Fprintf(stdout, "last good backup: %s, %s old, %d bytes\n", b.Name, backup.Age(time.Since(b.Made)), b.Size)
 	}
-	return backup.CheckAge(b, time.Now())
+	return problem
 }
 
-func backupMaker() (*backup.Maker, error) {
-	cfg, err := loadConfig()
+// backupTestAlarm sends a mail to whoever hears of failures. Whether it arrives only a
+// person can see.
+func backupTestAlarm(ctx context.Context, stdout io.Writer) error {
+	cfg, err := backupConfig()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if cfg.Backup == nil {
-		return nil, errors.New("backups are off: .env.example says which settings they need")
+	sender, err := newSender(cfg, stdout)
+	if err != nil {
+		return err
 	}
-	return backup.New(*cfg.Backup, cfg.DatabaseURL, version), nil
+	if err := backup.TestAlarm(ctx, *cfg.Backup, sender); err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "sent a test to ALERT_EMAIL; look whether it has arrived")
+	return nil
+}
+
+// backupConfig returns the settings of an app that makes backups.
+func backupConfig() (config.Config, error) {
+	cfg, err := loadConfig()
+	if err == nil && cfg.Backup == nil {
+		err = errors.New("backups are off: .env.example says which settings they need")
+	}
+	return cfg, err
 }
 
 // warnBackup reports at the start what would make each backup fail. The app starts all

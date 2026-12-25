@@ -140,6 +140,14 @@ func waitLess(t *testing.T) {
 	databaseWait = 500 * time.Millisecond
 }
 
+// ahead makes a database with a migration that no file has.
+func ahead(t *testing.T) (url string) {
+	t.Helper()
+	pool := testkit.Database(t)
+	testkit.Exec(t, pool, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true)")
+	return pool.Config().ConnString()
+}
+
 func TestDoctorSaysHowToRepair(t *testing.T) {
 	const secret = "s3cret"
 	database := testkit.Database(t).Config().ConnString() // one for all, which none changes
@@ -151,6 +159,8 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 	}{
 		"wrong Node": {func(t *testing.T, h healthy) { program(t, h.bin, "node", "echo v23.1.0") },
 			"✗ Node.js ", []string{"23.1.0", "^24.15.0", "fix: https://nodejs.org"}, 1},
+		"Node between two lines": {func(t *testing.T, h healthy) { program(t, h.bin, "node", "echo v25.4.0") },
+			"! Node.js ", []string{"25.4.0", "^24.15.0", "fix: https://nodejs.org"}, 0},
 		"no Node": {func(t *testing.T, h healthy) { os.Remove(filepath.Join(h.bin, "node")) },
 			"✗ Node.js ", []string{"not installed", "fix: https://nodejs.org"}, 1},
 		"broken Node": {func(t *testing.T, h healthy) { program(t, h.bin, "node", "echo 'libuv is missing' >&2; exit 1") },
@@ -282,6 +292,8 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		}, "✗ database ", []string{"it refuses: ", "nobody", "fix: change DATABASE_URL in .env\n"}, 1},
 		"pending migrations": {func(t *testing.T, h healthy) { h.setting(t, "DATABASE_URL", testkit.EmptyDatabase(t)) },
 			"! migrations ", []string{"pending: 00001_base.sql, ", " more", "fix: null db migrate"}, 0},
+		"database ahead of the branch": {func(t *testing.T, h healthy) { h.setting(t, "DATABASE_URL", ahead(t)) },
+			"! migrations ", []string{"the local database has number 99999, which this branch does not", "fix: to keep your data, go back"}, 0},
 
 		"wrong port": {func(t *testing.T, h healthy) { h.setting(t, "WEB_PORT", "s3cret") },
 			"✗ WEB_PORT ", []string{"number from 1 to 65535", "fix: change WEB_PORT in .env\n"}, 1},

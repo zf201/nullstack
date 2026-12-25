@@ -40,7 +40,7 @@ func TestRunBackup(t *testing.T) {
 		}
 		return out.String(), problems.String()
 	}
-	if _, stderr := command(1, "backup", "--status"); stderr != "there is no backup yet\n" {
+	if _, stderr := command(1, "backup", "--status"); stderr != "there is no backup of this app yet\n" {
 		t.Errorf("status without a backup = %q", stderr)
 	}
 	stdout, _ := command(0, "backup")
@@ -50,6 +50,9 @@ func TestRunBackup(t *testing.T) {
 	}
 	if stdout, _ := command(0, "backup", "--status"); !strings.HasPrefix(stdout, "last good backup: "+files[0]+", 0 min old, ") {
 		t.Errorf("status = %q", stdout)
+	}
+	if stdout, _ := command(0, "backup", "--test-alarm"); !strings.Contains(stdout, "To: ana@example.com\nSubject: nullapp: a test of the alarm") || !strings.Contains(stdout, "look whether it has arrived") {
+		t.Errorf("the test of the alarm printed %q, want the mail", stdout)
 	}
 	storage.Before = func(w http.ResponseWriter, _ *http.Request) bool {
 		testkit.StorageError(w, http.StatusForbidden, "InvalidAccessKeyId")

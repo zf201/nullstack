@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"net/mail"
+	"net/url"
+	"regexp"
 	"strings"
 
 	"example.com/app/internal/platform/backup"
@@ -16,7 +18,7 @@ var backupSettings = []string{
 
 // loadBackup returns nil if there are to be no backups: with BACKUP=off, or if no
 // setting is there, which production does not allow.
-func loadBackup(getenv func(string) string, production bool, problem func(setting, msg string)) *backup.Config {
+func loadBackup(getenv func(string) string, baseURL string, production bool, problem func(setting, msg string)) *backup.Config {
 	switch strings.TrimSpace(getenv("BACKUP")) {
 	case "off":
 		return nil
@@ -40,7 +42,7 @@ func loadBackup(getenv func(string) string, production bool, problem func(settin
 	}
 
 	c := &backup.Config{
-		Storage: loadStorage(getenv, problem), PublicKey: getenv("BACKUP_PUBLIC_KEY"),
+		Storage: loadStorage(getenv, problem), Host: hostOf(baseURL), PublicKey: getenv("BACKUP_PUBLIC_KEY"),
 		PGDump: getenv("BACKUP_PG_DUMP"), AlertEmail: getenv("ALERT_EMAIL"),
 	}
 	if c.PublicKey == "" {
@@ -55,6 +57,17 @@ func loadBackup(getenv func(string) string, production bool, problem func(settin
 	}
 	return c
 }
+
+// hostOf returns the host of an address, in the letters that the name of a file may have.
+func hostOf(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" {
+		return "unknown"
+	}
+	return notInHost.ReplaceAllString(strings.ToLower(u.Hostname()), "_")
+}
+
+var notInHost = regexp.MustCompile(`[^a-z0-9._-]+`)
 
 func loadStorage(getenv func(string) string, problem func(setting, msg string)) s3.Config {
 	c := s3.Config{

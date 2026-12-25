@@ -31,7 +31,7 @@ func missingTools(ctx context.Context, project fs.FS) (notes []string) {
 		switch {
 		case err != nil:
 			notes = append(notes, fmt.Sprintf("Node.js is missing, version %s: %s", need, nodePage))
-		case !inRange(have, need):
+		case !inRange(have, need) && !isNewer(have, need):
 			notes = append(notes, fmt.Sprintf("Node.js must be %s, and here is %s: %s", need, strings.TrimPrefix(have, "v"), nodePage))
 		}
 	}

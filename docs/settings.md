@@ -78,11 +78,11 @@ The region that the provider names, such as `eu-1`. It is part of the signature,
 
 ### `BACKUP_BUCKET`
 
-The name of the bucket. Each app has its own.
+The name of the bucket. Each app has its own, and so has each server of it: never copy these settings from production to a test server.
 
 ### `BACKUP_ACCESS_KEY`
 
-The name of the app's key for the bucket. It should be allowed to [add and read, but not to delete](backups.md#set-it-up).
+The name of the app's key for the bucket. It should be allowed to [add and list files, but not to read or delete them](backups.md#set-it-up).
 
 ### `BACKUP_SECRET_KEY`
 
@@ -104,7 +104,7 @@ Who gets a mail when a backup fails for good, or when the last good one is older
 
 ### `PORT`
 
-The port of the API. Default: `8080`.
+The port of the API. `null new` chooses one for each project. Default: `8080`.
 
 ### `ALLOWED_ORIGINS`
 
@@ -122,7 +122,7 @@ The file for the log, such as `/home/you/logs/app.log`. Default: the terminal. S
 
 ### `WEB_PORT`
 
-The port of the web app under `null dev`. Default: `5173`. `BASE_URL` has the same port. The built app does not use it.
+The port of the web app under `null dev`. `null new` chooses one for each project. If you change it, change it in `BASE_URL` too. Default: `5173`. The built app does not use it.
 
 ## For tests
 

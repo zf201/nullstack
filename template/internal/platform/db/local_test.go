@@ -1,10 +1,15 @@
 package db_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/testkit"
@@ -159,5 +164,122 @@ func TestRecreate(t *testing.T) {
 	var gone bool
 	if err := again.QueryRow(t.Context(), "SELECT to_regclass('test_notes') IS NULL").Scan(&gone); err != nil || !gone {
 		t.Errorf("the table is gone = %t, %v; want an empty database", gone, err)
+	}
+}
+
+// The user of a restored database may drop it, but not make it again.
+func TestUserWhoMayNotCreateDatabases(t *testing.T) {
+	address := testkit.DatabaseOfOwnUser(t)
+	local, err := db.ParseLocal(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := local.Name + "_limited"
+	limited, err := db.CreateLimited(t.Context(), address, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Drop(context.Background(), address, name)
+	err = db.Recreate(t.Context(), limited)
+	_, second := db.CreateLimited(t.Context(), limited, name+"2")
+	for what, err := range map[string]error{"Recreate": err, "CreateLimited": second} {
+		if err == nil || !strings.Contains(err.Error(), "may not create databases") || !strings.Contains(err.Error(), "change it back") {
+			t.Errorf("%s = %v, want what to do", what, err)
+		}
+	}
+	pool, err := db.Open(t.Context(), limited)
+	if err != nil {
+		t.Fatalf("the database is gone: %v", err)
+	}
+	pool.Close()
+}
+
+func TestCreateLimited(t *testing.T) {
+	address := testkit.DatabaseOfOwnUser(t)
+	local, err := db.ParseLocal(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := local.Name + "_limited"
+	limited, err := db.CreateLimited(t.Context(), address+"&dbname="+local.Name+"&user="+local.User, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(t.Context(), limited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var is bool
+	var in string
+	err = pool.QueryRow(t.Context(), "SELECT rolsuper OR rolcreaterole OR rolcreatedb, current_database() FROM pg_roles WHERE rolname = session_user").Scan(&is, &in)
+	if err != nil || is || in != name {
+		t.Errorf("in %s, may do more than its owner = %t, %v; want %s and no more", in, is, err, name)
+	}
+	pool.Close()
+
+	if _, err := db.CreateLimited(t.Context(), address, name); err == nil {
+		t.Error("a database that is there was taken for a new one")
+	}
+	for range 2 { // the second time there is none
+		if err := db.Drop(t.Context(), address, name); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := db.Open(t.Context(), limited); err == nil {
+		t.Error("the database is still there")
+	}
+
+	// What was restored can change the user that it runs as, and for all databases.
+	conn, err := pgx.Connect(t.Context(), address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	user := local.User + "_restored"
+	for _, sql := range []string{
+		"ALTER ROLE " + user + " PASSWORD 'theirs'", "ALTER ROLE " + user + " SET default_transaction_read_only = on",
+		"ALTER ROLE " + user + " IN DATABASE " + local.Name + " SET search_path = nowhere",
+	} {
+		if _, err := conn.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two at once, as two restores.
+	made := make(chan error, 2)
+	for _, name := range []string{name, name + "2"} {
+		go func() {
+			limited, err := db.CreateLimited(t.Context(), address, name)
+			if err == nil {
+				var pool *pgxpool.Pool
+				if pool, err = db.Open(t.Context(), limited); err == nil {
+					_, err = pool.Exec(t.Context(), "CREATE TABLE notes (body text)")
+					pool.Close()
+				}
+			}
+			made <- errors.Join(err, db.Drop(context.Background(), address, name))
+		}()
+	}
+	for range 2 {
+		if err := <-made; err != nil {
+			t.Errorf("after the user was changed: %v", err)
+		}
+	}
+	var settings int
+	if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM pg_db_role_setting WHERE setrole = $1::regrole", user).Scan(&settings); err != nil || settings != 0 {
+		t.Errorf("the user has %d settings left, %v", settings, err)
+	}
+
+	if _, err := conn.Exec(t.Context(), "ALTER ROLE "+user+" SUPERUSER"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateLimited(t.Context(), address, name); err == nil || !strings.Contains(err.Error(), user+" is a superuser") {
+		t.Errorf("with a superuser = %v, want a refusal", err)
+	}
+	const remote = "postgres://ana:s3cret@db.example.com:5432/shop"
+	if _, err := db.CreateLimited(t.Context(), remote, "x"); err == nil || !strings.Contains(err.Error(), "only works on a local database") {
+		t.Errorf("CreateLimited on another computer = %v, want a refusal", err)
+	}
+	if err := db.Drop(t.Context(), remote, "x"); err == nil || !strings.Contains(err.Error(), "only works on a local database") {
+		t.Errorf("Drop on another computer = %v, want a refusal", err)
 	}
 }

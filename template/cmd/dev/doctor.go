@@ -37,30 +37,30 @@ func doctor(ctx context.Context, t *tool, _ []string) error {
 	cfg, invalid := checkedSettings(settings)
 
 	found := map[mark]int{}
-	for _, look := range []func() finding{
-		func() finding { return lookAtTool(ctx, "Go", goPage, "go", "env", "GOVERSION") },
-		func() finding { return lookAtNode(ctx) },
-		func() finding { return lookAtNpm(ctx) },
-		func() finding { return lookAtGit(ctx) },
-		func() finding { return lookAtDocker(ctx, database) },
-		func() finding { return lookAtSettings(settings, invalid) },
-		func() finding { return lookAtPort(ctx, settings, "PORT", cfg.Port, invalid) },
-		func() finding { return lookAtWebPort(ctx, settings, cfg.Port) },
-		func() finding { return lookAtDatabase(database) },
-		func() finding { return lookAtMigrations(database) },
-		func() finding { return lookAtBackup(ctx, cfg, database) },
-		lookAtPackages,
-		func() finding { return lookAtGenerated(ctx) },
-	} {
-		f := look()
-		if ctx.Err() != nil {
-			return ctx.Err()
+	say := func(findings ...finding) {
+		for _, f := range findings {
+			if ctx.Err() != nil || f.what == "" {
+				continue
+			}
+			f.write(t.out)
+			found[f.mark]++
 		}
-		if f.what == "" {
-			continue
-		}
-		f.write(t.out)
-		found[f.mark]++
+	}
+	say(lookAtTool(ctx, "Go", goPage, "go", "env", "GOVERSION"))
+	say(lookAtNode(ctx))
+	say(lookAtNpm(ctx))
+	say(lookAtGit(ctx))
+	say(lookAtDocker(ctx, database))
+	say(lookAtSettings(settings, invalid))
+	say(lookAtPort(ctx, settings, "PORT", cfg.Port, invalid))
+	say(lookAtWebPort(ctx, settings, cfg.Port))
+	say(lookAtDatabase(database))
+	say(lookAtMigrations(database)...)
+	say(lookAtBackup(ctx, cfg, database))
+	say(lookAtPackages())
+	say(lookAtGenerated(ctx))
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 
 	summary := "no problems"
@@ -91,10 +91,14 @@ func lookAtTool(ctx context.Context, what, fix string, args ...string) finding {
 
 func lookAtNode(ctx context.Context) finding {
 	f := lookAtTool(ctx, "Node.js", nodePage, "node", "--version")
-	if need := nodeNeeded(os.DirFS(".")); f.mark == fine && need != "" && !inRange(f.text, need) {
-		return finding{problem, f.what, f.text + ", but web/package.json needs " + need, nodePage}
+	need := nodeNeeded(os.DirFS("."))
+	switch {
+	case f.mark != fine || need == "" || inRange(f.text, need):
+		return f
+	case isNewer(f.text, need):
+		return finding{warn, f.what, f.text + " should work, but the web packages are only made for " + need, nodePage}
 	}
-	return f
+	return finding{problem, f.what, f.text + ", but web/package.json needs " + need, nodePage}
 }
 
 func lookAtNpm(ctx context.Context) finding {
@@ -263,7 +267,7 @@ func lookAtPort(ctx context.Context, s settingsFacts, setting string, port int, 
 	user := findPortUser(ctx, number)
 	switch {
 	case user.ours:
-		return finding{warn, setting, number + " is used by this project: " + user.name + "; null dev cannot start a second time", user.stop}
+		return finding{warn, setting, number + " is used by this project: " + user.name + "; null dev cannot start a second time", user.stop()}
 	case user.name == "":
 		return finding{warn, setting, number + " is taken, and it cannot be seen by whom; null dev of this project would be right", fix}
 	}
@@ -272,9 +276,17 @@ func lookAtPort(ctx context.Context, s settingsFacts, setting string, port int, 
 
 // portUser is the program that listens on a port.
 type portUser struct {
-	name string // with its process; empty if not known
-	ours bool   // it runs in the project's folder
-	stop string // how to stop one of ours
+	name    string // with its process; empty if not known
+	ours    bool   // it runs in the project's folder
+	process string // the one to stop, for one of ours
+	dev     bool   // that is null dev
+}
+
+func (u portUser) stop() string {
+	if u.dev {
+		return "kill " + u.process + ", or Ctrl+C where null dev runs"
+	}
+	return "kill " + u.process
 }
 
 // findPortUser asks lsof, which may not be installed, or not be allowed to tell.
@@ -288,10 +300,10 @@ func findPortUser(ctx context.Context, port string) (user portUser) {
 	if _, user.ours = ownProcess(ctx, pid); !user.ours {
 		return user
 	}
-	user.stop = "kill " + pid
+	user.process = pid
 	// null dev, or go run ./cmd/dev, would start it again.
 	if name, ours := ownProcess(ctx, parent); ours && (name == "dev" || strings.HasPrefix(name, "dev-")) {
-		user.stop = "kill " + parent + ", or Ctrl+C where null dev runs"
+		user.process, user.dev = parent, true
 	}
 	return user
 }
@@ -342,15 +354,20 @@ func lookAtDatabase(d databaseFacts) finding {
 	return finding{mark: fine, what: what, text: d.name + ", Postgres " + d.version}
 }
 
-func lookAtMigrations(d databaseFacts) finding {
+func lookAtMigrations(d databaseFacts) []finding {
 	const what = "migrations"
 	switch {
 	case d.problem != "":
-		return finding{mark: unchecked, what: what, text: "not checked, because the database cannot be asked"}
+		return []finding{{mark: unchecked, what: what, text: "not checked, because the database cannot be asked"}}
+	case slices.ContainsFunc(d.changed, func(f finding) bool { return f.mark == problem }):
+		return d.changed // none can be applied
 	case len(d.pending) > 0:
-		return finding{warn, what, fmt.Sprintf("%d pending: %s; null dev applies them", len(d.pending), some(d.pending)), "null db migrate"}
+		pending := finding{warn, what, fmt.Sprintf("%d pending: %s; null dev applies them", len(d.pending), some(d.pending)), "null db migrate"}
+		return append(d.changed, pending)
+	case len(d.changed) > 0:
+		return d.changed
 	}
-	return finding{mark: fine, what: what, text: "all applied"}
+	return []finding{{mark: fine, what: what, text: "all applied"}}
 }
 
 // lookAtBackup finds nothing to say where nobody uses backups, as in most projects on

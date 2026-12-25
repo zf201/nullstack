@@ -5,21 +5,19 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"filippo.io/age"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"example.com/app/internal/platform/backup"
 	"example.com/app/internal/platform/config"
@@ -181,7 +179,7 @@ func size(bytes int64) string {
 }
 
 func backupVerify(ctx context.Context, t *tool, args []string) error {
-	cfg, local, err := localDatabase(t.out)
+	cfg, _, err := localDatabase(t.out)
 	if err != nil {
 		return err
 	}
@@ -189,13 +187,13 @@ func backupVerify(ctx context.Context, t *tool, args []string) error {
 	if err != nil {
 		return err
 	}
+	all, err := backup.List(ctx, storage)
+	if err != nil {
+		return err
+	}
 	var odd []error
 	name := strings.Join(args, "")
 	if name == "" {
-		all, err := backup.List(ctx, storage)
-		if err != nil {
-			return err
-		}
 		if len(all) == 0 {
 			return backup.CheckAge(backup.Backup{}, time.Now())
 		}
@@ -203,13 +201,13 @@ func backupVerify(ctx context.Context, t *tool, args []string) error {
 		odd = append(odd, backup.CheckAge(all[0], time.Now()))
 	}
 	start := time.Now()
-	restored, err := restoreNew(ctx, t.out, storage, keys, name, cfg.DatabaseURL, local.Name)
+	restored, err := restoreNew(ctx, t.out, storage, keys, name, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if err := db.Drop(context.WithoutCancel(ctx), restored.address); err != nil {
-			complain(t.err, "the database "+restored.name+" was not dropped: "+err.Error())
+		if err := db.Drop(context.WithoutCancel(ctx), cfg.DatabaseURL, restored.Name); err != nil {
+			complain(t.err, "the database "+restored.Name+" was not dropped: "+err.Error())
 		}
 	}()
 	tables, err := backup.Tables(ctx, restored.address)
@@ -226,6 +224,11 @@ func backupVerify(ctx context.Context, t *tool, args []string) error {
 		return err
 	}
 	fmt.Fprintln(t.out)
+	for _, f := range []finding{compareSize(all, name), otherHosts(all)} {
+		if f.what != "" {
+			f.write(t.out)
+		}
+	}
 	odd = append(odd, oddTables(tables)...)
 	if err := errors.Join(odd...); err != nil {
 		return fmt.Errorf("%s was restored, but something is odd:\n%w", name, err)
@@ -233,6 +236,40 @@ func backupVerify(ctx context.Context, t *tool, args []string) error {
 	finished(t.out, "restored", fmt.Sprintf("%s, %s", count(len(tables), "table"), count(int(rows), "row")), start).write(t.out)
 	fmt.Fprintln(t.out, "  "+name)
 	return nil
+}
+
+// otherHosts warns of a bucket with backups of the app at several addresses, such as
+// production and a test server: a good one of one of them says nothing about the others.
+func otherHosts(all []backup.Backup) finding {
+	var hosts []string
+	for _, b := range all {
+		if !slices.Contains(hosts, b.Host) {
+			hosts = append(hosts, b.Host)
+		}
+	}
+	if len(hosts) < 2 {
+		return finding{}
+	}
+	return finding{warn, "bucket", "has backups of the app at " + strings.Join(hosts, " and ") + "; this one is only of the address in its name", "give each server a bucket of its own"}
+}
+
+// compareSize compares a backup with the one that the same app made before it. A sudden
+// loss of rows is no error for Postgres.
+func compareSize(all []backup.Backup, name string) finding {
+	i := slices.IndexFunc(all, func(b backup.Backup) bool { return b.Name == name })
+	if i < 0 {
+		return finding{}
+	}
+	older := slices.IndexFunc(all[i+1:], func(b backup.Backup) bool { return b.Host == all[i].Host })
+	if older < 0 {
+		return finding{mark: fine, what: "size", text: size(all[i].Size) + ", and there is none before it"}
+	}
+	before := all[i+1+older]
+	f := finding{mark: fine, what: "size", text: fmt.Sprintf("%s, and the one before it has %s", size(all[i].Size), size(before.Size))}
+	if all[i].Size < before.Size/2 {
+		f.mark, f.fix = warn, "see whether rows are missing in the list above: null backup verify "+before.Name
+	}
+	return f
 }
 
 // oddTables says what is wrong with the tables of a restored backup. How many rows
@@ -254,55 +291,50 @@ func oddTables(tables []backup.Table) (odd []error) {
 }
 
 // restoredDatabase is a new one, with the content of a backup.
-type restoredDatabase struct{ address, name string }
+type restoredDatabase struct {
+	db.Local
+	address string
+}
 
 // restoreNew restores a backup into a new database, next to the one at address. If
 // that fails, it leaves none behind.
-func restoreNew(ctx context.Context, out io.Writer, storage *s3.Client, keys []age.Identity, name, address, near string) (r restoredDatabase, err error) {
+//
+// Whoever breaks into the server can write a backup with the public key, and restoring
+// runs what is in it. So the user of the new database is no superuser.
+func restoreNew(ctx context.Context, out io.Writer, storage *s3.Client, keys []age.Identity, name, address string) (r restoredDatabase, err error) {
 	if len(keys) == 0 {
 		return r, errors.New(privateKeySetting + " is missing: without the private key a backup cannot be read")
 	}
+	local, err := db.ParseLocal(address)
+	if err != nil {
+		return r, err
+	}
 	// No project has "__" in the name of its database.
-	r.name = near[:min(len(near), 40)] + "__restored_" + strings.ToLower(rand.Text()[:8])
-	if r.address, err = db.Named(address, r.name); err != nil {
+	newName := local.Name[:min(len(local.Name), 44)] + "__restored_" + strings.ToLower(rand.Text()[:8])
+	if r.address, err = db.CreateLimited(ctx, address, newName); err != nil {
 		return r, err
 	}
-	if err := db.Recreate(ctx, r.address); err != nil {
-		return r, err
-	}
-	command, err := backup.RestoreCommand(ctx, r.address)
-	if err == nil {
-		done := during(out, "restoring "+name)
-		err = backup.Restore(ctx, storage, name, keys, command)
-		done()
+	if r.Local, err = db.ParseLocal(r.address); err == nil {
+		var command *exec.Cmd
+		if command, err = backup.RestoreCommand(ctx, r.address); err == nil {
+			done := during(out, "restoring "+name)
+			err = backup.Restore(ctx, storage, name, keys, command)
+			done()
+		}
 	}
 	if err != nil {
-		return r, errors.Join(err, db.Drop(context.WithoutCancel(ctx), r.address))
+		return r, errors.Join(err, db.Drop(context.WithoutCancel(ctx), address, newName))
 	}
 	return r, nil
 }
 
-// validDatabase leaves out names that mean something else to Postgres or its programs.
-var validDatabase = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
-
 func backupRestore(ctx context.Context, t *tool, args []string) error {
-	flags := flag.NewFlagSet("", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	into := flags.String("into", "", "")
-	var names []string
-	for rest := args; len(rest) > 0; { // flags may stand before and after the name
-		if err := flags.Parse(rest); err != nil {
-			return fmt.Errorf("%w, see: null backup restore --help", err)
-		}
-		if rest = flags.Args(); len(rest) > 0 {
-			names, rest = append(names, rest[0]), rest[1:]
-		}
-	}
+	const keepJobs = "--keep-jobs"
+	names := slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == keepJobs })
 	if len(names) != 1 {
 		return errors.New("name one backup, such as null backup list prints them")
 	}
-
-	cfg, local, err := localDatabase(t.out)
+	cfg, _, err := localDatabase(t.out)
 	if err != nil {
 		return err
 	}
@@ -310,76 +342,45 @@ func backupRestore(ctx context.Context, t *tool, args []string) error {
 	if err != nil {
 		return err
 	}
-	target := cmp.Or(*into, local.Name)
-	if !validDatabase.MatchString(target) || slices.Contains([]string{"postgres", "template0", "template1"}, target) {
-		return fmt.Errorf("--into needs the name of a database, of small letters, digits and _, but not %q", target)
-	}
-	address, err := db.Named(cfg.DatabaseURL, target)
+	r, err := restoreNew(ctx, t.out, storage, keys, names[0], cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
-	if target == local.Name {
-		unlock, free := lockProject(syscall.LOCK_EX)
-		if !free {
-			return errors.New("null dev is running in this project, and its app would go on without its database: stop it, and try again")
-		}
-		defer unlock()
+	jobs := "The jobs that were waiting are deleted, so no mail goes out twice."
+	if slices.Contains(args, keepJobs) {
+		jobs = "It has the jobs that were waiting: an app that uses it does them, and sends their mails."
+	} else if err := backup.DropJobs(ctx, r.address); err != nil {
+		return errors.Join(err, db.Drop(context.WithoutCancel(ctx), cfg.DatabaseURL, r.Name))
 	}
-	if err := mayReplace(ctx, t, address, target); err != nil {
-		return err
-	}
-	restored, err := restoreNew(ctx, t.out, storage, keys, names[0], address, target)
-	if err != nil {
-		return err
-	}
-	if err := db.Replace(ctx, address, restored.name); err != nil {
-		return errors.Join(err, db.Drop(context.WithoutCancel(ctx), restored.address))
-	}
-	fmt.Fprintf(t.out, "%s %s is now the database %s on %s:%s\n", fine.on(t.out), names[0], target, local.Host, local.Port)
-	fmt.Fprintln(t.out, "  It holds the data of real people: drop it when you no longer need it.")
-	if target == local.Name {
-		fmt.Fprintln(t.out, "  If your code has newer migrations, run: null db migrate")
-	}
-	return nil
-}
+	fmt.Fprintf(t.out, `%s %s is in the new database %s
 
-// mayReplace asks for the name of a database that has tables. Only a person can answer.
-func mayReplace(ctx context.Context, t *tool, address, name string) error {
-	tables, err := backup.Tables(ctx, address)
-	const noDatabase = "3D000"
-	if e, ok := errors.AsType[*pgconn.PgError](err); ok && e.Code == noDatabase {
-		return nil
-	}
-	if err != nil || len(tables) == 0 {
-		return err
-	}
-	rows := int64(0)
-	for _, table := range tables {
-		rows += table.Rows
-	}
-	has := fmt.Sprintf("the database %s has %s with %s", name, count(len(tables), "table"), count(int(rows), "row"))
-	if !isTerminal(t.in) {
-		return errors.New(has + ". Only a person can agree to replace it, at a terminal; or restore into another one with --into")
-	}
-	return agreed(answerTo(ctx, t.in, t.out, has+", which will be deleted. To replace it, type its name: "), name)
-}
+  %s
+  To use it, change DATABASE_URL in .env: the user to %s, and the
+  database at its end to %s. The password stays. The user matters too:
+  this one is no superuser, so SQL that somebody hid in the backup cannot run
+  programs on this computer.
 
-func agreed(answer, name string) error {
-	if answer != name {
-		return errors.New("that is not its name, so nothing was changed")
-	}
+  It holds the data of real people. To delete it, change .env back, and run:
+  echo 'DROP DATABASE %s' | null db shell
+`, fine.on(t.out), names[0], r.Name, jobs, r.User, r.Name, r.Name)
 	return nil
 }
 
 // ruleID starts the names of the rules that null backup sets.
 const ruleID = "backup-"
 
-func wantedRules() (rules []s3.Rule) {
+// wantedRules are those of settings.go. A bucket that keeps versions needs to be told
+// also when to delete replaced files.
+func wantedRules(versions bool) (rules []s3.Rule) {
 	for _, r := range []struct {
 		folder string
 		days   int
 	}{{backup.Daily, settings.BackupDailyDays}, {backup.Weekly, settings.BackupWeeklyDays}, {backup.Other, settings.BackupOtherDays}} {
-		rules = append(rules, s3.Rule{ID: ruleID + r.folder, Prefix: r.folder + "/", Days: r.days})
+		rule := s3.Rule{ID: ruleID + r.folder, Prefix: r.folder + "/", Days: r.days}
+		if versions {
+			rule.Replaced = settings.BackupReplacedDays
+		}
+		rules = append(rules, rule)
 	}
 	return rules
 }
@@ -393,14 +394,18 @@ func backupRules(ctx context.Context, t *tool, args []string) error {
 	if err != nil {
 		return err
 	}
+	versions, err := storage.KeepsVersions(ctx)
+	if err != nil {
+		return err
+	}
 	if slices.Contains(args, "--set") {
 		for _, r := range rules {
-			if !strings.HasPrefix(r.ID, ruleID) {
+			if !strings.HasPrefix(r.ID, ruleID) && !r.OnlyUploads { // ours do that too
 				return fmt.Errorf("the bucket has a rule %q that is not from here, and setting others would remove it: "+
 					"use a bucket for the backups alone, or remove the rule first", r.ID)
 			}
 		}
-		if err := storage.SetRules(ctx, wantedRules()); err != nil {
+		if err := storage.SetRules(ctx, wantedRules(versions)); err != nil {
 			return err
 		}
 		if rules, err = storage.Rules(ctx); err != nil { // what the storage has made of it
@@ -410,8 +415,14 @@ func backupRules(ctx context.Context, t *tool, args []string) error {
 	table := tabwriter.NewWriter(t.out, 0, 0, 3, ' ', 0)
 	for _, r := range rules {
 		does := fmt.Sprintf("removed after %s", count(r.Days, "day"))
-		if r.Days == 0 {
+		switch {
+		case r.OnlyUploads:
+			does = "only unfinished uploads are removed"
+		case r.Days == 0:
 			does = "not removed by age"
+		}
+		if r.Replaced > 0 {
+			does += fmt.Sprintf(", replaced ones after %s", count(r.Replaced, "day"))
 		}
 		if r.Off {
 			does += ", but switched off"
@@ -421,14 +432,28 @@ func backupRules(ctx context.Context, t *tool, args []string) error {
 	if err := table.Flush(); err != nil {
 		return err
 	}
-	for _, want := range wantedRules() {
+	return checkRules(rules, versions)
+}
+
+func checkRules(rules []s3.Rule, versions bool) error {
+	const set = "to set the rules: null backup rules --set"
+	for _, want := range wantedRules(versions) {
+		var removes, forgets bool
 		for _, r := range rules {
-			if !r.Off && r.Days > 0 && r.Days < want.Days && strings.HasPrefix(want.Prefix, r.Prefix) {
+			if r.Off || !strings.HasPrefix(want.Prefix, r.Prefix) {
+				continue
+			}
+			if r.Days > 0 && r.Days < want.Days {
 				return fmt.Errorf("the rule %s removes %s too soon: it should stay for %d days, as internal/settings/settings.go says", r.ID, want.Prefix, want.Days)
 			}
+			removes = removes || r.Days == want.Days
+			forgets = forgets || r.Replaced > 0
 		}
-		if !slices.ContainsFunc(rules, func(r s3.Rule) bool { return r.Prefix == want.Prefix && r.Days == want.Days && !r.Off }) {
-			return fmt.Errorf("the bucket has no rule that removes %s after %d days, as internal/settings/settings.go says; to set the rules: null backup rules --set", want.Prefix, want.Days)
+		if !removes {
+			return fmt.Errorf("the bucket has no rule that removes %s after %d days, as internal/settings/settings.go says; %s", want.Prefix, want.Days, set)
+		}
+		if versions && !forgets {
+			return fmt.Errorf("the bucket keeps versions of its files, but no rule removes old ones of %s, so it keeps all backups for good; %s", want.Prefix, set)
 		}
 	}
 	return nil

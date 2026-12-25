@@ -38,8 +38,9 @@ func (c changes) String() string {
 }
 
 // findChanges compares the working tree with the commit that this branch shares
-// with the one it will go to. When there is none, or it cannot tell what a change
-// affects, it returns everything, so that a green line is never empty by mistake.
+// with the one it will go to, or with the last commit if there is no other branch.
+// When nothing changed, or it cannot tell what a change affects, it returns
+// everything, so that a green line is never empty by mistake.
 func findChanges(ctx context.Context) (changes, error) {
 	all := func(why string) (changes, error) {
 		c := everything
@@ -55,14 +56,23 @@ func findChanges(ctx context.Context) (changes, error) {
 	if !local {
 		target = mainBranch(ctx) // an upstream on a server is often the copy of this branch
 	}
-	if target == "" || target == branch {
-		return all("there is no other branch to compare with")
+	branches, _ := gitOutput(ctx, "for-each-ref", "--count=2", "--format=x", "refs/heads", "refs/remotes")
+	alone := branches == "x"
+	if target == "" && !alone {
+		return all("git does not say which branch is the main one")
 	}
-	shared, err := gitOutput(ctx, "merge-base", "HEAD", target)
-	if err != nil {
-		return all("this branch shares no commit with " + target)
+	shared, what := "HEAD", ", the last commit"
+	if alone {
+		what += ", as there is no other branch"
 	}
-	base := commit(ctx, shared) + ", the last commit shared with " + target
+	if target != "" && target != branch {
+		var err error
+		if shared, err = gitOutput(ctx, "merge-base", "HEAD", target); err != nil {
+			return all("this branch shares no commit with " + target)
+		}
+		what = ", the last commit shared with " + target
+	}
+	base := commit(ctx, shared) + what
 	files, err := changedSince(ctx, shared)
 	if err != nil {
 		return all("git cannot tell what changed")

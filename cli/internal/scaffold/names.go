@@ -23,6 +23,9 @@ const (
 	templatePassword = "nullapp-password"
 	templatePostgres = "127.0.0.1:55432"
 	templateRedis    = "127.0.0.1:55379"
+	templateAPI      = "\nPORT=8080\n"
+	templateBaseURL  = "BASE_URL=http://127.0.0.1:5173"
+	templateWeb      = "\nWEB_PORT=5173\n"
 )
 
 type replacer interface{ Replace(string) string }
@@ -35,7 +38,7 @@ func (o Options) renames() (replacer, error) {
 	random := make([]byte, 3)
 	rand.Read(random) // never fails
 	suffix := hex.EncodeToString(random)
-	postgres, redis, err := ports(suffix, portIsFree)
+	port, err := ports(suffix, portIsFree)
 	if err != nil {
 		return nil, err
 	}
@@ -50,8 +53,11 @@ func (o Options) renames() (replacer, error) {
 		templateName+"__template_", testPrefix(database)+"__template_",
 		templateName, database,
 		templateTitle, title(o.Name),
-		templatePostgres, "127.0.0.1:"+strconv.Itoa(postgres),
-		templateRedis, "127.0.0.1:"+strconv.Itoa(redis),
+		templatePostgres, "127.0.0.1:"+strconv.Itoa(port[0]),
+		templateRedis, "127.0.0.1:"+strconv.Itoa(port[1]),
+		templateAPI, "\nPORT="+strconv.Itoa(port[2])+"\n",
+		templateBaseURL, "BASE_URL=http://127.0.0.1:"+strconv.Itoa(port[3]),
+		templateWeb, "\nWEB_PORT="+strconv.Itoa(port[3])+"\n",
 	), nil
 }
 
@@ -89,10 +95,10 @@ func hash(s string) uint32 {
 }
 
 const (
-	// From here on, two for each project. Linux takes ports from 32768 for outgoing
-	// connections.
-	firstPort = 20000
-	portPairs = 6000
+	// From here on, a group for each project. Linux takes ports from 32768 for outgoing
+	// connections. Browsers refuse some ports, but none that is so high.
+	firstPort  = 20000
+	portGroups = 3000
 )
 
 // commonPorts in this range belong to other programs that developers run.
@@ -101,19 +107,21 @@ var commonPorts = []int{
 	27015, 27017, 27018, 27019, 28015, 28017, 28080, 28081, 29092, 30000, 30303, 31000,
 }
 
-// ports returns the ports of the project's Postgres and Redis. They come from the
-// project's suffix, so that projects rarely share one, and move on when one is
-// taken.
-func ports(suffix string, free func(port int) bool) (postgres, redis int, err error) {
-	usable := func(port int) bool { return !slices.Contains(commonPorts, port) && free(port) }
-	start := int(hash(suffix) % portPairs)
+// ports returns the ports of the project's Postgres, Redis, API and web app. They come
+// from the project's suffix, so that projects rarely share one, and move on when one
+// is taken.
+func ports(suffix string, free func(port int) bool) (group [4]int, err error) {
+	unusable := func(port int) bool { return slices.Contains(commonPorts, port) || !free(port) }
+	start := int(hash(suffix) % portGroups)
 	for i := range 100 {
-		postgres = firstPort + 2*((start+i)%portPairs)
-		if usable(postgres) && usable(postgres+1) {
-			return postgres, postgres + 1, nil
+		for j := range group {
+			group[j] = firstPort + (start+i)%portGroups*len(group) + j
+		}
+		if !slices.ContainsFunc(group[:], unusable) {
+			return group, nil
 		}
 	}
-	return 0, 0, errors.New("found no free ports for the database on 127.0.0.1")
+	return group, errors.New("found no free ports on 127.0.0.1")
 }
 
 func portIsFree(port int) bool {
@@ -140,7 +148,7 @@ var (
 func (o Options) Check() error {
 	switch {
 	case !validName.MatchString(o.Name):
-		return fmt.Errorf("the name %q does not work\nUse lower-case letters, digits and single -, such as my-shop.", o.Name)
+		return fmt.Errorf("the name %q does not work\nStart with a letter, then use lower-case letters, digits and single -, such as my-shop.", o.Name)
 	case len(o.Name) < 3 || len(o.Name) > 40:
 		return fmt.Errorf("the name %s does not work: it must have 3 to 40 characters", o.Name)
 	case o.Name == templateName:

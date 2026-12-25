@@ -47,17 +47,6 @@ func TestToolsGoOnlyToTheDatabaseOfTheAddress(t *testing.T) {
 	}
 }
 
-func TestNamed(t *testing.T) {
-	for address, want := range map[string]string{
-		"postgres://ana:s3%2Fcret@127.0.0.1:5432/shop":                                       "postgres://ana:s3%2Fcret@127.0.0.1:5432/other",
-		"postgres://ana@127.0.0.1:5432/?dbname=shop&sslmode=disable&sslrootcert=/my%20+.pem": "postgres://ana@127.0.0.1:5432/other?sslmode=disable&sslrootcert=/my%20+.pem",
-	} {
-		if got, err := db.Named(address, "other"); err != nil || got != want {
-			t.Errorf("Named(%s) = %s, %v; want %s", address, got, err, want)
-		}
-	}
-}
-
 func TestMajor(t *testing.T) {
 	for version, want := range map[string]int{"13.23": 13, "19beta1": 19, "9.6.1": 9, "": 0, "devel": 0} {
 		if got := db.Major(version); got != want {
