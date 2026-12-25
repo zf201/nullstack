@@ -582,6 +582,7 @@ func TestFlagsForProjectsDoNotBreakGo(t *testing.T) {
 	t.Setenv("GOCACHE", strings.TrimSpace(string(cache)))
 	t.Setenv("GOENV", "off")
 	t.Setenv("GOPATH", t.TempDir())
+	t.Setenv("GOMODCACHE", "") // in GOPATH: these releases must never get into the real cache
 	t.Setenv("GOPROXY", "file://"+proxy)
 	t.Setenv("GOSUMDB", "off")
 	for _, flag := range []string{"-mod=vendor", "-modfile=" + filepath.Join(proxy, "other.mod")} {
