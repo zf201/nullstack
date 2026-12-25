@@ -204,9 +204,11 @@ test("sends a code again after a while", async () => {
 test("a session that has ended leads to the sign-in at the next request, which says so", async () => {
   signedIn = true;
   const { queryClient } = open("/profile?a=b");
+  // The page does not ask for the session itself, so only this query can notice.
+  queryClient.setQueryDefaults(["session"], { refetchOnMount: false });
   await screen.findByRole("heading", { name: "Profile" });
-  // Only this query hears of it, so no other request can lead to the sign-in here.
-  const signedOut = { status: 401, code: "unauthenticated", title: "Sign in first" };
+  signedIn = false; // signed out in another tab
+  const signedOut = Object.assign(new Error(), { status: 401, title: "Sign in first" });
   await expect(queryClient.fetchQuery({ queryKey: ["any"], queryFn: () => Promise.reject(signedOut) })).rejects.toBe(signedOut);
   await screen.findByRole("heading", { name: "Sign in" });
   expect(address()).toBe("/sign-in?next=%2Fprofile%3Fa%3Db");
