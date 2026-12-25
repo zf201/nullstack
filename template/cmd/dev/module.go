@@ -161,7 +161,7 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 		fmt.Fprintf(t.out, "Who deletes their account also deletes their %s: say so in web/src/lib/texts.ts.\n", m.Plural)
 	}
 	if m.OfUser && m.Parent != nil && !m.Parent.OfUser {
-		fmt.Fprintf(t.out, "Everybody shares the %s: who cannot delete one sees that some %s belong to it, but not whose.\n", m.Parent.Plural, m.Plural)
+		fmt.Fprintf(t.out, "All users share the %s. Whoever tries to delete one that has %s learns that it has some,\nbut not whose.\n", m.Parent.Plural, m.Plural)
 	}
 	fmt.Fprintf(t.out, "Next: null check, and look at /%s while null dev runs. Then write its rules, in\n%s, each with a test.\n", m.Path, files[0].path)
 	return nil
