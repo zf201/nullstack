@@ -6,13 +6,15 @@ Look here before you write interface code. Everything is shown in every state at
 
 ## How to make a page
 
-1. A list: copy `src/features/customers/CustomerList.tsx`. `ListPage` shows it in every state; the operation answers `{ items, next }`.
-2. One record: copy `src/features/customers/CustomerDetails.tsx`, and `useDeleteCustomer.ts` for deleting.
+`null make module` writes all of this for a new module, in `src/features/<name>`. By hand, start from the files of a module that has them:
+
+1. A list: `<Type>List.tsx`. `ListPage` shows it in every state; the operation answers `{ items, next }`.
+2. One record: `<Type>Details.tsx`, and `useDelete<Type>.ts` for deleting.
 3. Return it from a page in `src/pages`, add the page to `src/App.tsx`, and to `src/nav.ts` if it belongs in the sidebar.
 
 ## How to make a form
 
-This one adds and changes an order. In a feature, `save` is the `mutateAsync` of a mutation: `src/features/customers/CustomerForm.tsx` shows that, what to refresh, and `reload` for when two people change the same record.
+This one adds and changes an order. In a feature, `save` is the `mutateAsync` of a mutation: the `<Type>Form.tsx` of a module shows that, what to refresh, and `reload` for when two people change the same record.
 
 ```tsx
 import { listCustomers } from "../../api";

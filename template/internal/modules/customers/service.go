@@ -112,8 +112,8 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, edit CustomerEdit) (
 // means all of it. One to whom data of other modules belongs stays.
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	_, err := db.New(s.pool).DeleteCustomer(ctx, id)
-	if platformdb.IsInUse(err) {
-		return apperr.Conflict("customer_in_use", "other data still belongs to this customer")
+	if others := platformdb.UsedBy(err); others != "" {
+		return apperr.Conflict("customer_in_use", others+" still belong to this customer")
 	}
 	return platformdb.OrNotFound(err, "customer")
 }

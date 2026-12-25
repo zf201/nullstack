@@ -154,6 +154,7 @@ type DeleteExpiredSessionsParams struct {
 	Longest time.Duration
 }
 
+// All users: a job cleans up.
 func (q *Queries) DeleteExpiredSessions(ctx context.Context, arg DeleteExpiredSessionsParams) error {
 	_, err := q.db.Exec(ctx, deleteExpiredSessions, arg.Idle, arg.Longest)
 	return err
@@ -172,6 +173,7 @@ const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions WHERE token_hash = $1
 `
 
+// All users: the token is that of one session.
 func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 	_, err := q.db.Exec(ctx, deleteSession, tokenHash)
 	return err
@@ -237,6 +239,7 @@ type GetSessionUserRow struct {
 	IsStale bool
 }
 
+// All users: the token tells who it is.
 func (q *Queries) GetSessionUser(ctx context.Context, arg GetSessionUserParams) (GetSessionUserRow, error) {
 	row := q.db.QueryRow(ctx, getSessionUser,
 		arg.TouchAfter,
@@ -369,6 +372,7 @@ const touchSession = `-- name: TouchSession :exec
 UPDATE sessions SET last_used_at = now() WHERE token_hash = $1
 `
 
+// All users: the token is that of one session.
 func (q *Queries) TouchSession(ctx context.Context, tokenHash []byte) error {
 	_, err := q.db.Exec(ctx, touchSession, tokenHash)
 	return err

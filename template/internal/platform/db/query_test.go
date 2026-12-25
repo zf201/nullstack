@@ -126,14 +126,14 @@ func TestForeignKeys(t *testing.T) {
 	if err := run("INSERT INTO test_children VALUES (4)"); !db.IsMissing(err, "child_parent") || db.IsMissing(err, "other") {
 		t.Errorf("a child without its parent: %v, want it missing through child_parent only", err)
 	}
-	for sql, want := range map[string]bool{
-		"DELETE FROM test_parents WHERE id = 1":  true,
-		"DELETE FROM test_parents WHERE id = 2":  true,
-		"DELETE FROM test_parents WHERE id = 3":  false,
-		"INSERT INTO test_parents VALUES (NULL)": false,
+	for sql, want := range map[string]string{
+		"DELETE FROM test_parents WHERE id = 1":  "test children",
+		"DELETE FROM test_parents WHERE id = 2":  "test strict children",
+		"DELETE FROM test_parents WHERE id = 3":  "",
+		"INSERT INTO test_parents VALUES (NULL)": "",
 	} {
-		if err := run(sql); db.IsInUse(err) != want {
-			t.Errorf("%s: %v, want IsInUse = %t", sql, err, want)
+		if err := run(sql); db.UsedBy(err) != want {
+			t.Errorf("%s: %v, used by %q, want %q", sql, err, db.UsedBy(err), want)
 		}
 	}
 }

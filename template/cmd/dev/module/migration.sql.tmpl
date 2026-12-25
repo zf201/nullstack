@@ -1,20 +1,32 @@
 -- +goose Up
+[[- if and .Parent .Parent.OfUser]]
+-- The foreign key of [[.Plural]] needs it.
+CREATE UNIQUE INDEX IF NOT EXISTS [[.Parent.Table]]_user_id_id_key ON [[.Parent.Table]] (user_id, id);
+[[end]]
 CREATE TABLE [[.Table]] (
     [[.Pad "id"]] uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+[[- if .OfUser]]
+    -- Whoever deletes their account deletes [[.Plural]] too.
+    [[.Pad "user_id"]] uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+[[- end]]
 [[- with .Parent]]
     -- As long as [[$.Plural]] belong to it, [[a .One]] cannot be deleted. ON DELETE CASCADE
-    -- after REFERENCES would delete them too.
-    [[$.Pad .Column]] uuid NOT NULL REFERENCES [[.Table]],
+    -- after REFERENCES would delete them too.[[if .OfUser]] The foreign key is below.[[end]]
+    [[$.Pad .Column]] uuid NOT NULL[[if not .OfUser]] REFERENCES [[.Table]][[end]],
 [[- end]]
 [[- range .Fields]]
     [[$.Pad .Column]] [[.SQL]],
 [[- end]]
     [[.Pad "version"]] integer NOT NULL DEFAULT 1,
     [[.Pad "created_at"]] timestamptz NOT NULL DEFAULT now()
+[[- if and .Parent .Parent.OfUser]],
+    -- With the user, so that nobody can add [[a .One]] to [[a .Parent.One]] of somebody else.
+    CONSTRAINT [[.Table]]_[[.Parent.Column]]_fkey FOREIGN KEY (user_id, [[.Parent.Column]]) REFERENCES [[.Parent.Table]] (user_id, id)
+[[- end]]
 );
 
--- The order of the list.
-CREATE INDEX [[.Table]]_newest ON [[.Table]] (created_at DESC, id DESC);
+-- The order of the list[[if .OfUser]], for one user[[end]].
+CREATE INDEX [[.Table]]_newest ON [[.Table]] ([[if .OfUser]]user_id, [[end]]created_at DESC, id DESC);
 [[- with .Parent]]
 
 -- The same for one [[.One]]. Postgres also uses it before a delete.

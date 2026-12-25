@@ -52,8 +52,8 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, edit ProfileEdit) (U
 // keep of the user goes too, or stops this: their foreign key decides.
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	_, err := db.New(s.pool).DeleteUser(ctx, id)
-	if platformdb.IsInUse(err) {
-		return apperr.Conflict("account_in_use", "other data still belongs to this account")
+	if others := platformdb.UsedBy(err); others != "" {
+		return apperr.Conflict("account_in_use", others+" still belong to this account")
 	}
 	return platformdb.OrNotFound(err, "user")
 }

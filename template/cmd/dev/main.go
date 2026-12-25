@@ -60,7 +60,7 @@ the comment above a component, which is in the index web/src/ui/README.md.
 
   null gen`},
 	{group: "Every day", name: "make module", summary: "write a module, from the table to the web page", takes: "<name>",
-		flags: []string{"--fields", "--belongs-to", "--singular", "--dry-run"}, parses: true, run: makeModule, help: `
+		flags: []string{"--fields", "--owner", "--belongs-to", "--icon", "--singular", "--dry-run"}, parses: true, run: makeModule, help: `
 Give it a name in the plural and its fields. It writes a migration, queries,
 service, API and web pages with their tests, and samples, connects them and
 runs null gen. It overwrites nothing, and changes nothing if something is
@@ -69,8 +69,12 @@ wrong. Afterwards the code is yours: add the rules.
   --fields       name:kind, with spaces between them. A kind is string, text
                  (of several lines), email, int, bool, date, money, or a
                  choice such as open|done. A ? at the end means that it may
-                 be empty. The first string names the record in lists
+                 be empty. The first string names the record in lists. A
+                 list shows up to four more: choices, amounts, days, others
+  --owner        who may see and change a record: user, only the one who made
+                 it, or everyone who signs in. Anyone can sign up
   --belongs-to   a module of which each new record needs one
+  --icon         one of web/src/ui/icons.tsx, for the navigation
   --singular     if the singular of the name is guessed wrong
   --dry-run      only say which files it would write
 

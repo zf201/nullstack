@@ -1,3 +1,5 @@
+[[- $user := "" -]][[- $userID := "" -]][[- if .OfUser]][[$user = "userID uuid.UUID, "]][[$userID = "userID, "]][[end -]]
+[[- $ofParent := "" -]][[- $ofParentUser := "" -]][[- if and .Parent .Parent.OfUser]][[$ofParent = "userID, "]][[$ofParentUser = "userID uuid.UUID, "]][[end -]]
 package [[.Package]]
 
 import (
@@ -22,7 +24,8 @@ import (
 	"example.com/app/internal/settings"
 )
 
-// Service holds the use cases of [[.Plural]].
+// Service holds the use cases of [[.Plural]].[[if .OfUser]] Each belongs to a user, and for
+// everybody else it does not exist.[[end]]
 type Service struct {
 	pool *pgxpool.Pool
 [[- with .Parent]]
@@ -37,30 +40,33 @@ func NewService(pool *pgxpool.Pool[[with .Parent]], [[.Var]]Service *[[.Package]
 }
 
 // Create saves a new [[.One]].
-func (s *Service) Create(ctx context.Context, in New[[.Type]]) ([[.Type]], error) {
+func (s *Service) Create(ctx context.Context, [[$user]]in New[[.Type]]) ([[.Type]], error) {
 	values, err := clean(in)
 	if err != nil {
 		return [[.Type]]{}, err
 	}
+[[- if .OfUser]]
+	values.UserID = userID
+[[- end]]
 	row, err := db.New(s.pool).Create[[.Type]](ctx, values)
 [[- if .Parent]]
 	if err != nil {
 		return [[.Type]]{}, refused(err)
 	}
-	return s.fromRow(ctx, row)
+	return s.fromRow(ctx, [[$ofParent]]row)
 [[- else]]
 	return fromRow(row), err
 [[- end]]
 }
 
 // Get returns one [[.One]].
-func (s *Service) Get(ctx context.Context, id uuid.UUID) ([[.Type]], error) {
-	row, err := db.New(s.pool).Get[[.Type]](ctx, id)
+func (s *Service) Get(ctx context.Context, [[$userID]]id uuid.UUID) ([[.Type]], error) {
+	row, err := db.New(s.pool).Get[[.Type]](ctx, [[if .OfUser]]db.Get[[.Type]]Params{ID: id, UserID: userID}[[else]]id[[end]])
 [[- if .Parent]]
 	if err != nil {
 		return [[.Type]]{}, platformdb.OrNotFound(err, "[[.One]]")
 	}
-	return s.fromRow(ctx, row)
+	return s.fromRow(ctx, [[$ofParent]]row)
 [[- else]]
 	return fromRow(row), platformdb.OrNotFound(err, "[[.One]]")
 [[- end]]
@@ -68,13 +74,16 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) ([[.Type]], error) {
 
 // List returns the [[.Plural]] that pass the filter, newest first. For the first page
 // after is empty, for others it is the Next of the page before.
-func (s *Service) List(ctx context.Context, filter [[.Type]]Filter, after string) ([[.Type]]Page, error) {
+func (s *Service) List(ctx context.Context, [[$user]]filter [[.Type]]Filter, after string) ([[.Type]]Page, error) {
 	search, searchErr := text.Line("search", filter.Search, 0, 254)
 	afterCreatedAt, afterID, afterErr := platformdb.After(after)
 	if err := cmp.Or(searchErr, afterErr); err != nil {
 		return [[.Type]]Page{}, err
 	}
 	rows, err := db.New(s.pool).List[[.Types]](ctx, db.List[[.Types]]Params{
+[[- if .OfUser]]
+		UserID: userID,
+[[- end]]
 		Pattern: "%" + platformdb.EscapeLike(search) + "%",
 [[- range .ChoiceFields]]
 		[[.Go]]: string(filter.[[.Go]]),
@@ -91,7 +100,7 @@ func (s *Service) List(ctx context.Context, filter [[.Type]]Filter, after string
 	}
 	rows, next := platformdb.Page(rows, func(last db.[[.Row]]) (time.Time, uuid.UUID) { return last.CreatedAt, last.ID })
 [[- if .Parent]]
-	items, err := s.fromRows(ctx, rows)
+	items, err := s.fromRows(ctx, [[$ofParent]]rows)
 	return [[.Type]]Page{Items: items, Next: next}, err
 [[- else]]
 	items := make([][[.Type]], 0, len(rows)) // not nil, which would be null in JSON
@@ -104,20 +113,23 @@ func (s *Service) List(ctx context.Context, filter [[.Type]]Filter, after string
 
 // Update saves an edit, unless the [[.One]] has changed since the user saw it:
 // it would undo what somebody else has done.
-func (s *Service) Update(ctx context.Context, id uuid.UUID, edit [[.Type]]Edit) ([[.Type]], error) {
+func (s *Service) Update(ctx context.Context, [[$userID]]id uuid.UUID, edit [[.Type]]Edit) ([[.Type]], error) {
 	values, err := clean(New[[.Type]]{[[range $i, $go := .Gos]][[if $i]], [[end]][[$go]]: edit.[[$go]][[end]]})
 	if err != nil {
 		return [[.Type]]{}, err
 	}
 	row, err := db.New(s.pool).Update[[.Type]](ctx, db.Update[[.Type]]Params{
 		ID: id,
+[[- if .OfUser]]
+		UserID: userID,
+[[- end]]
 		Version: edit.Version,
 [[- range .Gos]]
-		[[.]]: values.[[.]],
+		[[.]]: values[[if not $.IsSingle]].[[.]][[end]],
 [[- end]]
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		if _, err := s.Get(ctx, id); err != nil {
+		if _, err := s.Get(ctx, [[$userID]]id); err != nil {
 			return [[.Type]]{}, err
 		}
 		return [[.Type]]{}, apperr.Conflict("[[.Code]]_changed", "somebody else has changed this [[.One]]; load it again")
@@ -126,7 +138,7 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, edit [[.Type]]Edit) 
 	if err != nil {
 		return [[.Type]]{}, refused(err)
 	}
-	return s.fromRow(ctx, row)
+	return s.fromRow(ctx, [[$ofParent]]row)
 [[- else]]
 	return fromRow(row), err
 [[- end]]
@@ -134,15 +146,16 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, edit [[.Type]]Edit) 
 
 // Delete removes [[a .One]] for good, whatever its version: who deletes [[a .One]]
 // means all of it. One to which data of other modules belongs stays.
-func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := db.New(s.pool).Delete[[.Type]](ctx, id)
-	if platformdb.IsInUse(err) {
-		return apperr.Conflict("[[.Code]]_in_use", "other data still belongs to this [[.One]]")
+func (s *Service) Delete(ctx context.Context, [[$userID]]id uuid.UUID) error {
+	_, err := db.New(s.pool).Delete[[.Type]](ctx, [[if .OfUser]]db.Delete[[.Type]]Params{ID: id, UserID: userID}[[else]]id[[end]])
+	if others := platformdb.UsedBy(err); others != "" {
+		return apperr.Conflict("[[.Code]]_in_use", others+" still belong to this [[.One]]")
 	}
 	return platformdb.OrNotFound(err, "[[.One]]")
 }
 [[with .Parent]]
-// refused says it in words when the table refuses to save [[a $.One]].
+// refused says it in words when the table refuses to save [[a $.One]].[[if .OfUser]] It does
+// so for [[a .One]] of somebody else too.[[end]]
 func refused(err error) error {
 	if platformdb.IsMissing(err, "[[$.Table]]_[[.Column]]_fkey") {
 		return apperr.Invalid("[[.JSON]]", "is not [[a .One]]")
@@ -152,10 +165,13 @@ func refused(err error) error {
 [[end]]
 // clean returns the input as it is stored, or says what is wrong with it. The
 // lengths are those of New[[.Type]] and of the table.
-func clean(in New[[.Type]]) (db.Create[[.Type]]Params, error) {
+func clean(in New[[.Type]]) ([[if .IsSingle]]string[[else]]db.Create[[.Type]]Params[[end]], error) {
 [[- range .Cleaned]]
 	[[.Local]], [[.JSON]]Err := [[.Clean]]
 [[- end]]
+[[- if .IsSingle]]
+	return [[.Label.Stored]], [[.Label.JSON]]Err
+[[- else]]
 	return db.Create[[.Type]]Params{
 [[- with .Parent]]
 		[[.Go]]: in.[[.Go]],
@@ -163,11 +179,12 @@ func clean(in New[[.Type]]) (db.Create[[.Type]]Params, error) {
 [[- range .Fields]]
 		[[.Go]]: [[.Stored]],
 [[- end]]
-	}, cmp.Or([[range $i, $f := .Cleaned]][[if $i]], [[end]][[$f.JSON]]Err[[end]])
+	}, [[if eq (len .Cleaned) 1]][[.Label.JSON]]Err[[else]]cmp.Or([[range $i, $f := .Cleaned]][[if $i]], [[end]][[$f.JSON]]Err[[end]])[[end]]
+[[- end]]
 }
 [[if .Parent]]
-func (s *Service) fromRow(ctx context.Context, row db.[[.Row]]) ([[.Type]], error) {
-	items, err := s.fromRows(ctx, []db.[[.Row]]{row})
+func (s *Service) fromRow(ctx context.Context, [[$ofParentUser]]row db.[[.Row]]) ([[.Type]], error) {
+	items, err := s.fromRows(ctx, [[$ofParent]][]db.[[.Row]]{row})
 	if err != nil {
 		return [[.Type]]{}, err
 	}
@@ -175,12 +192,12 @@ func (s *Service) fromRow(ctx context.Context, row db.[[.Row]]) ([[.Type]], erro
 }
 
 // fromRows asks for the names of all [[.Parent.Plural]] at once.
-func (s *Service) fromRows(ctx context.Context, rows []db.[[.Row]]) ([][[.Type]], error) {
+func (s *Service) fromRows(ctx context.Context, [[$ofParentUser]]rows []db.[[.Row]]) ([][[.Type]], error) {
 	ids := make([]uuid.UUID, 0, len(rows))
 	for _, row := range rows {
 		ids = append(ids, row.[[.Parent.Go]])
 	}
-	names, err := s.[[.Parent.Package]].Names(ctx, ids)
+	names, err := s.[[.Parent.Package]].Names(ctx, [[$ofParent]]ids)
 	if err != nil {
 		return nil, err
 	}

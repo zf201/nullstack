@@ -139,7 +139,7 @@ The first run builds the tools, which can take minutes.
 Writes a module through every layer: migration, queries, service, API operations, a list with search and filters, a form, a page for one record, and the tests of all of them. It connects them, runs `null gen` and formats everything, so `null check` passes as it is.
 
 ```sh
-null make module projects --fields "title:string status:open|active|done due:date? total:money notes:text?" --belongs-to customers
+null make module projects --fields "title:string status:open|active|done due:date? total:money notes:text?" --owner everyone --belongs-to customers
 ```
 
 The name is a plural, such as `projects` or `order-lines`.
@@ -147,9 +147,14 @@ The name is a plural, such as `projects` or `order-lines`.
 | Flag | Meaning |
 |---|---|
 | `--fields "<name>:<kind> …"` | the fields, in quotes, because of the `?` and `\|`; at least one must be a `string`, and the first one is what a record is called in lists and links |
-| `--belongs-to <module>` | each record needs one of that module, such as a customer: the form searches for it, the list shows its name, and it cannot be deleted while something belongs to it |
+| `--owner user` | only the user who made a record can see, change or delete it. For everybody else it does not exist. It is deleted with the account |
+| `--owner everyone` | everybody who signs in sees, changes and deletes all records. [Anyone can sign up](security.md) |
+| `--belongs-to <module>` | each record needs one of that module, such as a customer: the form searches for it, the list shows its name, and it cannot be deleted while something belongs to it. Its page gets a link to what belongs to it. If its records belong to a user, the new ones must too, and to the same one. The other way round, private records below shared ones, everybody who tries to delete the shared one sees that something still belongs to it, but not whose |
+| `--icon <name>` | the icon in the navigation, one of those in `web/src/ui/icons.tsx`; its first lines say how to add one. Without this it is `package` |
 | `--singular <name>` | if the command guesses the singular wrong; it prints its guess |
 | `--dry-run` | only list the files, and print the guessed singular |
+
+`--owner` has no default, because a guess could show somebody's data to the world. What `user` writes is in [Structure](structure.md#records-that-belong-to-a-user).
 
 | Kind | Is |
 |---|---|
@@ -163,6 +168,10 @@ The name is a plural, such as `projects` or `order-lines`.
 | `open\|active\|done` | one of these values; a new record starts with the first |
 
 A `?` at the end means that the field may be empty. `bool` and choices always have a value.
+
+The list shows the name of the record and up to four more columns, or there would be no room: what it belongs to, each choice, then amounts, days and the others. A `text` is only on the page of the record. Change this in `columns` of the list.
+
+For a number that the app gives, such as 2026-001, leave it out and [add it afterwards](add-a-field.md#a-number-that-the-app-gives).
 
 The form is a dialog, which gets too long with more than about five to eight fields. Then move it to a page with its own route: put the same fields into `<form {...form.props}>`, show `form.notice` in a `Notice`, add a submit button, and call `useAskToLeave` as `web/src/layouts/FormDialog.tsx` does.
 

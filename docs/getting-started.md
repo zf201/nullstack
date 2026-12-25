@@ -66,10 +66,10 @@ If anything else does not work, run [`null doctor`](commands.md#null-doctor). It
 Say your customers have projects. This command makes everything for them, from the table to the pages. Leave `null dev` running, and use a second terminal in the folder `shop`:
 
 ```sh
-null make module projects --fields "title:string status:open|active|done dueOn:date? total:money? notes:text?" --belongs-to customers
+null make module projects --fields "title:string status:open|active|done dueOn:date? total:money? notes:text?" --owner everyone --belongs-to customers
 ```
 
-A `?` means that a field may be empty. [Commands](commands.md#null-make-module) lists all kinds of fields.
+A `?` means that a field may be empty. `--owner everyone` means that all who sign in share the projects, as they do the customers; with `--owner user`, each has their own. [Commands](commands.md#null-make-module) lists all kinds of fields.
 
 Look at the browser: there is a page Projects. Add a project for one of your customers. Search, filter by status, open it, change it, delete it. Then try to delete a customer who has a project.
 

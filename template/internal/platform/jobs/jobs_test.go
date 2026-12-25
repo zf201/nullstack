@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -287,6 +288,9 @@ func TestRun(t *testing.T) {
 	}
 	testkit.Exec(t, pool, `INSERT INTO river_job (kind, args, max_attempts, state) VALUES
 		('test.job', '{"secret": "old"}', 1, 'available'), ('test.job', '{"secret": "new"}', 1, 'available')`)
+	if waiting := testkit.WaitingJobs(t, pool, "test.job"); !reflect.DeepEqual(waiting, []map[string]any{{"secret": "old"}, {"secret": "new"}}) {
+		t.Errorf("waiting = %v, want both, the oldest first", waiting)
+	}
 	if err := client.Run(t.Context(), "test.job"); err == nil || err.Error() != "no luck" || !slices.Equal(secrets, []string{"new"}) {
 		t.Errorf("Run = %v with %q, want the error of the newest job", err, secrets)
 	}

@@ -52,7 +52,7 @@ export function [[.Type]]List() {
 [[- end]]
         ]}
 [[- end]]
-        empty={{ icon: "package", title: "No [[.Plural]] yet", text: "[[.Title]] you add show up here, newest first." }}
+        empty={{ icon: "[[.Icon]]", title: "No [[.Plural]] yet", text: "[[.Title]] you add show up here, newest first." }}
         columns={[
           { header: "[[.Label.Label]]", cell: ([[.Var]]) => [[.Label.Show .Var]] },
 [[- with .Parent]]
@@ -64,7 +64,7 @@ export function [[.Type]]List() {
           { header: "Added", cell: ([[.Var]]) => <Time value={[[.Var]].createdAt} />, muted: true, hideBelow: "md", width: "sm:w-37" },
         ]}
 [[- with .Secondary]]
-        secondary={([[$.Var]]) => [[$.Var]].[[.]]}
+        secondary={([[$.Var]]) => [[.]]}
 [[- end]]
         rowHref={([[.Var]]) => `/[[.Path]]/${[[.Var]].id}`}
         rowName={([[.Var]]) => [[.Var]].[[.Label.JSON]]}

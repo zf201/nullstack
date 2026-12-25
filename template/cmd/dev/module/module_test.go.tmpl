@@ -21,13 +21,16 @@ type rig struct {
 [[- with .Parent]]
 	[[.JSONGo]] uuid.UUID // of the one [[.One]] there is
 [[- end]]
+[[- if .OfUser]]
+	user *httpx.User // to whom all [[.Plural]] of the rig belong
+[[- end]]
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	pool := testkit.Database(t)
 [[- with .Parent]]
-	r := &rig{pool: pool, [[.JSONGo]]: uuid.New()}
+	r := &rig{pool: pool, [[.JSONGo]]: uuid.New()[[if $.OfUser]], user: testkit.User(t, pool, "Ana")[[end]]}
 	// The service of [[.Plural]] is only asked for names here, so it needs nothing else.
 	r.Service = [[$.Package]].NewService(pool, [[.New]])
 [[- range .Inserts]]
@@ -36,13 +39,13 @@ func newRig(t *testing.T) *rig {
 	testkit.Exec(t, pool, "[[.Insert]]", r.[[.JSONGo]])
 	return r
 [[- else]]
-	return &rig{Service: [[.Package]].NewService(pool), pool: pool}
+	return &rig{Service: [[.Package]].NewService(pool), pool: pool[[if .OfUser]], user: testkit.User(t, pool, "Ana")[[end]]}
 [[- end]]
 }
 
 // api returns a client for the module's operations.
 func (r *rig) api(t *testing.T) *testkit.APIClient {
-	return testkit.API(t, func(a *httpx.API) { [[.Package]].RegisterHTTP(a, r.Service) })
+	return testkit.API(t, func(a *httpx.API) { [[.Package]].RegisterHTTP(a, r.Service) })[[if .OfUser]].As(r.user)[[end]]
 }
 
 // input returns [[a .One]] that can be created.
@@ -72,7 +75,7 @@ func (r *rig) edit([[.LabelLocal]] string) [[.Package]].[[.Type]]Edit {
 
 func (r *rig) create(t *testing.T, [[.LabelLocal]] string) [[.Package]].[[.Type]] {
 	t.Helper()
-	created, err := r.Create(t.Context(), r.input([[.LabelLocal]]))
+	created, err := r.Create(t.Context(), [[if .OfUser]]r.user.ID, [[end]]r.input([[.LabelLocal]]))
 	if err != nil {
 		t.Fatalf("create %q: %v", [[.LabelLocal]], err)
 	}

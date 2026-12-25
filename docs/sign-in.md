@@ -47,7 +47,7 @@ A session ends after 7 days without use, or 30 days in all. The sign-in then say
 | who may see which page | `web/src/App.tsx` |
 | the key for the hashes | [`APP_KEY`](settings.md#app_key) |
 
-The tables are `users`, `sessions`, `sign_in_requests` and `sign_in_limits`. Leave the last three out of a backup: with an old one, sessions that people have ended would work again.
+The tables are `users`, `sessions`, `sign_in_requests` and `sign_in_limits`. [Backups](backups.md) leave out the rows of the last three: with an old one, sessions that people have ended would work again.
 
 ## Who is asking
 
@@ -67,79 +67,7 @@ ana := r.api(t).As(testkit.User(t, r.pool, "Ana"))
 
 ## Records that belong to a user
 
-By default everybody who is signed in sees all records, like the customers of the example. For records that only their owner sees, do these steps. The examples are for a module made with `null make module notes --fields "title:string text:text?"`.
-
-**1. A column and an index**, in the migration. The list is sorted within one owner, so the owner comes first in the index:
-
-```sql
-CREATE TABLE notes (
-    id      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
-    -- and the other columns
-);
-
-CREATE INDEX notes_newest ON notes (user_id, created_at DESC, id DESC);
-```
-
-If `null dev` runs, it has already applied the migration without them. Stop it, and run `null db reset` once you are done with all steps. That deletes your local data.
-
-**2. The owner in every query** of `queries.sql`: when it adds, reads, lists, changes and deletes. Then run `null gen`.
-
-```sql
--- name: GetNote :one
-SELECT * FROM notes WHERE id = @id AND user_id = @user_id;
-```
-
-**3. The owner as a parameter of every method of the service.** Somebody else's note is then not found, which is a 404. Do not answer 403: that would say that the note exists.
-
-```go
-func (s *Service) Get(ctx context.Context, userID, id uuid.UUID) (Note, error) {
-	row, err := db.New(s.pool).GetNote(ctx, db.GetNoteParams{ID: id, UserID: userID})
-	return fromRow(row), platformdb.OrNotFound(err, "note")
-}
-```
-
-**4. The owner from the session**, in `http.go`. Never take it from the input, where anybody can write any ID:
-
-```go
-note, err := s.Get(ctx, httpx.CurrentUser(ctx).ID, in.ID)
-```
-
-**5. The owner of the samples**, at the end of `db/seed.sql`. Otherwise `null db seed` and `null db reset` fail:
-
-```sql
-INSERT INTO notes (id, user_id, title) VALUES
-    ('0de1dd24-bb4e-44dd-b73b-1f0bbc86c4ac', (SELECT id FROM users WHERE email = 'dev@example.com'), 'First note')
-ON CONFLICT DO NOTHING;
-```
-
-**6. An owner in the tests.** Give the rig one, let `api` sign in as them, and pass `r.owner.ID` to the methods, and to an `INSERT` that a test does itself:
-
-```go
-type rig struct {
-	*notes.Service
-	pool  *pgxpool.Pool
-	owner *httpx.User
-}
-
-func newRig(t *testing.T) *rig {
-	t.Helper()
-	pool := testkit.Database(t)
-	return &rig{Service: notes.NewService(pool), pool: pool, owner: testkit.User(t, pool, "Ana")}
-}
-
-func (r *rig) api(t *testing.T) *testkit.APIClient {
-	return testkit.API(t, func(a *httpx.API) { notes.RegisterHTTP(a, r.Service) }).As(r.owner)
-}
-```
-
-**7. A test with a second user**, who reads, changes, deletes and lists the notes of the first, and finds none. Each module needs its own: `internal/modules/users/owned_test.go` only shows that the recipe works.
-
-Three more places can let somebody at the records of others:
-
-- **A record that points to an owned record of another module.** The foreign key, `db.IsMissing` and a `Names` method only know whether that record exists, not whose it is. Ask the other module's service for it with the ID of the user first.
-- **A cache key.** Put the ID of the user into it, or the next user gets what was cached for the last one.
-- **A unique constraint.** Make it `UNIQUE (user_id, title)`. With `UNIQUE (title)`, the error tells people what others have.
+`null make module notes --fields "title:string text:text?" --owner user` writes a module whose records only their owner sees. [Records that belong to a user](structure.md#records-that-belong-to-a-user) says how it works, and what to keep to when you change it.
 
 What happens to the records when the user deletes the account is decided by the table:
 

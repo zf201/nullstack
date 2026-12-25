@@ -62,8 +62,8 @@ func TestDeleteAccountThatIsInUse(t *testing.T) {
 	ana := r.signUp(t, "ana")
 	testkit.Exec(t, r.pool, "CREATE TABLE test_invoices (user_id uuid NOT NULL REFERENCES users)")
 	testkit.Exec(t, r.pool, "INSERT INTO test_invoices SELECT id FROM users")
-	if p := ana.Delete("/api/profile").Problem(http.StatusConflict); p.Code != "account_in_use" {
-		t.Errorf("problem = %+v, want account_in_use", p)
+	if p := ana.Delete("/api/profile").Problem(http.StatusConflict); p.Code != "account_in_use" || p.Title != "Test invoices still belong to this account" {
+		t.Errorf("problem = %+v, want what is in the way", p)
 	}
 	ana.Get("/api/profile").Want(http.StatusOK)
 }

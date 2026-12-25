@@ -62,7 +62,7 @@ These are in `internal/platform`:
 | a calendar day | `day.Parse`, `day.Today` |
 | a row that is not there | `db.OrNotFound(err, "customer")` |
 | a value that is already taken | `db.IsDuplicate(err, "customers_email_key")`, with the name of the unique index |
-| rows that refer to each other | `db.IsMissing` and `db.IsInUse`, see [below](#use-the-data-of-another-module) |
+| rows that refer to each other | `db.IsMissing` and `db.UsedBy`, see [below](#use-the-data-of-another-module) |
 | a search with `LIKE` | `db.EscapeLike(search)` |
 | a long list, page by page | `db.After` before the query, `db.Page` after it |
 | several changes that belong together | `db.InTx` |
@@ -84,7 +84,7 @@ One rule has no check yet: **a module does not write SQL for the tables of anoth
 
 ## Add a module
 
-[`null make module`](commands.md#null-make-module) writes one through every layer, connects it and runs `null gen`. Then it is your code, and you add its rules.
+[`null make module`](commands.md#null-make-module) writes one through every layer, connects it and runs `null gen`. It asks who may see the records: with `--owner user` [only the user who made one](#records-that-belong-to-a-user), with `--owner everyone` all who sign in. Then it is your code, and you add its rules.
 
 By hand, copy the layout of `internal/modules/customers`, make its service in `addModules` in `cmd/app/app.go`, and add its jobs and its operations there. A test fails if you forget it. `null gen` finds the `queries.sql` of every module by itself. Add a few rows to `db/seed.sql`, so that a new database has [something to look at](commands.md#null-db-seed).
 
@@ -92,7 +92,7 @@ By hand, copy the layout of `internal/modules/customers`, make its service in `a
 
 The module `users` stays: it is how people sign in.
 
-Make your first module, without `--belongs-to customers`, and commit. Then remove the customers, in this order:
+Make your first module, such as `null make module projects --fields "title:string" --owner everyone`, without `--belongs-to customers`, and commit. Then remove the customers, in this order:
 
 1. If other modules belong to customers, remove those or their connection first.
 2. Delete the files of the example:
@@ -105,12 +105,36 @@ rm web/src/App.customers.test.tsx cmd/app/customers_test.go db/migrations/*custo
 3. Delete the samples of the customers in `db/seed.sql`, and the lines about customers in `cmd/app/app.go`, `web/src/App.tsx` and `web/src/nav.ts`. The address `/` then leads to the first page in `nav.ts`.
 4. `web/src/pages/dev/OrderForm.tsx`, the form shown on the page Components, searches customers. Let it search your module: replace `listCustomers`, and return `id` and `name` of each record. Without an email in your module, take out `itemHint` too. The customer `eva` in its test needs the fields of your records, such as `title` instead of `name`.
 5. Run `null gen`, `null db reset` and `null check`. The reset deletes your local data.
+6. Look at what is left: `git grep -il customer`. The generated files are up to date, and the comments in `web/src/ui`, `web/src/layouts` and `web/src/lib` only use customers to explain a component, so they can stay. In `README.md` and other texts of your own, name your modules. `AGENTS.md` needs no change. An example of a job is still in `internal/modules/users/jobs.go`.
 
 Delete the migrations only as long as no server has run them. After that, write a new one with `DROP TABLE customers`.
 
+## Records that belong to a user
+
+There are no roles, and anyone can sign up. So records that are not for everybody need an owner, in every query. `null make module notes --fields "title:string" --owner user` writes a module like this:
+
+- **The table** has `user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE`: whoever deletes their account deletes their notes. For records that you have to keep, such as invoices, leave out `ON DELETE CASCADE`; then the account cannot be deleted while it has some. The index of the list starts with `user_id`.
+- **Every query** has `user_id = @user_id`: the list with its search, and also the one that changes or deletes. `null check` finds a query that forgets it. One that is meant for all users, such as in a daily job, says why in a line below its name: `-- All users: the job sends every reminder.`
+- **The service** takes the `userID`, and `http.go` passes it `httpx.CurrentUser(ctx).ID`. It is never in the input, where anybody could write another one.
+- **For somebody else** a note is not found, which is a 404. A 403 would say that it exists. A test tries each operation with a second user.
+
+If you change such a module, keep to this:
+
+- **Unique for each user:** `UNIQUE (user_id, title)`, not `UNIQUE (title)`. Otherwise a user learns what others have.
+- **A cache key** holds the user's ID, or one user gets the answer of another.
+- **What belongs to a note** belongs to the same user. `--belongs-to notes` needs `--owner user`, and its foreign key holds both columns, so that Postgres refuses the note of somebody else as if it did not exist:
+
+```sql
+CONSTRAINT reminders_note_id_fkey FOREIGN KEY (user_id, note_id) REFERENCES notes (user_id, id)
+```
+
+It needs a unique index on `notes (user_id, id)`. `Names` of the notes takes the `userID` too.
+
+A record of a user may belong to one of everybody, such as a private note about a customer. Then whoever deletes the customer is told that notes still belong to it, but not whose they are.
+
 ## Use the data of another module
 
-A project belongs to a customer, and a list of projects shows the customer's name. The module `projects` stores the ID, and asks the service of customers for the name. `null make module projects … --belongs-to customers` writes all of this; here is how it works, for when you connect two modules that are there.
+A project belongs to a customer, and a list of projects shows the customer's name. The module `projects` stores the ID, and asks the service of customers for the name. `null make module projects … --owner everyone --belongs-to customers` writes all of this; here is how it works, for when you connect two modules that are there.
 
 **The table** refers to the other one. The index makes it quick to find the projects of a customer, also when Postgres looks for them before a delete:
 
@@ -180,10 +204,12 @@ if platformdb.IsMissing(err, "projects_customer_id_fkey") {
 }
 ```
 
+**The page of a customer** gets a link to the list, which has the filter already: `/projects?customerId=…`. To show more of the projects there, [put both features on the page](frontend.md#show-two-features-on-one-page).
+
 **When a customer is deleted**, the table decides what happens to the projects:
 
 | After `REFERENCES customers` | Deleting the customer |
 |---|---|
-| nothing | is refused; `customers.Service` already answers with `customer_in_use` |
+| nothing | is refused; `customers.Service` already answers with `customer_in_use`, and "Projects still belong to this customer" |
 | `ON DELETE CASCADE` | also deletes the projects |
 | `ON DELETE SET NULL` | leaves them without a customer; the column must then allow `NULL` |

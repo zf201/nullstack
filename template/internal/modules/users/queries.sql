@@ -58,20 +58,24 @@ RETURNING used, (resets_at - now())::interval AS wait;
 INSERT INTO sessions (token_hash, user_id) VALUES (@token_hash, @user_id);
 
 -- name: GetSessionUser :one
+-- All users: the token tells who it is.
 SELECT users.id, users.name, users.email, (sessions.last_used_at < now() - @touch_after::interval)::boolean AS is_stale
 FROM sessions JOIN users ON users.id = sessions.user_id
 WHERE token_hash = @token_hash AND last_used_at > now() - @idle::interval AND sessions.created_at > now() - @longest::interval;
 
 -- name: TouchSession :exec
+-- All users: the token is that of one session.
 UPDATE sessions SET last_used_at = now() WHERE token_hash = @token_hash;
 
 -- name: DeleteSession :exec
+-- All users: the token is that of one session.
 DELETE FROM sessions WHERE token_hash = @token_hash;
 
 -- name: DeleteSessionsOf :exec
 DELETE FROM sessions WHERE user_id = @user_id;
 
 -- name: DeleteExpiredSessions :exec
+-- All users: a job cleans up.
 DELETE FROM sessions WHERE last_used_at <= now() - @idle::interval OR created_at <= now() - @longest::interval;
 
 -- name: DeleteExpiredRequests :exec
