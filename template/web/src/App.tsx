@@ -59,20 +59,17 @@ function SignedIn({ children }: { children: ComponentChildren }) {
   const { signOut } = useSignOut();
   const SignedOutPage = signedOutPages.get(path);
 
-  let other: string | undefined;
-  if (user && SignedOutPage) other = pageInApp(new URLSearchParams(location.search).get("next"));
-  if (user === null && !SignedOutPage) {
-    const wanted = location.pathname + location.search + location.hash;
-    other = wanted === "/" ? "/sign-in" : `/sign-in?next=${encodeURIComponent(wanted)}`;
-  }
+  const isSignedIn = Boolean(user);
+  const isElsewhere = isSignedIn ? Boolean(SignedOutPage) : user === null && !SignedOutPage;
   useEffect(() => {
-    if (!other) return;
-    // Later, because the code page takes its entry in the history away first.
-    const timer = setTimeout(() => afterGoingBack(() => route(other, true)));
+    if (!isElsewhere) return;
+    // Later, because the code page takes its entry in the history away first. The address
+    // is read then, because signing out may have changed it in the meantime.
+    const timer = setTimeout(() => afterGoingBack(() => route(isSignedIn ? pageAfterSignIn() : signInFromHere(), true)));
     return () => clearTimeout(timer);
-  }, [other, route]);
+  }, [isElsewhere, isSignedIn, route]);
 
-  if (other) return null;
+  if (isElsewhere) return null;
   if (user === undefined) {
     if (!failure) return <SlowLoading />;
     return (
@@ -88,6 +85,14 @@ function SignedIn({ children }: { children: ComponentChildren }) {
       {children}
     </AppShell>
   );
+}
+
+const pageAfterSignIn = () => pageInApp(new URLSearchParams(location.search).get("next"));
+
+/** The sign-in that leads back to this page, unless this is the first page or endSession has set the address. */
+function signInFromHere(): string {
+  const wanted = location.pathname + location.search + location.hash;
+  return wanted === "/" || wanted === "/sign-in" ? "/sign-in" : `/sign-in?next=${encodeURIComponent(wanted)}`;
 }
 
 /** Shows nothing at first, because a spinner for a moment is only a flicker. */

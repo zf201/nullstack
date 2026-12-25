@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "./App";
 import { renderWithQueries } from "./test/render";
 import { json, noConnection, problem, serve, user } from "./test/server";
@@ -171,12 +171,15 @@ test("says what is wrong with a code, and offers another address", async () => {
 });
 
 test("sends a code again after a while", async () => {
-  sessionStorage.setItem("sign-in", JSON.stringify({ name: "", email: "eva@example.com", isNew: false, at: Date.now() - 28_500 }));
+  onTestFinished(() => void vi.useRealTimers());
+  vi.setSystemTime(Date.now()); // only this test moves the clock, so that a slow computer sees the same
+  sessionStorage.setItem("sign-in", JSON.stringify({ name: "", email: "eva@example.com", isNew: false, at: Date.now() - 28_000 }));
   open("/sign-in");
-  const button = await screen.findByRole("button", { name: /Send again in [12] s/ });
+  const button = await screen.findByRole("button", { name: "Send again in 2 s" });
   await userEvent.click(button);
   expect(requests.filter(({ url }) => url.endsWith("/api/sign-in"))).toHaveLength(0);
-  await waitFor(() => expect(button.textContent).toBe("Send again"), { timeout: 4000 });
+  vi.setSystemTime(Date.now() + 2000);
+  await waitFor(() => expect(button.textContent).toBe("Send again"));
 
   answers["/api/sign-in"] = () => problem(429, "too_many_requests", "Too many mails were asked for; try again in 7 minutes");
   await click("Send again");
@@ -412,6 +415,26 @@ test("signing out leads to the sign-in also when the session has ended before", 
   await screen.findByRole("heading", { name: "Sign in" });
   expect(address()).toBe("/sign-in");
   expect(screen.queryByText(/Your session has ended/)).toBeNull(); // which is what they wanted
+});
+
+test.each(["before", "after"])("signing out wins over a page that finds out %s the sign-in shows that the session has ended", async (moment) => {
+  signedIn = true;
+  const { container, queryClient } = open("/profile");
+  const button = await screen.findByRole("button", { name: "Sign out" });
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  const answer: Record<string, (response: Response) => void> = {};
+  serve(({ method }) => new Promise<Response>((resolve) => (answer[method] = resolve)));
+  document.dispatchEvent(new Event("visibilitychange", { bubbles: true })); // back from another tab, where they signed out
+  fireEvent.click(button);
+  await waitFor(() => expect(Object.keys(answer).sort()).toEqual(["GET", "POST"]));
+
+  answer.GET!(unauthenticated());
+  await waitFor(() => expect(container.textContent).toBe("")); // on the way to the sign-in, with this page as the next one
+  if (moment === "after") await screen.findByText(/Your session has ended/);
+  answer.POST!(unauthenticated());
+  await screen.findByRole("heading", { name: "Sign in" });
+  await waitFor(() => expect(address()).toBe("/sign-in"));
+  await waitFor(() => expect(screen.queryByText(/Your session has ended/)).toBeNull());
 });
 
 test("says that the account was not deleted", async () => {

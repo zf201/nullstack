@@ -50,10 +50,14 @@ export function setSession(queryClient: QueryClient, user: User | null, why: Far
   queryClient.setQueryData(session.queryKey, user);
 }
 
-/** Shows the sign-in after somebody signed out. Whoever is next starts at the first page, not at this one. */
+/**
+ * Shows the sign-in after somebody signed out. Whoever is next starts at the first page,
+ * not at this one, also if the page has just found out that the session has ended, and is
+ * at the sign-in already or on the way there.
+ */
 export function endSession(queryClient: QueryClient, why: Farewell = null) {
   afterGoingBack(() => {
-    history.replaceState(null, "", "/");
+    history.replaceState(null, "", "/sign-in"); // App.tsx tells the router
     setSession(queryClient, null, why);
   });
 }
