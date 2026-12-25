@@ -387,7 +387,7 @@ func TestCookies(t *testing.T) {
 	req := httptest.NewRequest("POST", "/api/sign-in", strings.NewReader(`{"email":"ana@example.com"}`))
 	req.Header.Set("Content-Type", "application/json")
 	mux.ServeHTTP(rec, req)
-	if c := rec.Result().Cookies(); len(c) != 1 || c[0].Name != "nullapp_sign_in" || c[0].Secure {
+	if c := rec.Result().Cookies(); len(c) != 1 || c[0].Name != "nullstack-nullapp_sign_in" || c[0].Secure {
 		t.Errorf("cookies over http = %+v", c)
 	}
 }

@@ -174,12 +174,13 @@ type cookies struct{ secure bool }
 // name has the prefix __Host-, with which browsers take a cookie only from this host
 // itself, over https: another host of the same domain cannot set one here. Without
 // https, as in development, some browsers would refuse it. There the name says which
-// app it is, because all apps on one computer share their cookies, whatever their port.
+// project it is, as in compose.yaml, because all apps on one computer share their
+// cookies, whatever their port.
 func (c cookies) name(kind string) string {
 	if c.secure {
 		return "__Host-" + kind
 	}
-	return "nullapp_" + kind
+	return "nullstack-nullapp_" + kind
 }
 
 // make returns a cookie that scripts cannot read, and that other sites cannot make a

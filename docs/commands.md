@@ -12,7 +12,7 @@ Colours and moving lines appear only in a terminal. A pipe, a log, CI, `NO_COLOR
 
 ### `null new`
 
-Makes a project: a copy of the template with its own names, its own database and ports, a `.env`, a git repository with a first commit, and the packages of the web app.
+Makes a project: a copy of the template with its own names, its own database, its own ports for the database, the API and the web app, a `.env`, a git repository with a first commit on the branch `main`, and the packages of the web app.
 
 ```sh
 null new shop --module github.com/you/shop
@@ -21,7 +21,7 @@ null new shop --module github.com/you/shop
 ```text
 ✓ Template         nullstack 0.2.0
 ✓ Names            app Shop, Go module github.com/you/shop
-✓ Database         its own, on port 23594, password in .env
+✓ Database         its own, on port 23592, password in .env
 ✓ Git              first commit 35e28ee
 ✓ Web packages     336 installed                                    2.2 s
 
@@ -70,14 +70,14 @@ Runs the database, the API and the web app. It applies new migrations and reload
 ```text
 Shop · development
 
-✓ Database         shop on 127.0.0.1:23594                          0.0 s
+✓ Database         shop on 127.0.0.1:23592                          0.0 s
 ✓ Migrations       5 of the app, 8 of the job queue                 0.5 s
-✓ Sample data      13 rows added to shop on 127.0.0.1:23594
+✓ Sample data      13 rows added to shop on 127.0.0.1:23592
 ✓ API              built                                            1.3 s
 ✓ Web              ready                                            1.3 s
 
-➜ Open   http://127.0.0.1:5173
-  API    http://127.0.0.1:8080
+➜ Open   http://127.0.0.1:23595
+  API    http://127.0.0.1:23594
   Mail   is printed here, also the codes to sign in
   Stop   Ctrl+C; the database keeps running
 
@@ -99,6 +99,8 @@ If the output is not a terminal, every line starts with its source, such as `api
 
 Ctrl+C stops everything but the database. `null dev` also stops when its shell ends; `nohup null dev &` keeps it running.
 
+If it was killed, the app and the web server may go on and keep the ports. The next `null dev` then names them and the command that stops them. It does the same for other programs that run in the folder of the project.
+
 ### `null check`
 
 Builds the Go code, compares the generated files with their sources, then runs the linters and all tests, and tries to build the web app. It changes no file, so the build that `web/dist` holds stays as it is. The database must run.
@@ -107,7 +109,7 @@ Builds the Go code, compares the generated files with their sources, then runs t
 |---|---|
 | `--fast` | test only the Go packages that the changes of your branch can affect, and skip the web app if nothing in `web/` or `api/` changed |
 
-`--fast` counts everything since your branch left the main branch: commits, and what is not committed yet. On the main branch itself it counts what is not pushed. If the upstream of your branch is another local branch, it compares with that one. If nothing changed, or there is no other branch to compare with, as in a new project, it runs everything. Its first line says what it compared with:
+`--fast` counts everything since your branch left the main branch: commits, and what is not committed yet. On the main branch itself it counts what is not pushed. If the upstream of your branch is another local branch, it compares with that one. If there is no other branch, as in a new project, or you are on a main branch without a server, it counts what is not committed yet. If git does not say which branch is the main one, it runs everything. If nothing changed, it runs everything. Before a commit, run `null check` without `--fast`. The first line says what it compared with:
 
 ```text
 changes since 3f2a1b4, the last commit shared with origin/main
@@ -214,9 +216,9 @@ Checks your computer and the project, and says for each problem how to repair it
 ✗ Docker           installed, but does not work: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?
                    fix: open -a Docker
 ✓ .env             valid
-✓ PORT             8080 is free
-✓ WEB_PORT         5173 is free
-! database         nothing answers on 127.0.0.1:21034; null dev starts it
+✓ PORT             21034 is free
+✓ WEB_PORT         21035 is free
+! database         nothing answers on 127.0.0.1:21032; null dev starts it
                    fix: null db up
 – migrations       not checked, because the database cannot be asked
 ✓ web packages     as in web/package-lock.json
@@ -228,7 +230,7 @@ Checks your computer and the project, and says for each problem how to repair it
 | Mark | Meaning |
 |---|---|
 | ✓ | fine |
-| ! | a warning: `null dev` repairs it by itself, or most commands work without |
+| ! | a warning: `null dev` repairs it by itself, or most commands work without; also a Node.js that is newer than the supported ones, and [local migrations that this branch does not have](#null-db-migrate) |
 | ✗ | a problem that you have to repair |
 | – | not checked, because something else has to be repaired first |
 
@@ -244,7 +246,32 @@ Starts the database in Docker, unless one already answers at `DATABASE_URL`. It 
 
 Applies the migrations that the database does not have yet. `null dev` does this too.
 
-A migration runs only once. If you edit one that your local database already has, you need [`null db reset`](#null-db-reset).
+A migration runs only once. If you edit one that your local database already has, nothing changes there, and the app may fail. `null db migrate`, `null dev`, `null check` and `null doctor` then warn you:
+
+```text
+! migrations       00004_projects.sql changed after it was applied to the local database, which stays as it was
+                   fix: to keep your data, undo the edit and add another migration, or start over with null db reset, which deletes all local data
+```
+
+They also warn you when the database is ahead, which happens when you leave a branch after its migrations ran:
+
+```text
+! migrations       the local database has 00005_tags.sql, which this branch does not
+                   fix: to keep your data, go back to the branch that has 00005_tags.sql, or merge it; or start over with null db reset, which deletes all local data
+```
+
+If both branches have a migration with the same number, the warning names both files. If a branch itself has two files with one number, give the one that no server has yet the next free number.
+
+Migrations only run in the order of their numbers. If you merge a branch with a lower number than one that your local database already has, none can be applied:
+
+```text
+✗ migrations       00006_tags.sql cannot be applied: the local database already has 00007_notes.sql, and migrations only run in the order of their numbers
+                   fix: if it is only in your branch, and on no server yet, rename 00006_tags.sql to 00008_tags.sql; if it came from another branch, start over with null db reset, which deletes all local data
+```
+
+A new number for `00007_notes.sql` does not help there, because the database remembers 7. A server that has neither file applies both in their order.
+
+Comments, spaces and the letter case of SQL words do not count, except in the text of a function. To notice an edit, these commands keep the table `null_dev_migrations` in your local database. The app itself never makes it, so there is none on a server.
 
 ### `null db reset`
 
@@ -256,17 +283,6 @@ Stop `null dev` first. While it runs in the same project, `null db reset` refuse
 |---|---|
 | `--yes` | do not ask first; without a terminal it is required |
 | `--empty` | without the sample data |
-
-If you edit a migration that your local database already has, nothing changes there, and the app may fail. `null db migrate`, `null dev` and `null check` then warn you:
-
-```text
-! migrations       00004_projects.sql changed after it was applied to the local database, which stays as it was
-                   fix: to keep your data, undo the edit and add another migration, or start over with null db reset, which deletes all local data
-```
-
-If the file with that number has another name, you are probably on another branch than the one that was applied. The warning then names both files, and going back to that branch keeps your data.
-
-Comments, spaces and the letter case of SQL words do not count, except in the text of a function. To notice an edit, these commands keep the table `null_dev_migrations` in your local database. The app itself never makes it, so there is none on a server.
 
 ### `null db seed`
 
