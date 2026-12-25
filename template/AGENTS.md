@@ -77,15 +77,13 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
   may be missing: a nullable column, a `*string` without `omitempty`, `ParseOptional`.
 - **Money:** whole cents, as `bigint` and `int64`; `web/src/lib/money.ts` reads and shows them.
   In a mail, from 0 up: `fmt.Sprintf("%d.%02d EUR", total/100, total%100)`.
-- **A number that the app gives**, such as 2026-001: the `DEFAULT` of its column is a SQL
-  function that counts in a table of its own. Not `max + 1`: two at once would get the same.
-  Only for records of everyone, or a user sees how many others make. For those of a user the
-  service counts per `(user_id, year)` in the same transaction; `UNIQUE (user_id, number)`.
+- **A number that the app gives**, such as 2026-001: the `DEFAULT` of its column is a SQL function
+  that counts in a table; never `max + 1`. Only for records of everyone: for those of a user, the
+  service counts per `(user_id, year)` in the same transaction, with `UNIQUE (user_id, number)`.
 - **Data of another module:** `REFERENCES`, an index, `db.IsMissing`, its `Names` for a page.
-- **Records of one user:** there are no roles. So `user_id`, from `httpx.CurrentUser(ctx)`, is
-  in every query, each `UNIQUE`, each cache key, and the foreign key to other records of the
-  user: `(user_id, note_id)`. Others get a 404. Test it with two users. `null check` refuses a
-  query without the user, unless a comment in it says why: `-- All users: <why>`.
+- **Records of one user:** there are no roles. So `user_id`, from `httpx.CurrentUser(ctx)`, is in
+  every query (or a comment `-- All users: <why>`), `UNIQUE`, cache key, and foreign key to
+  other records of the user: `(user_id, note_id)`. Others get a 404. Test it with two users.
 - **A daily job:** `jobs.Daily(j, "07:00", worker)` in `RegisterJobs`; or `jobs.Every`.
   It also runs at its first start. Weekly or monthly: check `jobs.PlannedDay(job)`.
   In a test: `testkit.RunJob`, and `WaitingJobs` for those it saves. By hand: `null job run`.
