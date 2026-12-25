@@ -128,7 +128,13 @@ func startDatabase(ctx context.Context, out io.Writer, url string) error {
 		_, err := output(ctx, "", "docker", "compose", "up", "--detach", "--wait", "postgres")
 		done()
 		if err != nil {
-			return explainTakenPort(err)
+			if taken := explainTakenPort(err); taken != nil {
+				return taken
+			}
+			if _, silent := ask(ctx, "docker", "version", "--format", "{{.Server.Version}}"); silent != nil {
+				return fmt.Errorf("%w\nDocker does not answer. To start it: %s", err, startDocker(silent))
+			}
+			return err
 		}
 		if err := ping(ctx, url); err != nil {
 			return fmt.Errorf("the container from compose.yaml runs, but DATABASE_URL does not lead to a working database in it: %w", err)
@@ -153,11 +159,12 @@ func startDatabase(ctx context.Context, out io.Writer, url string) error {
 // publishedPort finds the port in Docker's error, whose wording has changed often.
 var publishedPort = regexp.MustCompile(`127\.0\.0\.1:(\d+)`)
 
+// explainTakenPort returns nil for an error with another reason.
 func explainTakenPort(err error) error {
 	message := err.Error()
 	port := publishedPort.FindStringSubmatch(message)
 	if port == nil || !strings.Contains(message, "port is already allocated") && !strings.Contains(message, "address already in use") {
-		return err
+		return nil
 	}
 	return fmt.Errorf("the database cannot start, because port %s is taken: stop the program that uses it, or change the port in compose.yaml, .env, .env.example and internal/platform/testkit/database.go", port[1])
 }
@@ -198,7 +205,7 @@ func migrate(ctx context.Context, out io.Writer, cfg config.Config) error {
 	}
 	// Also after a failure, which an edited file may explain.
 	if files, readErr := readMigrations(appdb.Migrations); readErr == nil && cfg.Env != "production" {
-		warnEdited(ctx, out, cfg.DatabaseURL, files, true)
+		warnChanged(ctx, out, cfg.DatabaseURL, files, true)
 	}
 	return err
 }
@@ -258,30 +265,24 @@ func resetQuestion(local db.Local) string {
 	return fmt.Sprintf("Delete everything in the database %s on %s:%s?", local.Name, local.Host, local.Port)
 }
 
-// confirm takes only y and yes as a yes.
+// confirm takes only y and yes as a yes. A read cannot be stopped, so it is left
+// behind when ctx ends.
 func confirm(ctx context.Context, in io.Reader, out io.Writer, question string) bool {
-	answer := strings.ToLower(answerTo(ctx, in, out, question+" [y/N] "))
-	return answer == "y" || answer == "yes"
-}
-
-// answerTo returns the line that a person types, or nothing when ctx ends. A read
-// cannot be stopped, so it is left behind then.
-func answerTo(ctx context.Context, in io.Reader, out io.Writer, question string) string {
-	fmt.Fprint(out, question)
+	fmt.Fprint(out, question, " [y/N] ")
 	answers := make(chan string, 1)
 	go func() {
 		answer, _ := bufio.NewReader(in).ReadString('\n')
-		answers <- strings.TrimSpace(answer)
+		answers <- strings.ToLower(strings.TrimSpace(answer))
 	}()
 	select {
 	case answer := <-answers:
 		if c, ok := out.(*console); ok {
 			c.open = false // whoever answered has ended the line
 		}
-		return answer
+		return answer == "y" || answer == "yes"
 	case <-ctx.Done():
 		fmt.Fprintln(out)
-		return ""
+		return false
 	}
 }
 

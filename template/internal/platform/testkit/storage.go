@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/md5" //nolint:gosec // the protocol of S3 names files by it
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
@@ -67,6 +68,20 @@ func (s *Storage) Save(name string, content []byte) {
 	s.files[name] = content
 }
 
+// Setting returns the XML of a setting of the bucket: lifecycle or versioning. SetSetting
+// replaces it without a request.
+func (s *Storage) Setting(name string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return string(s.settings[name])
+}
+
+func (s *Storage) SetSetting(name, content string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settings[name] = []byte(content)
+}
+
 // Unfinished returns how many uploads in parts were neither completed nor aborted.
 func (s *Storage) Unfinished() int {
 	s.mu.Lock()
@@ -104,7 +119,9 @@ func (s *Storage) bucket(w http.ResponseWriter, r *http.Request, content []byte)
 		if !query.Has(setting) {
 			continue
 		}
-		if r.Method == "PUT" {
+		if sum := md5.Sum(content); r.Method == "PUT" && r.Header.Get("Content-Md5") != base64.StdEncoding.EncodeToString(sum[:]) { //nolint:gosec // see above
+			StorageError(w, http.StatusBadRequest, "InvalidDigest")
+		} else if r.Method == "PUT" {
 			s.settings[setting] = content
 		} else if s.settings[setting] == nil && setting == "lifecycle" {
 			StorageError(w, http.StatusNotFound, "NoSuchLifecycleConfiguration")
@@ -176,7 +193,7 @@ func (s *Storage) file(w http.ResponseWriter, r *http.Request, name string, cont
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == "PUT":
 		s.files[name] = content
-	case r.Method == "GET" || r.Method == "HEAD":
+	case r.Method == "GET":
 		found, ok := s.files[name]
 		if !ok {
 			StorageError(w, http.StatusNotFound, "NoSuchKey")

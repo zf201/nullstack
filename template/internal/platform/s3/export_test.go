@@ -13,6 +13,9 @@ func Hurry(c *Client, partSize int, timeout time.Duration) {
 	c.pauses = []time.Duration{time.Millisecond, time.Millisecond}
 }
 
+// LimitParts lowers how many parts a file may have.
+func LimitParts(c *Client, parts int) { c.maxParts = parts }
+
 // DialAlways connects to address, whatever the host is.
 func DialAlways(c *Client, address string) {
 	c.http.Transport = &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {

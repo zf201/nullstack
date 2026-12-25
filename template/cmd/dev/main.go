@@ -144,15 +144,14 @@ their rows, and drops it. It fails if something is odd, also if the newest
 backup is too old. A backup that nobody has restored does not count as one.
 
   null backup verify`},
-	{group: "Backups of the app on the server", name: "backup restore", summary: "load a backup into a database on this computer", takes: "<name>",
-		flags: []string{"--into"}, parses: true, run: backupRestore, help: `
-Replaces the database that DATABASE_URL names, or another one of the same
-server. If that has tables, it asks you to type its name first. Nothing is
-replaced before the backup is restored completely.
+	{group: "Backups of the app on the server", name: "backup restore", summary: "load a backup into a new local database", takes: "<name>",
+		flags: []string{"--keep-jobs"}, run: backupRestore, help: `
+Makes a new database next to the one of DATABASE_URL, which it leaves alone,
+and says how to use it and how to delete it.
 
-  --into   the name of the other database; it is made if there is none
+  --keep-jobs   keep the jobs that were waiting, such as mails not yet sent
 
-  null backup restore daily/<file> --into look_inside`},
+  null backup restore daily/<file>`},
 	{group: "Backups of the app on the server", name: "backup rules", summary: "show when the storage removes old backups", flags: []string{"--set"}, run: backupRules, help: `
 The bucket removes old backups itself, by its rules. This needs a key that may
 read and change them, which the app's key must not.

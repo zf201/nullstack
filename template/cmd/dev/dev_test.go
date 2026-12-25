@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -149,6 +150,57 @@ func TestTakenPort(t *testing.T) {
 	}
 }
 
+// Two terminals with null dev, or what is left after it was killed.
+func TestSecondDevNamesTheFirst(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "cmd/dev/main.go", "package main\n")
+	write(t, root, "go.mod", "module x\n")
+	t.Chdir(root)
+	var ports []int
+	for range 2 {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
+	}
+	first := fmt.Sprintf(`case "$*" in
+*"-p 6 "*) echo p6; echo c%%s; echo n%s;;
+*cwd*) echo p7; echo capp1; echo n%s;;
+*"TCP:%d "*) echo p7; echo R6; echo capp1;;
+*) echo p8; echo R6; echo cnode;;
+esac`, root, root, ports[0])
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	setEnv(t, "PORT", strconv.Itoa(ports[0]))
+	t.Setenv("WEB_PORT", strconv.Itoa(ports[1]))
+	for parent, stop := range map[string]string{"dev-1f": "kill 6, or Ctrl+C where null dev runs", "launchd": "kill 7 8"} {
+		program(t, bin, "lsof", fmt.Sprintf(first, parent))
+		want := "this project already runs: app1, process 7, and node, process 8\nTo stop it: " + stop
+		if code, _, stderr := runIn(t, root, "dev"); code != 1 || stderr != want+"\n" {
+			t.Errorf("dev = %d, %q; want %q", code, stderr, want)
+		}
+		if err := alreadyRuns(t.Context(), ports...); err == nil || err.Error() != want {
+			t.Errorf("under %s: error = %v, want %s", parent, err, want)
+		}
+	}
+	// It may be something that the user has started.
+	program(t, bin, "lsof", strings.Replace(fmt.Sprintf(first, "zsh"), "app1", "node", 2))
+	want := "programs in this project's folder have its ports: node, process 7, and node, process 8\nTo stop them: kill 7 8"
+	if err := alreadyRuns(t.Context(), ports...); err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %s", err, want)
+	}
+	want = "a program in this project's folder has the port: node, process 8\nTo stop it: kill 8"
+	if err := alreadyRuns(t.Context(), ports[1]); err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %s", err, want)
+	}
+	program(t, bin, "lsof", "exit 1")
+	if err := alreadyRuns(t.Context(), ports...); err != nil {
+		t.Errorf("error = %v although nobody knows whose they are", err)
+	}
+}
+
 func TestWebPort(t *testing.T) {
 	for value, want := range map[string]int{"": 5173, "3000": 3000, "x": 0, "70000": 0} {
 		got, err := webPort(func(string) string { return value })
@@ -250,9 +302,11 @@ exec "`+real+`" "$@"`)
 	if _, free := lockProject(syscall.LOCK_EX); free {
 		t.Error("a reset would not see that null dev runs")
 	}
+	write(t, root, "cmd/app/main.go", strings.Replace(fakeApp, "VERSION", "two", 1))
+	eventually(t, "the next build", func() bool { return strings.Contains(out.String(), "serving two") })
 	stop()
 	<-ended
-	if said := out.String(); strings.Count(said, "00001_a.sql changed after it was applied") != 1 || strings.Count(said, "built in") != 1 {
-		t.Errorf("output = %s, want one warning, from the second build", said)
+	if said := out.String(); strings.Count(said, "00001_a.sql changed after it was applied") != 1 || strings.Count(said, "built in") != 2 {
+		t.Errorf("output = %s, want one warning, from the first build that counts", said)
 	}
 }

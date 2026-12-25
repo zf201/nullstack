@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -31,7 +32,7 @@ func (m *Maker) dump(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	env, err := db.ToolEnvironment(os.Environ(), m.databaseURL)
+	env, err := db.ToolEnvironment(toolEnvironment(), m.databaseURL)
 	if err != nil {
 		return err
 	}
@@ -51,16 +52,40 @@ func (m *Maker) dump(ctx context.Context, w io.Writer) error {
 	}
 	cmd := exec.CommandContext(ctx, program, args...)
 	out, said := &dumpWriter{w: encrypted}, &tail{}
-	cmd.Env, cmd.Stdout, cmd.Stderr = env, out, said
+	cmd.Env, cmd.Stderr = env, said
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = time.Second // then it is killed
-	if err := cmd.Run(); err != nil {
+	// Not cmd.Stdout: from there WaitDelay cuts off what the upload has not yet taken
+	// when pg_dump ends.
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("pg_dump failed: %w", err)
+	}
+	defer context.AfterFunc(ctx, func() { stdout.Close() })()
+	_, copyErr := io.Copy(out, stdout)
+	stdout.Close()
+	if err := cmd.Wait(); err != nil {
 		return fmt.Errorf("pg_dump failed: %w: %s", err, cmp.Or(said.String(), "it did not say why"))
+	}
+	if copyErr != nil {
+		return copyErr
 	}
 	if !out.started() {
 		return errors.New("pg_dump ended well, but did not write a backup: is BACKUP_PG_DUMP another program?")
 	}
 	return encrypted.Close()
+}
+
+// toolEnvironment is what a program of Postgres needs of the app's environment, which
+// also has the app's secrets.
+func toolEnvironment() []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return !slices.Contains([]string{"PATH", "HOME", "LANG", "LANGUAGE"}, name) && !strings.HasPrefix(name, "LC_") && !strings.HasPrefix(name, "PG")
+	})
 }
 
 // FindPGDump returns the pg_dump in PATH, or the one of the setting, and its version.
@@ -91,6 +116,7 @@ func ProgramVersion(ctx context.Context, path string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.Env = toolEnvironment()
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	found := programVersion.FindSubmatch(out)

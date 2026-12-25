@@ -73,7 +73,7 @@ func check(ctx context.Context, t *tool, args []string) error {
 	total := len(steps)
 	failed, skipped := RunSteps(ctx, t.out, steps)
 
-	warnEditedLocally(ctx, t.out)
+	warnChangedLocally(ctx, t.out)
 
 	took := time.Since(begin).Seconds()
 	switch {

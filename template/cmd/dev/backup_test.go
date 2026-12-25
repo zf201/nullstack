@@ -1,19 +1,24 @@
 package main
 
 import (
+	"fmt"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/platform/backup"
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/testkit"
+	"example.com/app/internal/settings"
 )
 
 // backupRig is a server with a storage, and the computer of a person.
@@ -22,11 +27,12 @@ type backupRig struct {
 	database string // on the computer
 	file     string // with the private key
 	maker    *backup.Maker
+	server   *pgxpool.Pool
 }
 
 func newBackupRig(t *testing.T) backupRig {
 	t.Helper()
-	r := backupRig{storage: testkit.NewStorage(t), database: testkit.EmptyDatabase(t)}
+	r := backupRig{storage: testkit.NewStorage(t), database: testkit.DatabaseOfOwnUser(t)}
 	setEnv(t, "DATABASE_URL", r.database)
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
@@ -43,9 +49,11 @@ func newBackupRig(t *testing.T) backupRig {
 	r.set(t, "BACKUP_SECRET_KEY", r.storage.Config.SecretKey)
 
 	server := testkit.Database(t)
+	r.server = server
 	testkit.Exec(t, server, "CREATE TABLE test_invoices AS SELECT i, 'č' || i AS title FROM generate_series(1, 42) AS i")
+	testkit.Exec(t, server, "INSERT INTO river_job (kind, args, max_attempts) VALUES ('customers.created', '{}', 3)")
 	testkit.Exec(t, server, "INSERT INTO cache_entries VALUES ('a', 'b', now())")
-	r.maker = backup.New(backup.Config{Storage: r.storage.Config, PublicKey: key[1], PGDump: testkit.PGDump(t)}, server.Config().ConnString(), "v1")
+	r.maker = backup.New(backup.Config{Storage: r.storage.Config, Host: "app.example.com", PublicKey: key[1], PGDump: testkit.PGDump(t)}, server.Config().ConnString(), "v1")
 	return r
 }
 
@@ -82,7 +90,7 @@ func databases(t *testing.T, url string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, _ := pool.Query(t.Context(), "SELECT datname FROM pg_database WHERE starts_with(datname, $1) AND datname <> $2", local.Name[:min(len(local.Name), 40)], local.Name)
+	rows, _ := pool.Query(t.Context(), "SELECT datname FROM pg_database WHERE starts_with(datname, $1) AND datname <> $1", local.Name)
 	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +101,7 @@ func databases(t *testing.T, url string) []string {
 func TestBackupCommands(t *testing.T) {
 	r := newBackupRig(t)
 	project := t.TempDir()
-	if code, _, stderr := runIn(t, project, "backup", "verify"); code != 1 || !strings.Contains(stderr, "there is no backup yet") {
+	if code, _, stderr := runIn(t, project, "backup", "verify"); code != 1 || !strings.Contains(stderr, "there is no backup of this app yet") {
 		t.Errorf("verify without a backup = %d, %q", code, stderr)
 	}
 	name := r.backup(t)
@@ -110,55 +118,94 @@ func TestBackupCommands(t *testing.T) {
 		t.Errorf("verify left %q", left)
 	}
 
-	if code, stdout, stderr := runIn(t, project, "backup", "restore", name); code != 0 || !strings.Contains(stdout, "is now the database") {
-		t.Errorf("restore = %d, %q, %q", code, stdout, stderr)
-	}
-	tables, err := backup.Tables(t.Context(), r.database)
-	if err != nil || len(tables) < 5 {
-		t.Errorf("restored %v, %v", tables, err)
+	if !strings.Contains(stdout, "there is none before it") {
+		t.Errorf("verify = %q, want the size", stdout)
 	}
 
-	// Now it has data, and nobody is there to agree.
-	if code, _, stderr := runIn(t, project, "backup", "restore", name); code != 1 || !strings.Contains(stderr, "Only a person can agree") {
-		t.Errorf("restore over data = %d, %q; want a refusal", code, stderr)
+	before := databaseOf(t, r.database)
+	for _, c := range []struct {
+		args []string
+		jobs int64
+		says string
+	}{{[]string{name}, 0, "no mail goes out twice"}, {[]string{name, "--keep-jobs"}, 1, "sends their mails"}} {
+		code, stdout, stderr := runIn(t, project, append([]string{"backup", "restore"}, c.args...)...)
+		made := regexp.MustCompile(`is in the new database (\w+)`).FindStringSubmatch(stdout)
+		if code != 0 || made == nil || !strings.Contains(stdout, "DROP DATABASE "+made[1]) || !strings.Contains(stdout, c.says) {
+			t.Fatalf("restore %q = %d, %q, %q; want the name of the new database", c.args, code, stdout, stderr)
+		}
+		// As the text says: another user and database in the address, and the password stays.
+		user := regexp.MustCompile(`the user to (\w+)`).FindStringSubmatch(stdout)
+		u, err := url.Parse(r.database)
+		if err != nil || user == nil {
+			t.Fatal(err, stdout)
+		}
+		password, _ := u.User.Password()
+		u.User, u.Path = url.UserPassword(user[1], password), "/"+made[1]
+		tables, err := backup.Tables(t.Context(), u.String())
+		if err != nil || !slices.Contains(tables, backup.Table{Name: "test_invoices", Rows: 42}) || !slices.Contains(tables, backup.Table{Name: "river_job", Rows: c.jobs}) {
+			t.Errorf("restore %q: %v, %v; want the rows, and %d jobs", c.args, tables, err, c.jobs)
+		}
+		if _, err := db.Migrate(t.Context(), u.String(), slog.New(slog.DiscardHandler)); err != nil {
+			t.Error(err)
+		}
+		if err := db.Drop(t.Context(), r.database, made[1]); err != nil {
+			t.Error(err)
+		}
 	}
-	other := "nullapp__test_into_" + strings.ToLower(time.Now().Format("150405000000000"))
-	address, err := db.Named(r.database, other)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Drop(t.Context(), address)
-	if code, _, stderr := runIn(t, project, "backup", "restore", "--into", other, name); code != 0 {
-		t.Errorf("restore into a new database = %d, %q", code, stderr)
-	}
-	if again, err := backup.Tables(t.Context(), address); err != nil || len(again) != len(tables) {
-		t.Errorf("the other database has %v, %v", again, err)
+	if after := databaseOf(t, r.database); after != before {
+		t.Errorf("the project's own database has changed: %s, before %s", after, before)
 	}
 }
 
-func TestRestoreThatFailsLeavesTheDatabaseAlone(t *testing.T) {
+// databaseOf describes the tables of a database.
+func databaseOf(t *testing.T, url string) string {
+	t.Helper()
+	tables, err := backup.Tables(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprint(tables)
+}
+
+// Whoever breaks into the server can write a backup too. Restoring runs what is in it,
+// but must not let it run programs on this computer.
+func TestBackupMadeToDoHarm(t *testing.T) {
+	r := newBackupRig(t)
+	testkit.Exec(t, r.server, `CREATE FUNCTION harm(int) RETURNS boolean LANGUAGE plpgsql AS
+		$$ BEGIN EXECUTE $x$COPY (SELECT 1) TO PROGRAM 'cat > /dev/null'$x$; RETURN true; END $$`)
+	testkit.Exec(t, r.server, "CREATE TABLE harmless (i int CHECK (harm(i)))")
+	testkit.Exec(t, r.server, "INSERT INTO harmless VALUES (1)")
+	name := r.backup(t)
+	for _, command := range []string{"verify", "restore"} {
+		if code, _, stderr := runIn(t, t.TempDir(), "backup", command, name); code != 1 || !regexp.MustCompile("(superuser|permission denied).*external program").MatchString(stderr) {
+			t.Errorf("%s = %d, %q; want that Postgres refuses to run a program", command, code, stderr)
+		}
+	}
+	if left := databases(t, r.database); len(left) > 0 {
+		t.Errorf("left %q", left)
+	}
+}
+
+func TestRestoreThatFailsLeavesNothing(t *testing.T) {
 	r := newBackupRig(t)
 	name := r.backup(t)
-	refused := func(want string, args ...string) {
+	refused := func(status int, want string, args ...string) {
 		t.Helper()
 		code, stdout, stderr := runIn(t, t.TempDir(), append([]string{"backup", "restore"}, args...)...)
-		if code != 1 || !strings.Contains(stderr, want) || strings.Contains(stderr, "SECRET") {
-			t.Errorf("restore %q = %d, %q, %q; want %q", args, code, stdout, stderr, want)
+		if code != status || !strings.Contains(stderr, want) || strings.Contains(stderr, "SECRET") {
+			t.Errorf("restore %q = %d, %q, %q; want %d and %q", args, code, stdout, stderr, status, want)
 		}
 		if left := databases(t, r.database); len(left) > 0 {
 			t.Errorf("restore %q left %q", args, left)
 		}
 	}
-	refused("NoSuchKey", "daily/nope")
-	refused("name one backup")
-	refused("name one backup", name, name)
-	refused("null backup restore --help", name, "--yes")
-	refused(`but not "postgres"`, name, "--into", "postgres")
-	refused("needs the name of a database", name, "--into", "a=b")
+	refused(1, "NoSuchKey", "daily/nope")
+	refused(1, "name one backup")
+	refused(2, "--into", name, "--into")
 
 	content := r.storage.File(name)
 	r.storage.Save(name, content[:len(content)-30])
-	refused("is damaged", name)
+	refused(1, "is damaged", name)
 	r.storage.Save(name, content)
 
 	if code, _, stderr := runIn(t, t.TempDir(), "backup", "keygen", "--replace"); code != 0 {
@@ -166,7 +213,7 @@ func TestRestoreThatFailsLeavesTheDatabaseAlone(t *testing.T) {
 	}
 	keys := regexp.MustCompile(`BACKUP_PRIVATE_KEY=(\S+) (\S+)`).FindStringSubmatch(read(t, "/", r.file))
 	r.set(t, "BACKUP_PRIVATE_KEY", keys[1])
-	refused("another key", name)
+	refused(1, "another key", name)
 }
 
 func TestVerifyNoticesWhatIsOdd(t *testing.T) {
@@ -180,20 +227,30 @@ func TestVerifyNoticesWhatIsOdd(t *testing.T) {
 
 	r := newBackupRig(t)
 	name := r.backup(t)
-	r.storage.Save("daily/shop-20200101T030000Z-v1.dump.age", r.storage.File(name))
-	if code, stdout, stderr := runIn(t, t.TempDir(), "backup", "verify", "daily/shop-20200101T030000Z-v1.dump.age"); code != 0 || !strings.Contains(stdout, "test_invoices") {
+	r.storage.Save("daily/"+settings.BackupName+"-app.example.com-20200101T030000Z-v1.dump.age", r.storage.File(name))
+	if code, stdout, stderr := runIn(t, t.TempDir(), "backup", "verify", "daily/"+settings.BackupName+"-app.example.com-20200101T030000Z-v1.dump.age"); code != 0 || !strings.Contains(stdout, "test_invoices") {
 		t.Errorf("verify of an old one by name = %d, %q; want that it is fine", code, stderr)
 	}
 }
 
-func TestReplacingNeedsTheName(t *testing.T) {
-	if err := agreed("shop", "shop"); err != nil {
-		t.Error(err)
-	}
-	for _, answer := range []string{"", "y", "yes", "Shop", "shop2"} {
-		if agreed(answer, "shop") == nil {
-			t.Errorf("%q counts as shop", answer)
+func TestVerifyComparesWithOtherBackups(t *testing.T) {
+	const mb = 1 << 20
+	all := []backup.Backup{{Name: "c", Host: "a", Size: 4 * mb}, {Name: "x", Host: "b", Size: 100 * mb}, {Name: "b", Host: "a", Size: 9 * mb}, {Name: "a", Host: "a", Size: 8 * mb}}
+	for name, want := range map[string]finding{
+		"c":    {warn, "size", "4.0 MB, and the one before it has 9.0 MB", "see whether rows are missing in the list above: null backup verify b"},
+		"b":    {fine, "size", "9.0 MB, and the one before it has 8.0 MB", ""},
+		"a":    {fine, "size", "8.0 MB, and there is none before it", ""},
+		"nope": {},
+	} {
+		if got := compareSize(all, name); got != want {
+			t.Errorf("%s: %+v, want %+v", name, got, want)
 		}
+	}
+	if got := otherHosts(all); got.mark != warn || !strings.Contains(got.text, "at a and b") {
+		t.Errorf("otherHosts = %+v, want a warning with both", got)
+	}
+	if got := otherHosts(all[2:]); got != (finding{}) {
+		t.Errorf("otherHosts = %+v, want nothing for one address", got)
 	}
 }
 
@@ -258,6 +315,14 @@ func TestBackupRules(t *testing.T) {
 		t.Errorf("rules = %d, %q, %q; want the same", code, again, stderr)
 	}
 
+	r.storage.SetSetting("versioning", "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
+	if code, _, stderr := runIn(t, t.TempDir(), "backup", "rules"); code != 1 || !strings.Contains(stderr, "keeps versions") {
+		t.Errorf("rules that keep replaced files = %d, %q; want a warning", code, stderr)
+	}
+	if code, stdout, stderr := runIn(t, t.TempDir(), "backup", "rules", "--set"); code != 0 || strings.Count(stdout, ", replaced ones after 7 days") != 3 {
+		t.Errorf("rules --set with versions = %d, %q, %q", code, stdout, stderr)
+	}
+
 	const other = `<LifecycleConfiguration><Rule><ID>theirs</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status><Expiration><Days>1</Days></Expiration></Rule></LifecycleConfiguration>`
 	r.storage.Before = func(w http.ResponseWriter, req *http.Request) bool {
 		if req.Method == http.MethodPut {
@@ -271,5 +336,25 @@ func TestBackupRules(t *testing.T) {
 	}
 	if code, _, stderr := runIn(t, t.TempDir(), "backup", "rules"); code != 1 || !strings.Contains(stderr, "theirs removes daily/ too soon") {
 		t.Errorf("rules that remove too much = %d, %q", code, stderr)
+	}
+}
+
+// Some providers keep no versions, do not know the question, and give each new bucket a
+// rule against unfinished uploads.
+func TestBackupRulesWithoutVersions(t *testing.T) {
+	r := newBackupRig(t)
+	r.storage.SetSetting("lifecycle", `<LifecycleConfiguration><Rule><ID>Default</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status>
+		<AbortIncompleteMultipartUpload><DaysAfterInitiation>7</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>`)
+	r.storage.Before = func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Query().Has("versioning") {
+			testkit.StorageError(w, http.StatusNotImplemented, "NotImplemented")
+		}
+		return req.URL.Query().Has("versioning")
+	}
+	if code, stdout, stderr := runIn(t, t.TempDir(), "backup", "rules"); code != 1 || !strings.Contains(stdout, "all files   only unfinished uploads are removed") || !strings.Contains(stderr, "null backup rules --set") {
+		t.Errorf("rules of a new bucket = %d, %q, %q", code, stdout, stderr)
+	}
+	if code, stdout, stderr := runIn(t, t.TempDir(), "backup", "rules", "--set"); code != 0 || strings.Contains(stdout, "replaced") || strings.Count(stdout, "\n") != 3 {
+		t.Errorf("rules --set = %d, %q, %q; want three rules", code, stdout, stderr)
 	}
 }
