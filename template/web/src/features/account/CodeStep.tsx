@@ -8,7 +8,7 @@ import { isProblem, messageFor } from "../../lib/problem";
 import { setSession } from "../../lib/session";
 import { texts } from "../../lib/texts";
 import { Button } from "../../ui/Button";
-import { CodeInput } from "../../ui/CodeInput";
+import { CodeInput, lettersOf } from "../../ui/CodeInput";
 import { Field } from "../../ui/Field";
 import { Notice } from "../../ui/Notice";
 
@@ -65,11 +65,11 @@ function CodeForm({ hint, onUsedUp, onSignedIn }: CodeFormProps) {
   const form = useForm({
     initial: { code: "" },
     save: async ({ code }) => {
-      if (wrong.current?.code === code) throw wrong.current.error; // sending it again would only use up a try
+      if (wrong.current?.code === lettersOf(code)) throw wrong.current.error; // sending it again would only use up a try
       try {
         return await enterCode.mutateAsync({ body: { code } });
       } catch (error) {
-        if (isProblem(error) && error.status === 422) wrong.current = { code, error };
+        if (isProblem(error) && error.status === 422) wrong.current = { code: lettersOf(code), error };
         if (isProblem(error) && error.code === "code_expired") onUsedUp();
         throw error;
       }

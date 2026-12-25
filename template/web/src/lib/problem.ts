@@ -21,6 +21,7 @@ export function messageFor(error: unknown, shownFields: readonly string[] = []):
   // Such as the error page of a proxy, or an answer cut in half.
   if (!isProblem(error)) return texts.problem.unexpected;
   if (isSignedOut(error)) return texts.problem.signedOut;
+  if (isOtherUser(error)) return texts.problem.otherUser;
   if (error.status >= 500) return texts.problem.server;
 
   const all = wrongFields(error);
@@ -40,6 +41,9 @@ export function isProblem(error: unknown): error is Problem {
 
 /** Reports whether the API does not know who asks. query.ts then leads to the sign-in. */
 export const isSignedOut = (error: unknown): boolean => isProblem(error) && error.status === 401;
+
+/** Reports whether somebody else has signed in in another window of this browser. */
+export const isOtherUser = (error: unknown): boolean => isProblem(error) && error.code === "other_user";
 
 /** Reports whether the server took longer than query.ts allows. */
 export const isTimeout = (error: unknown): boolean => error !== null && typeof error === "object" && "name" in error && error.name === "TimeoutError";

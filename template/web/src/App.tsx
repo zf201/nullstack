@@ -52,7 +52,10 @@ const signedOutPages = new Map([
  */
 function SignedIn({ children }: { children: ComponentChildren }) {
   const { path, route } = useLocation();
-  const { data: user, error, isError, isFetching, refetch } = useSession();
+  const { data: user, error, isFetching, refetch } = useSession();
+  // The query forgets its error while it tries again, but the page should not blink.
+  const [failure, setFailure] = useState<unknown>(null);
+  if (error && error !== failure) setFailure(error);
   const { signOut } = useSignOut();
   const SignedOutPage = signedOutPages.get(path);
 
@@ -71,10 +74,10 @@ function SignedIn({ children }: { children: ComponentChildren }) {
 
   if (other) return null;
   if (user === undefined) {
-    if (!isError) return <SlowLoading />;
+    if (!failure) return <SlowLoading />;
     return (
       <AuthPage title={appName}>
-        <LoadError what={texts.page} error={error} isLoading={isFetching} onTryAgain={() => void refetch()} />
+        <LoadError what={texts.page} error={failure} isLoading={isFetching} onTryAgain={() => void refetch()} />
       </AuthPage>
     );
   }

@@ -2,7 +2,7 @@ import { type QueryClient, queryOptions, useQuery } from "@tanstack/preact-query
 import type { User } from "../api";
 import { getProfile } from "../api";
 import { afterGoingBack } from "./back";
-import { hasUnsaved } from "./leave";
+import { hasUnsaved, whenClosed } from "./leave";
 import { isSignedOut } from "./problem";
 import { createStore } from "./store";
 
@@ -16,7 +16,10 @@ const session = queryOptions({
       ({ data }) => data,
       (error: unknown) => {
         if (!isSignedOut(error)) throw error;
-        if (hasUnsaved()) return userIn(client); // as in query.ts
+        if (hasUnsaved()) {
+          whenClosed(() => askAgain(client));
+          return userIn(client); // as in query.ts
+        }
         if (userIn(client)) farewell.set("ended");
         return null;
       },
@@ -33,7 +36,11 @@ export const useSession = () => useQuery(session);
 type Farewell = "ended" | "deleted" | null;
 export const farewell = createStore<Farewell>(null);
 
-const userIn = (queryClient: QueryClient) => queryClient.getQueryData<User | null>(["session"]) ?? null;
+/** Asks the API again who is signed in. */
+export const askAgain = (queryClient: QueryClient) => void queryClient.invalidateQueries({ queryKey: ["session"] });
+
+/** The user whom this page shows. */
+export const userIn = (queryClient: QueryClient) => queryClient.getQueryData<User | null>(["session"]) ?? null;
 
 /** Sets who is signed in, after an answer of the API that says so. */
 export function setSession(queryClient: QueryClient, user: User | null, why: Farewell = null) {

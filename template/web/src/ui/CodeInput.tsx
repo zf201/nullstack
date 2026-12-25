@@ -8,7 +8,8 @@ import { controlLook } from "./Input";
 const codeLength = 8;
 const codeInText = /(?<![a-z0-9])[a-hj-np-z2-9]{4}-[a-hj-np-z2-9]{4}(?![a-z0-9])/gi;
 
-const lettersOf = (text: string) => text.replace(/[\s\p{Pd}]/gu, "").toUpperCase();
+/** The code alone: spaces, dashes and case do not matter. */
+export const lettersOf = (text: string) => text.replace(/[\s\p{Pd}]/gu, "").toUpperCase();
 
 /** Writes a code as the mail does: K7QM-4XRP. */
 function format(text: string): string {

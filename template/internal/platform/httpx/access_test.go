@@ -6,9 +6,27 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"example.com/app/internal/platform/httpx"
 	"example.com/app/internal/platform/testkit"
 )
+
+// A page that still shows somebody else must not change anything for who is signed in now.
+func TestChangesOfAnotherUser(t *testing.T) {
+	api, h, _ := newAPI(testkit.Authenticator{})
+	httpx.Register(api, httpx.SignedIn(), operation("POST", "/api/things"), ok)
+	bor := &httpx.User{ID: uuid.New(), Name: "Bor"}
+	client := testkit.Client(t, h).As(bor)
+	client.Post("/api/things", nil).Want(http.StatusOK) // such as a program, which does not say it
+	client.With("X-User-Id", bor.ID.String()).Post("/api/things", nil).Want(http.StatusOK)
+	for _, other := range []string{uuid.NewString(), "x"} {
+		if p := client.With("X-User-Id", other).Post("/api/things", nil).Problem(http.StatusConflict); p.Code != "other_user" {
+			t.Errorf("problem = %+v, want other_user", p)
+		}
+	}
+	client.As(nil).With("X-User-Id", bor.ID.String()).Post("/api/things", nil).Problem(http.StatusUnauthorized)
+}
 
 func TestAccess(t *testing.T) {
 	user := &httpx.User{Email: "ana@example.com"}

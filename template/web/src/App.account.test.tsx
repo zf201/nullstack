@@ -146,6 +146,12 @@ test("says what is wrong with a code, and offers another address", async () => {
   await screen.findByText("Code is not right; you have 4 more tries.");
   expect(requests.filter(({ url }) => url.endsWith("/api/sign-in/code"))).toHaveLength(1);
 
+  // Nor would the same letters, written in another way.
+  fireEvent.input(screen.getByLabelText("Code"), { target: { value: "k7qm4xrp" }, isComposing: true });
+  await click("Continue");
+  await screen.findByText("Code is not right; you have 4 more tries.");
+  expect(requests.filter(({ url }) => url.endsWith("/api/sign-in/code"))).toHaveLength(1);
+
   // Without a connection it was no try.
   answers["/api/sign-in/code"] = noConnection;
   await userEvent.clear(screen.getByLabelText("Code"));
@@ -224,6 +230,46 @@ test("a session that ends does not take a form with it", async () => {
   await screen.findByRole("heading", { name: "Sign in" });
 });
 
+test("a form of the user before changes nothing for somebody else", async () => {
+  signedIn = true;
+  const { queryClient } = open("/profile");
+  await userEvent.type(await screen.findByLabelText("Name"), "x");
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  // Bor signs in in another window. This one has asked nothing since.
+  const bor = { ...user, id: "u2", name: "Bor" };
+  const sentBy: (string | null)[] = [];
+  serve((request) => {
+    if (request.method === "GET") return json(request.url.endsWith("/api/profile") ? bor : { items: [] });
+    sentBy.push(request.headers.get("X-User-Id"));
+    return problem(409, "other_user", "Somebody else is signed in now");
+  });
+  await click("Save");
+  await screen.findByText(/Somebody else is signed in now in this browser, so nothing was changed/);
+  expect(sentBy).toEqual([user.id]);
+  expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe("Eva Kosx");
+
+  // Without the form, nothing of Eva is left.
+  await userEvent.click(screen.getAllByRole("link", { name: "Customers" })[0]!);
+  await click("Discard");
+  await screen.findAllByRole("button", { name: "Account: Bor" });
+  expect(document.body.textContent).not.toContain("Eva");
+});
+
+test("a form that is dropped after the session has ended leads to the sign-in", async () => {
+  signedIn = true;
+  answers["/api/customers"] = () => (signedIn ? json({ items: [] }) : unauthenticated());
+  open("/customers");
+  await click("New customer");
+  await userEvent.type(await screen.findByLabelText("Name"), "Ana");
+  signedIn = false;
+  await click("Add customer");
+  await screen.findByText(/then save again/);
+  await click("Cancel");
+  await click("Discard");
+  await screen.findByRole("heading", { name: "Sign in" });
+  screen.getByText(/Your session has ended/);
+});
+
 test("somebody else who signs in in another tab gets nothing of the user before", async () => {
   signedIn = true;
   const { queryClient } = open("/profile");
@@ -257,9 +303,15 @@ test("does not take a server that is down for being signed out", async () => {
   open("/profile");
   await screen.findByText(/Could not reach the server/);
   expect(address()).toBe("/profile");
-  signedIn = true;
-  serve(() => json(user));
+  // The message stays while it tries, and the button keeps the focus.
+  let answer: (response: Response) => void = () => {};
+  serve(() => new Promise<Response>((resolve) => (answer = resolve)));
   await click("Try again");
+  const button = await screen.findByRole("button", { name: "Try again" });
+  await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("true"));
+  expect(document.activeElement).toBe(button);
+  serve(() => json(user));
+  answer(json(user));
   await screen.findByRole("heading", { name: "Profile" });
 });
 

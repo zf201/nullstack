@@ -10,6 +10,7 @@ type Unsaved = {
 };
 
 const open = new Set<Unsaved>();
+let afterwards: (() => void) | undefined;
 
 /** Makes the app ask before it goes to another page. FormDialog does. */
 export function useAskToLeave(unsaved: Unsaved) {
@@ -18,7 +19,12 @@ export function useAskToLeave(unsaved: Unsaved) {
   useEffect(() => {
     const own: Unsaved = { isUnsaved: () => latest.current.isUnsaved(), ask: () => latest.current.ask() };
     open.add(own);
-    return () => void open.delete(own);
+    return () => {
+      open.delete(own);
+      if (hasUnsaved()) return;
+      afterwards?.();
+      afterwards = undefined;
+    };
   }, []);
 }
 
@@ -27,6 +33,11 @@ export const isOtherPage = (url: string): boolean => new URL(url, location.href)
 
 /** Reports whether something on this page is not saved. */
 export const hasUnsaved = (): boolean => [...open].some(({ isUnsaved }) => isUnsaved());
+
+/** Runs something once, when the form with something unsaved has closed. */
+export function whenClosed(run: () => void) {
+  afterwards = run;
+}
 
 /** Reports whether going to this address would lose something. */
 export function losesUnsaved(url: string): boolean {

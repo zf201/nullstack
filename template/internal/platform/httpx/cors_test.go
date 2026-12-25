@@ -10,6 +10,7 @@ import (
 
 	"example.com/app/internal/platform/httpx"
 	"example.com/app/internal/platform/testkit"
+	"example.com/app/internal/settings"
 )
 
 const appOrigin = "https://app.example.com"
@@ -105,7 +106,7 @@ func TestCORS(t *testing.T) {
 			"Access-Control-Allow-Origin":      appOrigin,
 			"Access-Control-Allow-Credentials": "true",
 			"Access-Control-Allow-Methods":     "GET, HEAD, POST, PUT, PATCH, DELETE",
-			"Access-Control-Allow-Headers":     "Content-Type",
+			"Access-Control-Allow-Headers":     settings.CORSAllowedHeaders,
 			"Access-Control-Max-Age":           "600",
 			"Vary":                             "Origin",
 		})
