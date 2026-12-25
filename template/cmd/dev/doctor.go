@@ -356,6 +356,8 @@ func lookAtMigrations(d databaseFacts) []finding {
 	switch {
 	case d.problem != "":
 		return []finding{{mark: unchecked, what: what, text: "not checked, because the database cannot be asked"}}
+	case slices.ContainsFunc(d.changed, func(f finding) bool { return f.mark == problem }):
+		return d.changed // none can be applied
 	case len(d.pending) > 0:
 		pending := finding{warn, what, fmt.Sprintf("%d pending: %s; null dev applies them", len(d.pending), some(d.pending)), "null db migrate"}
 		return append(d.changed, pending)

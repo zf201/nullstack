@@ -75,7 +75,7 @@ type databaseFacts struct {
 	name    string // with its server, without the user
 	version string
 	pending []string  // migrations
-	changed []finding // of those that are applied
+	changed []finding // what else is to say of them
 
 	problem  string // why the rest is not known
 	fix      string
@@ -112,10 +112,10 @@ func findDatabase(ctx context.Context, s settingsFacts) (d databaseFacts) {
 	defer cancel()
 	d.name = db.Describe(address)
 	if d.version, err = db.ServerVersion(limited, address); err == nil {
-		d.pending, err = db.Pending(limited, address)
-	}
-	if files, readErr := readMigrations(appdb.Migrations); err == nil && readErr == nil {
-		d.changed = changedFindings(limited, address, files, false)
+		var files migrations
+		if files, err = readMigrations(appdb.Migrations); err == nil {
+			d.pending, d.changed, err = askMigrations(limited, address, files)
+		}
 	}
 	refused, answered := errors.AsType[*pgconn.PgError](err)
 	const noDatabase, startsOrStops, loginClass, again = "3D000", "57P03", "28", "try again in a moment"

@@ -99,7 +99,7 @@ If the output is not a terminal, every line starts with its source, such as `api
 
 Ctrl+C stops everything but the database. `null dev` also stops when its shell ends; `nohup null dev &` keeps it running.
 
-If it was killed, the app and the web server may go on and keep the ports. The next `null dev` then names them and the command that stops them.
+If it was killed, the app and the web server may go on and keep the ports. The next `null dev` then names them and the command that stops them. It does the same for other programs that run in the folder of the project.
 
 ### `null check`
 
@@ -109,7 +109,7 @@ Builds the Go code, compares the generated files with their sources, then runs t
 |---|---|
 | `--fast` | test only the Go packages that the changes of your branch can affect, and skip the web app if nothing in `web/` or `api/` changed |
 
-`--fast` counts everything since your branch left the main branch: commits, and what is not committed yet. On the main branch itself it counts what is not pushed. If the upstream of your branch is another local branch, it compares with that one. If there is no other branch, as in a new project, it counts what is not committed yet. If nothing changed, it runs everything. Before a commit, run `null check` without `--fast`. The first line says what it compared with:
+`--fast` counts everything since your branch left the main branch: commits, and what is not committed yet. On the main branch itself it counts what is not pushed. If the upstream of your branch is another local branch, it compares with that one. If there is no other branch, as in a new project, or you are on a main branch without a server, it counts what is not committed yet. If git does not say which branch is the main one, it runs everything. If nothing changed, it runs everything. Before a commit, run `null check` without `--fast`. The first line says what it compared with:
 
 ```text
 changes since 3f2a1b4, the last commit shared with origin/main
@@ -260,7 +260,16 @@ They also warn you when the database is ahead, which happens when you leave a br
                    fix: to keep your data, go back to the branch that has 00005_tags.sql, or merge it; or start over with null db reset, which deletes all local data
 ```
 
-If both branches have a migration with the same number, the warning names both files.
+If both branches have a migration with the same number, the warning names both files. If a branch itself has two files with one number, give the one that no server has yet the next free number.
+
+Migrations only run in the order of their numbers. If you merge a branch with a lower number than one that your local database already has, none can be applied:
+
+```text
+✗ migrations       00006_tags.sql cannot be applied: the local database already has 00007_notes.sql, and migrations only run in the order of their numbers
+                   fix: if it is only in your branch, and on no server yet, rename 00006_tags.sql to 00008_tags.sql; if it came from another branch, start over with null db reset, which deletes all local data
+```
+
+A new number for `00007_notes.sql` does not help there, because the database remembers 7. A server that has neither file applies both in their order.
 
 Comments, spaces and the letter case of SQL words do not count, except in the text of a function. To notice an edit, these commands keep the table `null_dev_migrations` in your local database. The app itself never makes it, so there is none on a server.
 
