@@ -134,6 +134,8 @@ A record of a user may belong to one of everybody, such as a private note about 
 
 ## Use the data of another module
 
+Modules may import each other in one direction only, or Go refuses to build them. If projects must ask tasks something, but tasks import projects already, let the side that knows more do it: the service of tasks answers for both, or `cmd/app/app.go` passes the service of projects a function that asks tasks.
+
 A project belongs to a customer, and a list of projects shows the customer's name. The module `projects` stores the ID, and asks the service of customers for the name. `null make module projects … --owner everyone --belongs-to customers` writes all of this; here is how it works, for when you connect two modules that are there.
 
 **The table** refers to the other one. The index makes it quick to find the projects of a customer, also when Postgres looks for them before a delete:

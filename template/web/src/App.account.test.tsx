@@ -2,10 +2,12 @@ import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "./App";
+import { nav } from "./nav";
 import { renderWithQueries } from "./test/render";
 import { json, noConnection, problem, serve, user } from "./test/server";
 
-// Signing up, in and out in the whole app, as people do it.
+// Signing up, in and out in the whole app, as people do it. These tests need no page but
+// those of the account, and some first page in the navigation.
 
 const unauthenticated = () => problem(401, "unauthenticated", "Sign in first");
 const done = () => new Response(null, { status: 204 });
@@ -32,9 +34,12 @@ beforeEach(() => {
       return done();
     }
     if (request.method === "PUT") return json({ ...user, name: "Eva Novak" });
-    return json(user);
+    return json(pathname === "/api/profile" ? user : { items: [] });
   });
 });
+
+const firstPage = nav[0]!;
+const firstLink = () => screen.getAllByRole("link", { name: firstPage.label })[0]!;
 
 function open(url: string) {
   history.replaceState(null, "", url);
@@ -198,15 +203,15 @@ test("sends a code again after a while", async () => {
 
 test("a session that has ended leads to the sign-in at the next request, which says so", async () => {
   signedIn = true;
-  answers["/api/customers"] = unauthenticated; // signed out in another tab
-  open("/profile");
+  const { queryClient } = open("/profile?a=b");
   await screen.findByRole("heading", { name: "Profile" });
-  await userEvent.click(screen.getAllByRole("link", { name: "Customers" })[0]!);
+  // Only this query hears of it, so no other request can lead to the sign-in here.
+  const signedOut = { status: 401, code: "unauthenticated", title: "Sign in first" };
+  await expect(queryClient.fetchQuery({ queryKey: ["any"], queryFn: () => Promise.reject(signedOut) })).rejects.toBe(signedOut);
   await screen.findByRole("heading", { name: "Sign in" });
-  expect(address()).toBe("/sign-in?next=%2Fcustomers");
+  expect(address()).toBe("/sign-in?next=%2Fprofile%3Fa%3Db");
   screen.getByText(/Your session has ended/);
 
-  answers["/api/customers"] = () => json({ items: [] });
   await askForCode();
   await userEvent.keyboard("k7qm4xrp");
   await userEvent.click((await screen.findAllByRole("button", { name: "Account: Eva Kos" }))[0]!);
@@ -252,7 +257,7 @@ test("a form of the user before changes nothing for somebody else", async () => 
   expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe("Eva Kosx");
 
   // Without the form, nothing of Eva is left.
-  await userEvent.click(screen.getAllByRole("link", { name: "Customers" })[0]!);
+  await userEvent.click(firstLink());
   await click("Discard");
   await screen.findAllByRole("button", { name: "Account: Bor" });
   expect(document.body.textContent).not.toContain("Eva");
@@ -260,14 +265,12 @@ test("a form of the user before changes nothing for somebody else", async () => 
 
 test("a form that is dropped after the session has ended leads to the sign-in", async () => {
   signedIn = true;
-  answers["/api/customers"] = () => (signedIn ? json({ items: [] }) : unauthenticated());
-  open("/customers");
-  await click("New customer");
-  await userEvent.type(await screen.findByLabelText("Name"), "Ana");
+  open("/profile");
+  await userEvent.type(await screen.findByLabelText("Name"), "x");
   signedIn = false;
-  await click("Add customer");
+  await click("Save");
   await screen.findByText(/then save again/);
-  await click("Cancel");
+  await userEvent.click(firstLink());
   await click("Discard");
   await screen.findByRole("heading", { name: "Sign in" });
   screen.getByText(/Your session has ended/);
@@ -345,18 +348,16 @@ test("takes over a name that was changed in another tab, but not over what is ty
 
 test("asks before a changed profile is left", async () => {
   signedIn = true;
-  answers["/api/customers"] = () => json({ items: [] });
   open("/profile");
   await userEvent.type(await screen.findByLabelText("Name"), "x");
-  const [link] = screen.getAllByRole("link", { name: "Customers" });
-  await userEvent.click(link!);
+  await userEvent.click(firstLink());
   await screen.findByRole("alertdialog", { name: "Discard your changes?" });
   await click("Keep editing");
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(address()).toBe("/profile");
-  await userEvent.click(link!);
+  await userEvent.click(firstLink());
   await click("Discard");
-  await waitFor(() => expect(address()).toBe("/customers"));
+  await waitFor(() => expect(address()).toBe(firstPage.href));
 });
 
 test.each(["Sign out", "Sign out everywhere"])("%s leads to the sign-in, and drops what was loaded", async (name) => {

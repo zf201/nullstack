@@ -193,7 +193,8 @@ func freePort(t *testing.T) string {
 
 func waitFor(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
+	// Long, because pg_dump runs in Docker here, maybe while everything is compiled.
+	for deadline := time.Now().Add(30 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("gave up waiting for " + what)
 		}

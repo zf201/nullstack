@@ -123,7 +123,7 @@ null backup list
 null backup restore daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age
 ```
 
-It never touches the database that you work with. It prints the name of the new one and its user. To run the app on it, change both in `DATABASE_URL` in `.env`; the password stays. Then `null dev` and `null db shell` use it. `null db reset` and `null backup` refuse until you change `.env` back, because that user may not create databases. Change `.env` back afterwards, and delete the new database with the command that was printed: it holds the data of real people, so do not keep it longer than you need.
+It never touches the database that you work with. It prints the name of the new one and its user. To run the app on it, change both in `DATABASE_URL` in `.env`; the password stays. Then `null dev` and `null db shell` use it. `null db reset`, `null backup verify` and `null backup restore` refuse until you change `.env` back, because that user may not create databases. Change `.env` back afterwards, and delete the new database with the command that was printed: it holds the data of real people, so do not keep it longer than you need.
 
 The jobs that were waiting on the server are deleted from the new database. With `--keep-jobs` they stay, and then an app that uses it does them. **Do not set `SMTP_URL` then**, or it sends mails to real people. Without it, `null dev` only prints them.
 
