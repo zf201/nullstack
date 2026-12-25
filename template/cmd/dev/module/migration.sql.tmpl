@@ -1,7 +1,7 @@
 -- +goose Up
 [[- if and .Parent .Parent.OfUser]]
 -- The foreign key of [[.Plural]] needs it.
-CREATE UNIQUE INDEX IF NOT EXISTS [[.Parent.Table]]_user_id_key ON [[.Parent.Table]] (user_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS [[.Parent.Table]]_user_id_id_key ON [[.Parent.Table]] (user_id, id);
 [[end]]
 CREATE TABLE [[.Table]] (
     [[.Pad "id"]] uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -62,7 +62,7 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 	singular := flags.String("singular", "", "")
 	belongsTo := flags.String("belongs-to", "", "")
 	owner := flags.String("owner", "", "")
-	icon := flags.String("icon", "", "")
+	icon := flags.String("icon", "package", "")
 	dryRun := flags.Bool("dry-run", false, "")
 	name, all := "", args
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -104,9 +104,7 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 	if m.Parent != nil && m.Parent.OfUser && !m.OfUser {
 		return fmt.Errorf("each of the %s belongs to a user, so what belongs to one does too, or everybody would see whose it is: use --owner user", m.Parent.Plural)
 	}
-	if m.Icon = *icon; m.Icon == "" {
-		m.Icon = iconFor(m.One)
-	}
+	m.Icon = *icon
 	if err := checkIcon(m.Icon); err != nil {
 		return err
 	}
@@ -161,6 +159,9 @@ func makeModule(ctx context.Context, t *tool, args []string) error {
 	}
 	if m.OfUser {
 		fmt.Fprintf(t.out, "Who deletes their account also deletes their %s: say so in web/src/lib/texts.ts.\n", m.Plural)
+	}
+	if m.OfUser && m.Parent != nil && !m.Parent.OfUser {
+		fmt.Fprintf(t.out, "Everybody shares the %s: who cannot delete one sees that some %s belong to it, but not whose.\n", m.Parent.Plural, m.Plural)
 	}
 	fmt.Fprintf(t.out, "Next: null check, and look at /%s while null dev runs. Then write its rules, in\n%s, each with a test.\n", m.Path, files[0].path)
 	return nil
@@ -282,17 +283,6 @@ func pluralOf(word string) string {
 		return one + "ies"
 	}
 	return word + "s"
-}
-
-// people are words for those whose icon is not a package.
-var people = strings.Fields(`author client contact customer driver employee guest guide member owner partner patient person player
-	student supplier teacher tenant user visitor volunteer worker`)
-
-func iconFor(one string) string {
-	if w := strings.Fields(one); slices.Contains(people, w[len(w)-1]) {
-		return "users"
-	}
-	return "package"
 }
 
 const iconFile = "web/src/ui/icons.tsx"
@@ -750,14 +740,22 @@ func (m *module) ShowsDays() bool { return uses(m.Details(), "date") }
 
 func (m *module) InList(kind string) bool { return uses(m.Shown(), kind) }
 
-// Secondary is what a phone shows below the label.
+// Secondary is what a phone shows below the label: the first amount or day of the
+// list, or else what the record belongs to, or another text.
 func (m *module) Secondary() string {
+	for _, kind := range []string{"money", "date"} {
+		for _, f := range m.Shown() {
+			if f.Kind == kind {
+				return f.Show(m.Var)
+			}
+		}
+	}
 	if m.Parent != nil {
-		return m.Parent.NameJSON
+		return m.Var + "." + m.Parent.NameJSON
 	}
 	for _, f := range m.Shown() {
 		if f.Kind == "email" || f.Kind == "string" {
-			return f.JSON
+			return m.Var + "." + f.JSON
 		}
 	}
 	return ""

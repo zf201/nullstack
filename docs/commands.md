@@ -149,8 +149,8 @@ The name is a plural, such as `projects` or `order-lines`.
 | `--fields "<name>:<kind> …"` | the fields, in quotes, because of the `?` and `\|`; at least one must be a `string`, and the first one is what a record is called in lists and links |
 | `--owner user` | only the user who made a record can see, change or delete it. For everybody else it does not exist. It is deleted with the account |
 | `--owner everyone` | everybody who signs in sees, changes and deletes all records. [Anyone can sign up](security.md) |
-| `--belongs-to <module>` | each record needs one of that module, such as a customer: the form searches for it, the list shows its name, and it cannot be deleted while something belongs to it. Its page gets a link to what belongs to it. If its records belong to a user, the new ones must too, and to the same one |
-| `--icon <name>` | the icon in the navigation, one of those in `web/src/ui/icons.tsx`; its first lines say how to add one. Without this it is `users` for people, such as members, and otherwise `package` |
+| `--belongs-to <module>` | each record needs one of that module, such as a customer: the form searches for it, the list shows its name, and it cannot be deleted while something belongs to it. Its page gets a link to what belongs to it. If its records belong to a user, the new ones must too, and to the same one. The other way round, private records below shared ones, everybody who tries to delete the shared one sees that something still belongs to it, but not whose |
+| `--icon <name>` | the icon in the navigation, one of those in `web/src/ui/icons.tsx`; its first lines say how to add one. Without this it is `package` |
 | `--singular <name>` | if the command guesses the singular wrong; it prints its guess |
 | `--dry-run` | only list the files, and print the guessed singular |
 

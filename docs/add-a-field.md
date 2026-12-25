@@ -217,6 +217,8 @@ Nobody types the number of an invoice: the app gives it, and no two invoices hav
 null make module invoices --owner everyone --belongs-to customers --fields "subject:string issued_on:date total:money"
 ```
 
+This is only for records of everyone. With `--owner user`, a user would see from the gaps how many invoices others make. Then count for each user: the key of `invoice_numbers` is `(user_id, year)`, `Create` in the service takes the next number in the transaction that saves the invoice, and the column is `UNIQUE (user_id, number)`.
+
 The table gives the number, also to the invoices that are there already. Start a migration with `null make migration invoice_number`, and replace everything in the file:
 
 ```sql
@@ -245,5 +247,12 @@ Do not look for the highest number and add 1: two invoices saved at the same tim
 2. In `service.go`, add `Number: row.Number,` where an `Invoice` is made of a row.
 3. Run `null gen`, and show `invoice.number` in `InvoiceList.tsx` and `InvoiceDetails.tsx`. The first column of a list is the link to the record, so put it second, or change the tests of the list too.
 4. `null check` names the tests that now need a number.
+
+Know these before you use it for real invoices:
+
+- The year is the one in which the invoice is saved, not that of `issued_on`.
+- Invoices that were there before get numbers of the current year, in the order in which the table has them, which is not always by age.
+- Deleting an invoice leaves a gap. If there may be none, take out deleting, from the page to `queries.sql`.
+- As text, `2026-1000` sorts before `2026-999`. If you expect more than 999 a year, write a 4 or 5 instead of the 3.
 
 Test the numbers themselves too: create two invoices, and compare. A module that belongs to invoices can be made as before.

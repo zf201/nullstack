@@ -441,8 +441,12 @@ func (m *module) linkFrom(s string) (string, error) {
 		return s, nil
 	}
 	record := s[at[2]:at[3]]
+	label := m.Title
+	if strings.Contains(s, fmt.Sprintf("label: %q", label)) { // customers have a text of this name
+		label += " of this " + m.Parent.One
+	}
 	return s[:at[0]] + fmt.Sprintf(`{ label: %q, value: <a href={`+"`/%s?%s=${%s.id}`"+`} class="underline decoration-line-strong underline-offset-2 hover:decoration-current">%s of this %s</a> },
-`, m.Title, m.Path, m.Parent.JSON, record, m.Title, m.Parent.One) + s[at[0]:], nil
+`, label, m.Path, m.Parent.JSON, record, m.Title, m.Parent.One) + s[at[0]:], nil
 }
 
 func (m *module) isLinked(edits []change) bool {

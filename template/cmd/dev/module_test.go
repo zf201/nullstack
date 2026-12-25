@@ -139,6 +139,9 @@ func TestParentLinksToTheModule(t *testing.T) {
 	if got, err := m.linkFrom("[\n" + line + "]"); err != nil || !strings.Contains(got, "`/sprockets?machineId=${it.id}`") || !strings.HasSuffix(got, line+"]") {
 		t.Errorf("page = %s, %v; want a link above the last line", got, err)
 	}
+	if got, err := m.linkFrom("[{ label: \"Sprockets\" },\n" + line + "]"); err != nil || !strings.Contains(got, "{ label: \"Sprockets of this machine\", value: <a") {
+		t.Errorf("page = %s, %v; want another label than that of the field", got, err)
+	}
 	if got, err := m.linkFrom("other"); err != nil || got != "other" {
 		t.Errorf("page = %q, %v; want no change", got, err)
 	}
