@@ -56,7 +56,15 @@ func findChanges(ctx context.Context) (changes, error) {
 	if !local {
 		target = mainBranch(ctx) // an upstream on a server is often the copy of this branch
 	}
-	shared, what := "HEAD", ", the last commit, as there is no other branch"
+	branches, _ := gitOutput(ctx, "for-each-ref", "--count=2", "--format=x", "refs/heads", "refs/remotes")
+	alone := branches == "x"
+	if target == "" && !alone {
+		return all("git does not say which branch is the main one")
+	}
+	shared, what := "HEAD", ", the last commit"
+	if alone {
+		what += ", as there is no other branch"
+	}
 	if target != "" && target != branch {
 		var err error
 		if shared, err = gitOutput(ctx, "merge-base", "HEAD", target); err != nil {

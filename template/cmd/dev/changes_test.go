@@ -105,6 +105,16 @@ func TestFastComparesWithTheMainBranch(t *testing.T) {
 	want("a clean main branch without a server", all, "nothing changed since")
 	write(t, project, "top/top.go", "package top\n")
 	want("a change on it", "x/top", "the last commit, as there is no other branch")
+	git(t, project, "branch", "-q", "other")
+	want("a change on it beside another branch", "x/top", "the last commit")
+	if got, err := findChanges(t.Context()); err != nil || strings.Contains(got.since, "no other branch") {
+		t.Errorf("compared with %q, %v; but there is another branch", got.since, err)
+	}
+	git(t, project, "branch", "-q", "-m", "main", "trunk")
+	want("a change where no branch has the name of a main one", all, "git does not say which branch is the main one")
+	git(t, project, "branch", "-q", "-D", "other")
+	want("a change on an only branch of any name", "x/top", "the last commit, as there is no other branch")
+	git(t, project, "branch", "-q", "-m", "trunk", "main")
 	git(t, project, "checkout", "-q", "top/top.go")
 
 	git(t, project, "checkout", "-q", "-b", "feature")
