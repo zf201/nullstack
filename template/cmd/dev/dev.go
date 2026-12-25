@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,7 +46,7 @@ func dev(ctx context.Context, t *tool, args []string) error {
 	if err := alreadyRuns(ctx, cfg.Port, web); err != nil {
 		return err
 	}
-	if err := errors.Join(nodeModules(), portFree("PORT", cfg.Port), portFree("WEB_PORT", web)); err != nil {
+	if err := errors.Join(nodeModules(), portFree("PORT", cfg.Port), portFree("WEB_PORT and BASE_URL", web)); err != nil {
 		return err
 	}
 	unlock, free := lockProject(syscall.LOCK_SH)
@@ -175,11 +176,15 @@ func webPort(getenv func(string) string) (int, error) {
 	return port, nil
 }
 
+// builtApp is the name that null dev gives to a build of the app.
+var builtApp = regexp.MustCompile(`^app\d+, `)
+
 // alreadyRuns names the programs of this project that have its ports: null dev in
 // another terminal, or what it left behind when it was killed.
 func alreadyRuns(ctx context.Context, ports ...int) error {
 	var names, processes []string
 	var runs portUser
+	certain := false
 	for _, port := range ports {
 		if !errors.Is(tryPort(port), syscall.EADDRINUSE) {
 			continue
@@ -193,12 +198,21 @@ func alreadyRuns(ctx context.Context, ports ...int) error {
 			processes = append(processes, user.process)
 		}
 		runs.dev = runs.dev || user.dev
+		certain = certain || user.dev || builtApp.MatchString(user.name)
 	}
 	if len(names) == 0 {
 		return nil
 	}
 	runs.process = strings.Join(processes, " ")
-	return fmt.Errorf("this project already runs: %s\nTo stop it: %s", strings.Join(names, ", and "), runs.stop())
+	who, them := "this project already runs", "it"
+	switch {
+	case certain:
+	case len(names) == 1:
+		who = "a program in this project's folder has the port"
+	default:
+		who, them = "programs in this project's folder have its ports", "them"
+	}
+	return fmt.Errorf("%s: %s\nTo stop %s: %s", who, strings.Join(names, ", and "), them, runs.stop())
 }
 
 func portFree(setting string, port int) error {

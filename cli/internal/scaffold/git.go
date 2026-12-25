@@ -16,9 +16,9 @@ import (
 )
 
 // firstCommit makes the project in dir a git repository with one commit, as the
-// user would: with their settings and hooks, but always on the branch main. The project works without, so the
-// notes only say what is left to do. files are what belongs in the commit, and
-// parent is where the project will be.
+// user would: with their settings and hooks, but always on the branch main. The
+// project works without, so the notes only say what is left to do. files are what
+// belongs in the commit, and parent is where the project will be.
 func firstCommit(ctx context.Context, dir, parent string, files []string, o Options) (id string, notes []string) {
 	message := fmt.Sprintf("Start %s from nullstack %s", o.Name, o.Version)
 	// The user reads these commands above the project, maybe in a repository with
