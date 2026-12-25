@@ -31,13 +31,13 @@ On your computer the settings are in `.env`. `null new` makes it from `.env.exam
 
 ### `BASE_URL`
 
-The address at which people open the app. In production it must start with `https://`. On your computer it is the address of the web app, so if you change `WEB_PORT`, change it too.
+The address at which people open the app: only `https://`, the host and maybe a port, without a path. In production it must start with `https://`. With any other `ENV` it must be on your computer, because there are fewer checks. There it is the address of the web app, so if you change `WEB_PORT`, change it too: `null dev` refuses to start while the two differ.
 
 Links in mails start with it. If it is `https://`, the cookies are only sent over HTTPS. It is also in the names of cache entries, so that two apps can share one Redis.
 
 ### `APP_KEY`
 
-A secret of at least 32 random bytes, in base64. With it the app makes the hashes of the codes with which people [sign in](sign-in.md). `null new` writes one into `.env`, and so does `null dev` after a `git clone`. Make another one for each server:
+A secret of at least 32 random bytes, in base64. The app refuses one that is obviously not random. With it the app makes the hashes of the codes with which people [sign in](sign-in.md). `null new` writes one into `.env`, and so does `null dev` after a `git clone`. Make another one for each server:
 
 ```sh
 openssl rand -base64 32

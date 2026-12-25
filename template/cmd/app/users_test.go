@@ -75,7 +75,7 @@ func TestSessionOutlivesARestart(t *testing.T) {
 
 // The cookies have the names of https exactly if people reach the app over it.
 func TestCookiesFollowTheAddress(t *testing.T) {
-	for address, name := range map[string]string{"https://app.example.com": "__Host-sign_in", "http://127.0.0.1:5173": "nullstack-nullapp_sign_in"} {
+	for address, name := range map[string]string{"https://app.localhost": "__Host-sign_in", "http://127.0.0.1:5173": "nullstack-nullapp_sign_in"} {
 		setEnv(t, "DATABASE_URL", migratedDatabase(t))
 		t.Setenv("BASE_URL", address)
 		app := startServe(t, "--no-jobs")

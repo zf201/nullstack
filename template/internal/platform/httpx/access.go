@@ -54,10 +54,23 @@ func (a *API) require(access Access) func(huma.Context, func(huma.Context)) {
 		case err != nil:
 			requestLog(r.Context()).Error("cannot tell who is signed in", "error", err)
 			writeProblem(w, newProblem(http.StatusInternalServerError, ""))
+		case user != nil && isOfOther(r, user):
+			p := newProblem(http.StatusConflict, "Somebody else is signed in now")
+			p.Code = "other_user"
+			writeProblem(w, p)
 		case user != nil || access == Public():
 			next(huma.WithValue(ctx, userKey{}, user))
 		default:
 			writeProblem(w, newProblem(http.StatusUnauthorized, "Not signed in"))
 		}
 	}
+}
+
+// isOfOther reports whether a request comes from a page that shows another user than the
+// one whose cookie the browser sends: somebody else has signed in in another window. The
+// web app says whom it shows, see web/src/lib/query.ts. Without the header, as from a
+// program, there is nothing to compare.
+func isOfOther(r *http.Request, user *User) bool {
+	shown := r.Header.Get("X-User-Id")
+	return shown != "" && shown != user.ID.String()
 }

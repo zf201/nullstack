@@ -65,8 +65,8 @@ func address(pool *pgxpool.Pool) string { return pool.Config().ConnString() }
 func TestBackupAndRestore(t *testing.T) {
 	t.Parallel()
 	pool := testkit.Database(t)
-	testkit.Exec(t, pool, `CREATE TABLE kinds (id int PRIMARY KEY, words text, bytes bytea, doc jsonb, amount numeric, at timestamptz, list text[], nothing text)`)
-	testkit.Exec(t, pool, `INSERT INTO kinds
+	testkit.Exec(t, pool, `CREATE TABLE test_kinds (id int PRIMARY KEY, words text, bytes bytea, doc jsonb, amount numeric, at timestamptz, list text[], nothing text)`)
+	testkit.Exec(t, pool, `INSERT INTO test_kinds
 		SELECT i, 'Čšž đć ŽŠČ' || E'\n\t\\ '' "' || i, decode(md5(i::text), 'hex') || '\x00ff0a0d'::bytea,
 			jsonb_build_object('ključ', 'vrednost š', 'n', i, 'null', null), i * 12345678901234567890.123456789, now(), ARRAY['č', NULL, ''], NULL
 		FROM generate_series(1, 5000) AS i`)
@@ -98,10 +98,10 @@ func TestBackupAndRestore(t *testing.T) {
 			want[i].Rows = 0
 		}
 	}
-	if got, err := backup.Tables(t.Context(), url); err != nil || !slices.Equal(got, want) || !slices.Contains(got, backup.Table{Name: "kinds", Rows: 5000}) {
+	if got, err := backup.Tables(t.Context(), url); err != nil || !slices.Equal(got, want) || !slices.Contains(got, backup.Table{Name: "test_kinds", Rows: 5000}) {
 		t.Errorf("tables = %v, %v; want %v", got, err, want)
 	}
-	for _, table := range []string{"kinds", "river_job", "goose_db_version"} {
+	for _, table := range []string{"test_kinds", "river_job", "goose_db_version"} {
 		if got, want := contentOf(t, url, table), contentOf(t, address(pool), table); got != want || got == "" {
 			t.Errorf("%s is not the same after restoring", table)
 		}
@@ -125,7 +125,7 @@ func contentOf(t *testing.T, url, table string) (hash string) {
 func TestDamagedBackupsAreNotRestored(t *testing.T) {
 	t.Parallel()
 	pool := testkit.Database(t)
-	testkit.Exec(t, pool, "CREATE TABLE numbers AS SELECT md5(i::text) FROM generate_series(1, 20000) AS i")
+	testkit.Exec(t, pool, "CREATE TABLE test_numbers AS SELECT md5(i::text) FROM generate_series(1, 20000) AS i")
 	maker, storage, key := newMaker(t, address(pool), testkit.PGDump(t))
 	url := testkit.EmptyDatabase(t)
 	b, err := maker.Make(t.Context(), backup.Daily)

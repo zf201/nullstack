@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/mail"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	gomail "github.com/wneessen/go-mail"
@@ -121,6 +123,9 @@ func (s *smtpSender) compose(m Message) (*gomail.Msg, error) {
 	if err := message.To(m.To); err != nil {
 		return nil, err
 	}
+	// The library would take the name of this computer.
+	_, domain, _ := strings.Cut(message.GetFrom()[0].Address, "@")
+	message.SetMessageIDWithValue(rand.Text() + "@" + domain)
 	message.Subject(oneLine(m.Subject))
 	message.SetBodyString(gomail.TypeTextPlain, m.Text)
 	if m.HTML != "" {

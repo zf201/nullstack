@@ -6,9 +6,9 @@ import { texts } from "../../lib/texts";
 import { toast } from "../../ui/Toast";
 
 /** Signs out in this browser, or in every one, and shows the sign-in. */
-export function useSignOut({ everywhere = false } = {}): () => void {
+export function useSignOut({ everywhere = false } = {}): { signOut: () => void; isBusy: boolean } {
   const queryClient = useQueryClient();
-  const { mutate } = useMutation({
+  const { mutate, isPending: isBusy } = useMutation({
     ...(everywhere ? signOutEverywhereMutation() : signOutMutation()),
     onSuccess: () => endSession(queryClient),
     onError: (error) => {
@@ -17,5 +17,5 @@ export function useSignOut({ everywhere = false } = {}): () => void {
       else toast(`${texts.account.notSignedOut} ${messageFor(error)}`, { tone: "error" });
     },
   });
-  return () => mutate({});
+  return { signOut: () => !isBusy && mutate({}), isBusy };
 }

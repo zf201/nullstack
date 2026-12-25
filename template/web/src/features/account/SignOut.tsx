@@ -3,17 +3,19 @@ import { Button } from "../../ui/Button";
 import { useSignOut } from "./useSignOut";
 
 export function SignOut() {
-  const signOut = useSignOut();
-  const signOutEverywhere = useSignOut({ everywhere: true });
+  const here = useSignOut();
+  const everywhere = useSignOut({ everywhere: true });
   return (
     <section class="grid gap-3 border-t border-line pt-6">
       <h2 class="font-semibold">{texts.account.signOut}</h2>
       <p class="text-ink-2">{texts.account.signOutText}</p>
       <div class="flex flex-wrap gap-2">
-        <Button icon="log-out" onClick={signOut}>
+        <Button icon="log-out" busy={here.isBusy} onClick={here.signOut}>
           {texts.account.signOut}
         </Button>
-        <Button onClick={signOutEverywhere}>{texts.account.everywhere}</Button>
+        <Button busy={everywhere.isBusy} onClick={everywhere.signOut}>
+          {texts.account.everywhere}
+        </Button>
       </div>
     </section>
   );

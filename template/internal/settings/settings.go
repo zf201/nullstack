@@ -177,6 +177,13 @@ const (
 	SignInMailsPerAddress = 12
 	// - to all addresses for one network, which can be a whole office.
 	SignInMailsPerNetwork = 40
+	// - and for one site, which is up to 65536 networks of IPv6.
+	SignInMailsPerSite = 120
+	// SignInMailsPerHour is after how many mails in an hour, in the whole app, only
+	// people with an account still get one. Then nobody new can sign up, so an app in
+	// which more people ask for a code in an hour has to raise it. It has to be below
+	// what the mail server allows.
+	SignInMailsPerHour = 200
 	// SessionIdle is how long somebody stays signed in without using the app, and
 	// SessionLongest how long at most.
 	SessionIdle    = 7 * 24 * time.Hour
@@ -212,7 +219,7 @@ const (
 	HSTSMaxAge = 365 * 24 * time.Hour
 	// CORSAllowedHeaders are the request headers that sites in ALLOWED_ORIGINS may
 	// send, besides those that browsers always allow.
-	CORSAllowedHeaders = "Content-Type"
+	CORSAllowedHeaders = "Content-Type, X-User-Id"
 	// CORSMaxAge is how long browsers may remember what such a site may do.
 	CORSMaxAge = 10 * time.Minute
 )

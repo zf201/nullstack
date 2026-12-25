@@ -1,7 +1,8 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/preact-query";
 import { client } from "../api/client.gen";
-import { isProblem, isSignedOut, isTimeout } from "./problem";
-import { setSession } from "./session";
+import { hasUnsaved, whenClosed } from "./leave";
+import { isOtherUser, isProblem, isSignedOut, isTimeout } from "./problem";
+import { askAgain, setSession, userIn } from "./session";
 
 // Every answer has to be JSON, except for calls that ask for something else with
 // parseAs. Otherwise a page of HTML, such as the sign-in page of a hotel network,
@@ -26,12 +27,26 @@ client.interceptors.request.use((request, options) => {
   return new Request(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeout ?? requestTimeout)]) });
 });
 
+let queryClient: QueryClient | undefined;
+
+// Says whom this page shows. If somebody else has signed in in another window, the API
+// then refuses the change, which would be made in their name.
+client.interceptors.request.use((request) => {
+  const user = queryClient && userIn(queryClient);
+  if (user && request.method !== "GET") request.headers.set("X-User-Id", user.id);
+  return request;
+});
+
 export function createQueryClient(): QueryClient {
   // The session may end at any time, also in another tab. Every request notices it here.
+  // But a form with something unsaved stays, and says what to do.
   const onError = (error: unknown) => {
-    if (isSignedOut(error)) setSession(queryClient, null);
+    if (!isSignedOut(error) && !isOtherUser(error)) return;
+    if (hasUnsaved()) whenClosed(() => askAgain(created));
+    else if (isSignedOut(error)) setSession(created, null, "ended");
+    else askAgain(created);
   };
-  const queryClient = new QueryClient({
+  const created = new QueryClient({
     queryCache: new QueryCache({ onError }),
     mutationCache: new MutationCache({ onError }),
     defaultOptions: {
@@ -44,5 +59,6 @@ export function createQueryClient(): QueryClient {
       mutations: { networkMode: "always" },
     },
   });
-  return queryClient;
+  queryClient = created;
+  return created;
 }

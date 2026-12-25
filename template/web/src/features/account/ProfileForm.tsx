@@ -1,10 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/preact-query";
+import { useState } from "preact/hooks";
 import type { User } from "../../api";
 import { updateProfileMutation } from "../../api/@tanstack/preact-query.gen";
 import { useForm } from "../../lib/form";
+import { useAskToLeave } from "../../lib/leave";
 import { setSession } from "../../lib/session";
 import { texts } from "../../lib/texts";
 import { Button } from "../../ui/Button";
+import { confirmDiscard } from "../../ui/Confirm";
 import { Field } from "../../ui/Field";
 import { Input } from "../../ui/Input";
 import { Notice } from "../../ui/Notice";
@@ -21,6 +24,15 @@ export function ProfileForm({ user }: { user: User }) {
       toast(texts.account.saved);
     },
   });
+  useAskToLeave({ isUnsaved: () => form.isChanged, ask: confirmDiscard });
+
+  // Another tab may have changed the name. Saving here must not bring the old one back.
+  const [shown, setShown] = useState(user.name);
+  if (shown !== user.name) {
+    setShown(user.name);
+    if (!form.isChanged) form.restart({ name: user.name });
+  }
+
   return (
     <form {...form.props} class="grid gap-4">
       {form.notice && <Notice tone={form.notice.tone}>{form.notice.text}</Notice>}

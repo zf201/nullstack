@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -46,7 +48,7 @@ func dev(ctx context.Context, t *tool, args []string) error {
 	if err := alreadyRuns(ctx, cfg.Port, web); err != nil {
 		return err
 	}
-	if err := errors.Join(nodeModules(), portFree("PORT", cfg.Port), portFree("WEB_PORT and BASE_URL", web)); err != nil {
+	if err := errors.Join(nodeModules(), sameWebPort(getenv, web), portFree("PORT", cfg.Port), portFree("WEB_PORT and BASE_URL", web)); err != nil {
 		return err
 	}
 	unlock, free := lockProject(syscall.LOCK_SH)
@@ -174,6 +176,16 @@ func webPort(getenv func(string) string) (int, error) {
 		return 0, errors.New("WEB_PORT must be a number from 1 to 65535")
 	}
 	return port, nil
+}
+
+// sameWebPort guards against a WEB_PORT that was changed without BASE_URL, which has
+// it too: links in mails would open the app of another project.
+func sameWebPort(getenv func(string) string, web int) error {
+	base, err := url.Parse(getenv("BASE_URL"))
+	if err != nil || base.Hostname() != "127.0.0.1" && base.Hostname() != "localhost" || base.Port() == strconv.Itoa(web) {
+		return nil
+	}
+	return fmt.Errorf("BASE_URL has port %s, but WEB_PORT is %d; links in mails would not open this app", cmp.Or(base.Port(), "80"), web)
 }
 
 // builtApp is the name that null dev gives to a build of the app.

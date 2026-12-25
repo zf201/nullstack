@@ -21,8 +21,9 @@ CREATE TABLE sessions (
 CREATE INDEX sessions_user ON sessions (user_id);
 
 -- One for each time somebody asked for a code. The name is that of a new account,
--- and NULL if somebody signs in. code_hash is NULL until the mail is sent, and stays
--- so if the address has no account to sign in to.
+-- and NULL if somebody signs in. is_planned says that a job has decided about its mail.
+-- code_hash is NULL until the mail is sent, and stays so if the address has no account
+-- to sign in to.
 CREATE TABLE sign_in_requests (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     token_hash bytea NOT NULL UNIQUE,
@@ -30,8 +31,11 @@ CREATE TABLE sign_in_requests (
     name       text,
     code_hash  bytea,
     attempts   integer NOT NULL DEFAULT 0,
+    is_planned boolean NOT NULL DEFAULT false,
     expires_at timestamptz NOT NULL
 );
+
+CREATE INDEX sign_in_requests_to_plan ON sign_in_requests (expires_at) WHERE NOT is_planned;
 
 -- How many mails were asked for. The key is a keyed hash of an address or a network.
 CREATE TABLE sign_in_limits (

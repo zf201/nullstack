@@ -28,6 +28,8 @@ export type Form<Values> = FormState & {
   field: <Name extends keyof Values & string>(name: Name) => { name: Name; value: Values[Name]; onValue: (value: Values[Name]) => void };
   /** The message for each field, until somebody corrects it: <Field error={form.errors.name}> */
   errors: { [Name in keyof Values]?: string };
+  /** Starts again from other values, such as those that another tab has saved. */
+  restart: (values: Values) => void;
 };
 
 /**
@@ -152,6 +154,10 @@ export function useForm<Values extends object, Saved>({ initial, save, onSaved, 
       },
     }),
     errors,
+    restart: (next) => {
+      change(next);
+      startFrom(next);
+    },
     notice: notice(),
     get isBusy() {
       return isSending.current;

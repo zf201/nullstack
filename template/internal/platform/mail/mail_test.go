@@ -77,8 +77,8 @@ func TestSMTPDelivers(t *testing.T) {
 	if got := decodedHeader(t, m, "From"); got != `"App" <app@example.com>` {
 		t.Errorf("From = %q", got)
 	}
-	if m.Header.Get("Date") == "" || m.Header.Get("Message-Id") == "" {
-		t.Errorf("header = %v, want Date and Message-ID", m.Header)
+	if m.Header.Get("Date") == "" || !strings.HasSuffix(m.Header.Get("Message-Id"), "@example.com>") {
+		t.Errorf("header = %v, want Date, and Message-ID with the domain of the sender", m.Header)
 	}
 
 	kind, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))

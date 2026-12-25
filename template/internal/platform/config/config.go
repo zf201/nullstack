@@ -6,8 +6,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/mail"
+	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -76,8 +79,19 @@ func Load(getenv func(string) string) (Config, error) {
 		Port:        8080,
 	}
 
+	if c.BaseURL != "" {
+		origin, ok := parseOrigin(strings.TrimSuffix(c.BaseURL, "/"))
+		if !ok {
+			problem("BASE_URL", "BASE_URL must be the address of the app without a path, such as https://app.example.com")
+		}
+		c.BaseURL = origin
+	}
+
 	switch c.Env {
 	case "development", "test":
+		if c.BaseURL != "" && !onThisComputer(c.BaseURL) {
+			problem("BASE_URL", "BASE_URL must be on this computer, such as http://127.0.0.1:5173, because ENV="+c.Env+" has fewer checks; a server needs ENV=production")
+		}
 	case "production":
 		required("SMTP_URL")
 		if c.BaseURL != "" && !strings.HasPrefix(c.BaseURL, "https://") {
@@ -91,7 +105,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	if v := required("APP_KEY"); v != "" {
 		key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(v))
-		if err != nil || len(key) < 32 {
+		if err != nil || len(key) < 32 || len(slices.Compact(slices.Sorted(slices.Values(key)))) < 12 { // the last: a repeated word
 			problem("APP_KEY", "APP_KEY must be at least 32 random bytes in base64; make one with: openssl rand -base64 32")
 		}
 		c.AppKey = key
@@ -136,6 +150,17 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, errors.Join(problems...)
 	}
 	return c, nil
+}
+
+// onThisComputer reports whether an address always means the computer that asks:
+// localhost, a name under it, or a loopback address.
+func onThisComputer(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	name := u.Hostname()
+	return name == "localhost" || strings.HasSuffix(name, ".localhost") || net.ParseIP(name).IsLoopback()
 }
 
 // HTTPS reports whether people reach the app over https.

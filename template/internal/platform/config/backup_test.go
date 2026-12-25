@@ -53,7 +53,7 @@ func TestHostOf(t *testing.T) {
 
 func none(env string) map[string]string {
 	settings := map[string]string{"ENV": env, "BASE_URL": "https://app.example.com", "BACKUP": ""}
-	if env == "development" {
+	if env != "production" {
 		settings["BASE_URL"] = "http://127.0.0.1:8080"
 	}
 	return settings
@@ -79,7 +79,7 @@ func TestOnlyProductionNeedsBackups(t *testing.T) {
 // Half of the settings is a mistake everywhere.
 func TestLoadChecksEachBackupSetting(t *testing.T) {
 	for _, name := range append(slices.Clone(backupSettings), "ALERT_EMAIL") {
-		for _, env := range []map[string]string{{"ENV": "production"}, {"ENV": "test"}} {
+		for _, env := range []map[string]string{{"ENV": "production"}, {"ENV": "test", "BASE_URL": "http://127.0.0.1:8080"}} {
 			env[name] = ""
 			_, err := Load(withBackup(env))
 			wantError(t, err, name+" is required for backups")

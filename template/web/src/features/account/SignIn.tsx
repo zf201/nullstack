@@ -3,6 +3,7 @@ import { useLayoutEffect, useState } from "preact/hooks";
 import { signInMutation, signUpMutation } from "../../api/@tanstack/preact-query.gen";
 import { AuthPage } from "../../layouts/AuthPage";
 import { useForm } from "../../lib/form";
+import { farewell } from "../../lib/session";
 import { rememberedInTab, rememberInTab } from "../../lib/storage";
 import { texts } from "../../lib/texts";
 import { Button } from "../../ui/Button";
@@ -20,8 +21,13 @@ const storedAs = "sign-in";
 const longest = 30 * 60_000; // milliseconds, after which nobody waits for a code any more
 
 function lastSent(isNew: boolean): Sent | null {
-  const sent = JSON.parse(rememberedInTab(storedAs) ?? "null") as Sent | null;
-  return sent?.isNew === isNew && Date.now() - sent.at < longest ? sent : null;
+  try {
+    const sent = JSON.parse(rememberedInTab(storedAs) ?? "null") as Partial<Sent> | null;
+    if (sent?.isNew !== isNew || typeof sent.email !== "string" || typeof sent.at !== "number" || Date.now() - sent.at > longest) return null;
+    return { name: String(sent.name ?? ""), email: sent.email, isNew, at: sent.at };
+  } catch {
+    return null; // somebody else's
+  }
 }
 
 /** Both steps of signing in, or of signing up if isNew: asking for a code, and typing it. */
@@ -61,6 +67,7 @@ function AskForCode({ isNew, initial, send }: { isNew: boolean; initial: Person;
   const form = useForm({ initial, save: send, onSaved: () => {} });
   const element = form.props.ref;
   useLayoutEffect(() => element.current?.querySelector("input")?.focus(), [element]);
+  const why = farewell.use();
   const other = isNew
     ? { text: texts.signIn.isNotNew, page: "/sign-in", label: texts.signIn.title }
     : { text: texts.signIn.isNew, page: "/sign-up", label: texts.signIn.titleNew };
@@ -77,6 +84,7 @@ function AskForCode({ isNew, initial, send }: { isNew: boolean; initial: Person;
         </>
       }
     >
+      {why && !isNew && <Notice>{texts.signIn[why]}</Notice>}
       <form {...form.props} class="grid gap-4">
         {form.notice && <Notice tone={form.notice.tone}>{form.notice.text}</Notice>}
         {isNew && (

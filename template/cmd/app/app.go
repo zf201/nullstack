@@ -47,7 +47,7 @@ type parts struct {
 // use them here.
 func addModules(api *httpx.API, p parts) {
 	userService := users.NewService(p.pool, p.jobs, p.cfg.AppKey)
-	users.RegisterJobs(p.jobs, userService, p.sender, p.cfg.BaseURL)
+	users.RegisterJobs(p.jobs, userService, p.sender, p.cfg.BaseURL, p.log)
 	users.RegisterHTTP(api, userService, p.cfg.HTTPS())
 
 	customerService := customers.NewService(p.pool, p.jobs)
@@ -71,9 +71,17 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache 
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", httpx.Health(version))
 	api := httpx.NewAPI(mux, version, cfg.AllowedOrigins, users.NewAuthenticator(pool, cfg.HTTPS()), l)
+	if err := api.TrustOrigin(cfg.BaseURL); err != nil {
+		return nil, nil, fmt.Errorf("BASE_URL: %w", err)
+	}
 	addModules(api, parts{cfg, pool, jobClient, sender, appCache, l})
 	mux.Handle("/", httpx.Web(files))
-	return httpx.SecurityHeaders(cfg.Env == "production", mux), jobClient, nil
+	inProduction := cfg.Env == "production"
+	var handler http.Handler = mux
+	if inProduction {
+		handler = httpx.WarnUnforwarded(l, mux)
+	}
+	return httpx.SecurityHeaders(inProduction, handler), jobClient, nil
 }
 
 // serve writes the log to LOG_FILE, or to stdout without it, and mail to stdout

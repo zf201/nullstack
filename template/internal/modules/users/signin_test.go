@@ -1,7 +1,10 @@
 package users_test
 
 import (
+	"bytes"
 	"cmp"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -63,7 +66,7 @@ func TestMails(t *testing.T) {
 		t.Errorf("an address without an account got the code %s", code)
 	}
 	sent := r.mail.Sent()
-	if sent[0].To != "ana@example.com" || strings.Contains(sent[0].Subject, code) || strings.Contains(sent[0].Subject+sent[0].Text, "spam") {
+	if sent[0].To != "ana@example.com" || strings.Contains(sent[0].Subject, code[:4]) || strings.Contains(sent[0].Subject, code[5:]) || strings.Contains(sent[0].Subject+sent[0].Text, "spam") {
 		t.Errorf("mail = %+v, want one without the name, and without the code in the subject", sent[0])
 	}
 	if sent[1].To != "nobody@example.com" || !strings.Contains(sent[1].Text, "\nhttps://app.example.com/sign-up\n") {
@@ -188,6 +191,7 @@ func TestRetryReplacesTheCode(t *testing.T) {
 	r := newRig(t)
 	browser := r.browser(t)
 	browser.Post("/api/sign-up", body{"name": "Ana", "email": "ana@example.com"}).Want(http.StatusNoContent)
+	testkit.RunJob(t, r.jobs, "users.plan_sign_in_mails")
 	r.mail.Err = errors.New("no server")
 	if err := r.jobs.Run(t.Context(), "users.sign_in_code"); !errors.Is(err, r.mail.Err) {
 		t.Errorf("without a mail server the job ends with %v, want %v, so that it runs again", err, r.mail.Err)
@@ -225,8 +229,44 @@ func TestSecretsAreNotStored(t *testing.T) {
 			t.Errorf("%q is stored or logged", secret)
 		}
 	}
-	if !strings.Contains(before, `\\x`) && !strings.Contains(before, `\x`) {
-		t.Errorf("stored = %s, want hashes", before)
+}
+
+// The hashes are of the right things, with the right key: whoever reads the database
+// can neither use them nor find out by trying what they were made of.
+func TestWhatIsHashed(t *testing.T) {
+	r := newRig(t)
+	browser := r.from(t, "203.0.113.7")
+	browser.Post("/api/sign-up", body{"name": "Ana", "email": "ana@example.com"}).Want(http.StatusNoContent)
+	code := strings.ReplaceAll(r.code(t), "-", "")
+	keyed := func(purpose, value string) []byte {
+		h := hmac.New(sha256.New, testKey)
+		h.Write([]byte(purpose + "\x00" + value))
+		return h.Sum(nil)
+	}
+	hashed := func(cookie string) []byte {
+		sum := sha256.Sum256([]byte(browser.Cookie(cookie).Value))
+		return sum[:]
+	}
+	var id string
+	var token, stored []byte
+	if err := r.pool.QueryRow(t.Context(), "SELECT id::text, token_hash, code_hash FROM sign_in_requests").Scan(&id, &token, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stored, keyed("code", id+code)) {
+		t.Errorf("code_hash = %x, want one of the request and the code, with the key", stored)
+	}
+	if !bytes.Equal(token, hashed("__Host-sign_in")) {
+		t.Errorf("token_hash = %x, want the hash of the cookie", token)
+	}
+	for _, key := range []string{"address ana@example.com", "network 203.0.113.7", "network 203.0.113.7 address ana@example.com"} {
+		var found bool
+		if err := r.pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM sign_in_limits WHERE key = $1)", keyed("limit", key)).Scan(&found); err != nil || !found {
+			t.Errorf("no limit for %q with a keyed hash, %v", key, err)
+		}
+	}
+	browser.Post("/api/sign-in/code", body{"code": code}).Want(http.StatusOK)
+	if err := r.pool.QueryRow(t.Context(), "SELECT token_hash FROM sessions").Scan(&token); err != nil || !bytes.Equal(token, hashed("__Host-session")) {
+		t.Errorf("token_hash = %x, %v; want the hash of the cookie", token, err)
 	}
 }
 

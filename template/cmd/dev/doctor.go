@@ -246,6 +246,9 @@ func lookAtWebPort(ctx context.Context, s settingsFacts, api int) finding {
 		}
 		return finding{problem, what, fmt.Sprintf("%d is also PORT", port), s.change(one)}
 	}
+	if err := sameWebPort(s.getenv, port); err != nil {
+		return finding{problem, what, err.Error(), s.change("BASE_URL")}
+	}
 	return lookAtPort(ctx, s, what, port, nil)
 }
 

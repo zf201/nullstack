@@ -15,18 +15,26 @@ RETURNING *;
 UPDATE users SET name = @name WHERE id = @id RETURNING *;
 
 -- name: DeleteUser :one
-DELETE FROM users WHERE id = @id RETURNING email;
+DELETE FROM users WHERE id = @id RETURNING id;
 
--- name: CreateRequest :one
+-- name: CreateRequest :exec
 INSERT INTO sign_in_requests (token_hash, email, name, expires_at)
-VALUES (@token_hash, @email, @name, now() + @ttl::interval)
-RETURNING id;
+VALUES (@token_hash, @email, @name, now() + @ttl::interval);
 
 -- name: GetRequest :one
 SELECT * FROM sign_in_requests WHERE id = @id AND expires_at > now();
 
+-- name: PlanRequests :many
+-- The oldest requests that no job has seen yet. Their time starts again, with or
+-- without an account, so that the end of a request does not tell which it was.
+UPDATE sign_in_requests SET is_planned = true, expires_at = now() + @ttl::interval
+WHERE id IN (
+    SELECT id FROM sign_in_requests WHERE NOT is_planned AND expires_at > now()
+    ORDER BY expires_at LIMIT @max_rows FOR UPDATE SKIP LOCKED)
+RETURNING id, EXISTS (SELECT FROM users WHERE lower(users.email) = lower(sign_in_requests.email)) AS has_account;
+
 -- name: SetCode :execrows
-UPDATE sign_in_requests SET code_hash = @code_hash, expires_at = now() + @ttl::interval WHERE id = @id;
+UPDATE sign_in_requests SET code_hash = @code_hash WHERE id = @id;
 
 -- name: CountAttempt :one
 -- Many at once wait here for each other, so that none is left out of the count. No
@@ -37,9 +45,6 @@ RETURNING *;
 
 -- name: DeleteRequest :exec
 DELETE FROM sign_in_requests WHERE id = @id;
-
--- name: DeleteRequestsOf :exec
-DELETE FROM sign_in_requests WHERE email = @email;
 
 -- name: CountUse :one
 -- The first use starts a period, and so does the first one after it.

@@ -25,7 +25,7 @@ func setEnv(t *testing.T, name, value string) {
 	for k, v := range map[string]string{
 		"ENV":          "test",
 		"DATABASE_URL": "postgres://app:s3cret@127.0.0.1:1/app?sslmode=disable",
-		"BASE_URL":     "http://127.0.0.1:8080",
+		"BASE_URL":     "http://app.localhost",
 		"APP_KEY":      testKey,
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "smtp://mail.example.com",

@@ -1,4 +1,4 @@
-import { cleanup } from "@testing-library/preact";
+import { cleanup, configure } from "@testing-library/preact";
 import { afterAll, afterEach, vi } from "vitest";
 import { client } from "../api/client.gen";
 
@@ -6,6 +6,8 @@ if ("document" in globalThis) await import("./browser"); // the test of the lint
 
 // Outside a browser there is no page that relative addresses could start from.
 client.setConfig({ baseUrl: "http://localhost" });
+
+configure({ asyncUtilTimeout: 5000 }); // milliseconds: the computer is busy while null check runs
 
 afterEach(() => {
   cleanup();

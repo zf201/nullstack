@@ -5,7 +5,7 @@ import type { FormState } from "../lib/form";
 import { useAskToLeave } from "../lib/leave";
 import { texts } from "../lib/texts";
 import { Button } from "../ui/Button";
-import { confirm } from "../ui/Confirm";
+import { confirmDiscard } from "../ui/Confirm";
 import { Dialog } from "../ui/Dialog";
 import { Notice } from "../ui/Notice";
 
@@ -43,9 +43,7 @@ export function FormDialog({ title, description, submitLabel, form, onClose, siz
 
   const canClose = () => {
     if (latest.current.isBusy) return false;
-    if (!latest.current.isChanged) return true;
-    const { title, text, confirm: confirmLabel, cancel: cancelLabel } = texts.discard;
-    return confirm({ title, text, confirmLabel, cancelLabel, danger: true });
+    return !latest.current.isChanged || confirmDiscard();
   };
 
   useAskToLeave({

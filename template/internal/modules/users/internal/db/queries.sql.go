@@ -15,7 +15,7 @@ import (
 const countAttempt = `-- name: CountAttempt :one
 UPDATE sign_in_requests SET attempts = attempts + 1
 WHERE token_hash = $1 AND expires_at > now() AND attempts < $2
-RETURNING id, token_hash, email, name, code_hash, attempts, expires_at
+RETURNING id, token_hash, email, name, code_hash, attempts, is_planned, expires_at
 `
 
 type CountAttemptParams struct {
@@ -35,6 +35,7 @@ func (q *Queries) CountAttempt(ctx context.Context, arg CountAttemptParams) (Sig
 		&i.Name,
 		&i.CodeHash,
 		&i.Attempts,
+		&i.IsPlanned,
 		&i.ExpiresAt,
 	)
 	return i, err
@@ -66,10 +67,9 @@ func (q *Queries) CountUse(ctx context.Context, arg CountUseParams) (CountUseRow
 	return i, err
 }
 
-const createRequest = `-- name: CreateRequest :one
+const createRequest = `-- name: CreateRequest :exec
 INSERT INTO sign_in_requests (token_hash, email, name, expires_at)
 VALUES ($1, $2, $3, now() + $4::interval)
-RETURNING id
 `
 
 type CreateRequestParams struct {
@@ -79,16 +79,14 @@ type CreateRequestParams struct {
 	Ttl       time.Duration
 }
 
-func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, createRequest,
+func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) error {
+	_, err := q.db.Exec(ctx, createRequest,
 		arg.TokenHash,
 		arg.Email,
 		arg.Name,
 		arg.Ttl,
 	)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+	return err
 }
 
 const createSession = `-- name: CreateSession :exec
@@ -170,15 +168,6 @@ func (q *Queries) DeleteRequest(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-const deleteRequestsOf = `-- name: DeleteRequestsOf :exec
-DELETE FROM sign_in_requests WHERE email = $1
-`
-
-func (q *Queries) DeleteRequestsOf(ctx context.Context, email string) error {
-	_, err := q.db.Exec(ctx, deleteRequestsOf, email)
-	return err
-}
-
 const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions WHERE token_hash = $1
 `
@@ -198,18 +187,18 @@ func (q *Queries) DeleteSessionsOf(ctx context.Context, userID uuid.UUID) error 
 }
 
 const deleteUser = `-- name: DeleteUser :one
-DELETE FROM users WHERE id = $1 RETURNING email
+DELETE FROM users WHERE id = $1 RETURNING id
 `
 
-func (q *Queries) DeleteUser(ctx context.Context, id uuid.UUID) (string, error) {
+func (q *Queries) DeleteUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, deleteUser, id)
-	var email string
-	err := row.Scan(&email)
-	return email, err
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const getRequest = `-- name: GetRequest :one
-SELECT id, token_hash, email, name, code_hash, attempts, expires_at FROM sign_in_requests WHERE id = $1 AND expires_at > now()
+SELECT id, token_hash, email, name, code_hash, attempts, is_planned, expires_at FROM sign_in_requests WHERE id = $1 AND expires_at > now()
 `
 
 func (q *Queries) GetRequest(ctx context.Context, id uuid.UUID) (SignInRequest, error) {
@@ -222,6 +211,7 @@ func (q *Queries) GetRequest(ctx context.Context, id uuid.UUID) (SignInRequest, 
 		&i.Name,
 		&i.CodeHash,
 		&i.Attempts,
+		&i.IsPlanned,
 		&i.ExpiresAt,
 	)
 	return i, err
@@ -297,6 +287,46 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 	return i, err
 }
 
+const planRequests = `-- name: PlanRequests :many
+UPDATE sign_in_requests SET is_planned = true, expires_at = now() + $1::interval
+WHERE id IN (
+    SELECT id FROM sign_in_requests WHERE NOT is_planned AND expires_at > now()
+    ORDER BY expires_at LIMIT $2 FOR UPDATE SKIP LOCKED)
+RETURNING id, EXISTS (SELECT FROM users WHERE lower(users.email) = lower(sign_in_requests.email)) AS has_account
+`
+
+type PlanRequestsParams struct {
+	Ttl     time.Duration
+	MaxRows int32
+}
+
+type PlanRequestsRow struct {
+	ID         uuid.UUID
+	HasAccount bool
+}
+
+// The oldest requests that no job has seen yet. Their time starts again, with or
+// without an account, so that the end of a request does not tell which it was.
+func (q *Queries) PlanRequests(ctx context.Context, arg PlanRequestsParams) ([]PlanRequestsRow, error) {
+	rows, err := q.db.Query(ctx, planRequests, arg.Ttl, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlanRequestsRow
+	for rows.Next() {
+		var i PlanRequestsRow
+		if err := rows.Scan(&i.ID, &i.HasAccount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const renameUser = `-- name: RenameUser :one
 UPDATE users SET name = $1 WHERE id = $2 RETURNING id, name, email, created_at
 `
@@ -319,17 +349,16 @@ func (q *Queries) RenameUser(ctx context.Context, arg RenameUserParams) (User, e
 }
 
 const setCode = `-- name: SetCode :execrows
-UPDATE sign_in_requests SET code_hash = $1, expires_at = now() + $2::interval WHERE id = $3
+UPDATE sign_in_requests SET code_hash = $1 WHERE id = $2
 `
 
 type SetCodeParams struct {
 	CodeHash []byte
-	Ttl      time.Duration
 	ID       uuid.UUID
 }
 
 func (q *Queries) SetCode(ctx context.Context, arg SetCodeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setCode, arg.CodeHash, arg.Ttl, arg.ID)
+	result, err := q.db.Exec(ctx, setCode, arg.CodeHash, arg.ID)
 	if err != nil {
 		return 0, err
 	}
