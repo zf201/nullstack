@@ -1,0 +1,126 @@
+import { useMutation, useQueryClient } from "@tanstack/preact-query";
+import { useLocation } from "preact-iso";
+[[if .Parent]]import { list[[.Parent.Types]], type [[.Type]], type [[.Type]]Edit } from "../../api";[[else]]import type { [[.Type]], [[.Type]]Edit } from "../../api";[[end]]
+import {
+  create[[.Type]]Mutation,
+  get[[.Type]]Options,
+  get[[.Type]]QueryKey,
+  list[[.Types]]InfiniteQueryKey,
+  update[[.Type]]Mutation,
+} from "../../api/@tanstack/preact-query.gen";
+import { FormDialog } from "../../layouts/FormDialog";
+import { useForm } from "../../lib/form";
+import { saveRow } from "../../lib/list";
+[[- if .Uses "money"]]
+import { moneyText, parseMoney } from "../../lib/money";
+[[- end]]
+[[- if .Uses "int"]]
+import { parseWhole } from "../../lib/number";
+[[- end]]
+[[- if .Uses "bool"]]
+import { Checkbox } from "../../ui/Checkbox";
+[[- end]]
+import { Field } from "../../ui/Field";
+import { Input } from "../../ui/Input";
+[[- if .Parent]]
+import { SearchPicker } from "../../ui/SearchPicker";
+[[- end]]
+[[- if .ChoiceFields]]
+import { Select } from "../../ui/Select";
+[[- end]]
+[[- if .Uses "text"]]
+import { Textarea } from "../../ui/Textarea";
+[[- end]]
+import { toast } from "../../ui/Toast";
+[[- range .ChoiceFields]]
+import { [[.JSON]]Options } from "./[[.Go]]Badge";
+[[- end]]
+[[if .Converts]]
+/** What the controls hold. The names are those of the API, so that its errors find their fields. */
+type Values = Omit<[[.Type]]Edit, [[.ConvertedNames]]> & {
+[[- with .Parent]]
+  [[.JSON]]: { id: string; name: string } | null;
+[[- end]]
+[[- range .Converted]]
+  [[.JSON]]: [[.FormType]];
+[[- end]]
+};
+[[end]]
+const blank: [[.Values]] = { [[with .Parent]][[.JSON]]: null, [[end]][[range .Fields]][[.JSON]]: [[.Blank]], [[end]]version: 0 };
+const editOf = ({ [[with .Parent]][[.JSON]], [[.NameJSON]], [[end]][[range .Fields]][[.JSON]], [[end]]version }: [[.Type]]): [[.Values]] => ([[if not .Converts]]{ [[range .Fields]][[.JSON]], [[end]]version }[[else]]{
+[[- with .Parent]]
+  [[.JSON]]: { id: [[.JSON]], name: [[.NameJSON]] },
+[[- end]]
+[[- range .Fields]]
+  [[.JSON]][[if ne .ToForm .JSON]]: [[.ToForm]][[end]],
+[[- end]]
+  version,
+}[[end]]);
+[[with .Parent]]
+async function search[[.Types]](search: string, signal: AbortSignal) {
+  const { data } = await list[[.Types]]({ query: search ? { search } : {}, signal, throwOnError: true });
+[[- if eq .LabelJSON "name"]]
+  return data.items;
+[[- else]]
+  return data.items.map(({ id, [[.LabelJSON]] }) => ({ id, name: [[.LabelJSON]] }));
+[[- end]]
+}
+[[end]]
+/** Adds [[a .One]], or changes the given one. */
+export function [[.Type]]Form({ [[.Var]], onClose }: { [[.Var]]?: [[.Type]] | undefined; onClose: () => void }) {
+  const { route } = useLocation();
+  const queryClient = useQueryClient();
+  const create = useMutation(create[[.Type]]Mutation());
+  const update = useMutation(update[[.Type]]Mutation());
+
+  const form = useForm({
+    initial: [[.Var]] ? editOf([[.Var]]) : blank,
+[[- if .Converts]]
+    save: ({ version, ...values }) => {
+[[- if .Parent]]
+      // The form has refused what is required and empty by now.
+[[- end]]
+      const body = {
+        ...values,
+[[- with .Parent]]
+        [[.JSON]]: values.[[.JSON]]?.id ?? "",
+[[- end]]
+[[- range .Converted]]
+        [[.JSON]]: [[.ToAPI]],
+[[- end]]
+      };
+      return [[.Var]] ? update.mutateAsync({ path: { id: [[.Var]].id }, body: { ...body, version } }) : create.mutateAsync({ body });
+    },
+[[- else]]
+    save: ({ version, ...values }) =>
+      [[.Var]] ? update.mutateAsync({ path: { id: [[.Var]].id }, body: { ...values, version } }) : create.mutateAsync({ body: values }),
+[[- end]]
+    reload: [[.Var]] && (async () => editOf(await queryClient.fetchQuery(get[[.Type]]Options({ path: { id: [[.Var]].id } })))),
+    onSaved: (saved) => {
+      onClose();
+      queryClient.setQueryData(get[[.Type]]QueryKey({ path: { id: saved.id } }), saved);
+      saveRow(queryClient, list[[.Types]]InfiniteQueryKey(), saved);
+      if ([[.Var]]) toast(`${saved.[[.Label.JSON]]} was saved`);
+      else toast(`${saved.[[.Label.JSON]]} was added`, { action: { label: "Open", run: () => route(`/[[.Path]]/${saved.id}`) } });
+    },
+  });
+
+  return (
+    <FormDialog title={[[.Var]] ? "Edit [[.One]]" : "New [[.One]]"} submitLabel={[[.Var]] ? "Save changes" : "Add [[.One]]"} form={form} onClose={onClose}>
+[[- with .Parent]]
+      <Field label="[[.Label]]" error={form.errors.[[.JSON]]}>
+        <SearchPicker {...form.field("[[.JSON]]")} search={search[[.Types]]} itemLabel={({ name }) => name}[[if .HasEmail]] itemHint={({ email }) => email}[[end]] />
+      </Field>
+[[- end]]
+[[- range .Fields]]
+[[- if eq .Kind "bool"]]
+      [[.Control]]
+[[- else]]
+      <Field label="[[.Label]]"[[if .IsOptional]] optional[[end]] error={form.errors.[[.JSON]]}>
+        [[.Control]]
+      </Field>
+[[- end]]
+[[- end]]
+    </FormDialog>
+  );
+}

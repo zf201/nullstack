@@ -4,11 +4,13 @@ This page lists the documentation, and says how to work on nullstack itself.
 
 | Page | Read it to |
 |---|---|
-| [Getting started](getting-started.md) | install the tools, make a project and add a first field |
+| [Getting started](getting-started.md) | install the tools, make a project, a first module and its first rule |
+| [Add a field](add-a-field.md) | change a module by hand, from the table to the screen |
 | [Structure](structure.md) | find out where code belongs, and why |
 | [Commands](commands.md) | look up a command or a flag |
 | [Settings](settings.md) | configure the app, or add a setting |
 | [API and types](api-and-types.md) | add an operation and call it from the web app |
+| [The web app](frontend.md) | make a page or a form, or change the look |
 | [Jobs and mail](jobs-and-mail.md) | do work in the background, or send mail |
 | [Cache](cache.md) | keep a slow result for a while |
 | [Logs](logs.md) | find out what the app did |
@@ -50,6 +52,8 @@ The tests of `null`, and of the links, commands and settings in this documentati
 ```sh
 go -C cli test ./...
 ```
+
+`null make module` writes modules that look like the example, `customers`. If you improve one, improve the other: the templates are in `template/cmd/dev/module`. CI compares them, and `.github/compare-example.sh` does it here, with a copy of the template.
 
 The template uses made-up names, such as `nullapp` and `example.com/app`. `null new` replaces them, so do not change them.
 

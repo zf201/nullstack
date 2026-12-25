@@ -1,0 +1,114 @@
+=== CustomerForm.tsx
+-    save: ({ version, ...values }) =>
+-      customer ? update.mutateAsync({ path: { id: customer.id }, body: { ...values, version } }) : create.mutateAsync({ body: values }),
++    save: ({ status, version, ...values }) =>
++      customer ? update.mutateAsync({ path: { id: customer.id }, body: { ...values, status, version } }) : create.mutateAsync({ body: values }),
+-    <FormDialog title={customer ? "Edit customer" : "New customer"} submitLabel={customer ? "Save changes" : "Add customer"} form={form} onClose={onClose}>
++    <FormDialog
++      title={customer ? "Edit customer" : "New customer"}
++      description={customer ? undefined : "A person or a company you work for."}
++      submitLabel={customer ? "Save changes" : "Add customer"}
++      form={form}
++      onClose={onClose}
++    >
+-      <Field label="Status" error={form.errors.status}>
+-        <Select {...form.field("status")} options={statusOptions} />
+-      </Field>
++      {customer && (
++        <Field label="Status" error={form.errors.status}>
++          <Select {...form.field("status")} options={statusOptions} />
++        </Field>
++      )}
+=== CustomerList.tsx
+-        empty={{ icon: "package", title: "No customers yet", text: "Customers you add show up here, newest first." }}
++        empty={{ icon: "users", title: "No customers yet", text: "Customers you add show up here, newest first." }}
+=== customers.go
+-// Package customers keeps the customers.
++// Package customers keeps the people and companies the app's users work for.
+-// Status is one of a few values. The API accepts only what the enum tags list, and the
+-// table only what its CHECK does.
++// Status says how far the business with a customer is. The API accepts only what the
++// enum tags list, and the table only what its CHECK does.
+-// NewCustomer is what it takes to create a customer.
++// NewCustomer is what it takes to create a customer, who is then a lead.
+-	Name   string `json:"name" minLength:"1" maxLength:"200"`
+-	Email  string `json:"email" format:"email" maxLength:"254"`
+-	Status Status `json:"status" enum:"lead,active,former"`
+-	Notes  string `json:"notes,omitempty" maxLength:"2000"`
++	Name  string `json:"name" minLength:"1" maxLength:"200"`
++	Email string `json:"email" format:"email" maxLength:"254"`
++	Notes string `json:"notes,omitempty" maxLength:"2000"`
+-// and empty on the last page.
++// and empty on the last page. The name repeats the module's, because the API has
++// one set of type names for all modules.
+=== migrations.sql
+-    status     text NOT NULL CHECK (status IN ('lead', 'active', 'former')),
+-    notes      text NOT NULL DEFAULT '' CHECK (char_length(notes) <= 2000),
+-    version    integer NOT NULL DEFAULT 1,
++CREATE UNIQUE INDEX customers_email_key ON customers (lower(email));
++
++-- +goose Up
++-- The version counts the changes of a customer, so that nobody overwrites one they
++-- have not seen.
++ALTER TABLE customers
++    ADD COLUMN status  text NOT NULL DEFAULT 'lead' CHECK (status IN ('lead', 'active', 'former')),
++    ADD COLUMN notes   text NOT NULL DEFAULT '' CHECK (char_length(notes) <= 2000),
++    ADD COLUMN version integer NOT NULL DEFAULT 1;
+=== queries.sql
+-INSERT INTO customers (name, email, status, notes)
+-VALUES (@name, @email, @status, @notes)
++INSERT INTO customers (name, email, notes)
++VALUES (@name, @email, @notes)
+-SET name = @name, email = @email, status = @status, notes = @notes, version = version + 1
++SET name = @name, email = @email, notes = @notes, status = @status, version = version + 1
+=== service.go
++	"example.com/app/internal/platform/jobs"
++	jobs *jobs.Client
+-// NewService returns a service that stores customers in pool.
+-func NewService(pool *pgxpool.Pool) *Service {
+-	return &Service{pool: pool}
++// NewService returns a service that stores customers in pool, and saves its jobs
++// with j.
++func NewService(pool *pgxpool.Pool, j *jobs.Client) *Service {
++	return &Service{pool: pool, jobs: j}
+-// Create saves a new customer.
++// Create saves a new customer. No two customers have the same email address, in
++// any letter case.
+-	row, err := db.New(s.pool).CreateCustomer(ctx, values)
+-	return fromRow(row), err
++	var row db.Customer
++	err = platformdb.InTx(ctx, s.pool, func(tx pgx.Tx) error {
++		var err error
++		row, err = db.New(tx).CreateCustomer(ctx, values)
++		if err != nil {
++			return refused(err)
++		}
++		return s.jobs.InsertTx(ctx, tx, createdJob{CustomerID: row.ID})
++	})
++	if err != nil {
++		return Customer{}, err
++	}
++	return fromRow(row), nil
+-	values, err := clean(NewCustomer{Name: edit.Name, Email: edit.Email, Status: edit.Status, Notes: edit.Notes})
++	values, err := clean(NewCustomer{Name: edit.Name, Email: edit.Email, Notes: edit.Notes})
+-		Status:  values.Status,
++		Status:  string(edit.Status),
+-	return fromRow(row), err
++	return fromRow(row), refused(err)
+-// means all of it. One to which data of other modules belongs stays.
++// means all of it. One to whom data of other modules belongs stays.
++// refused says it in words when the table refuses to save a customer.
++func refused(err error) error {
++	if platformdb.IsDuplicate(err, "customers_email_key") {
++		return apperr.Conflict("email_taken", "a customer with this email already exists")
++	}
++	return err
++}
++
+-	return db.CreateCustomerParams{
+-		Name:   name,
+-		Email:  email,
+-		Status: string(in.Status),
+-		Notes:  notes,
+-	}, cmp.Or(nameErr, emailErr, notesErr)
++	return db.CreateCustomerParams{Name: name, Email: email, Notes: notes}, cmp.Or(nameErr, emailErr, notesErr)

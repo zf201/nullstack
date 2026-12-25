@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/db"
@@ -193,9 +197,25 @@ func TestResetAsksFirst(t *testing.T) {
 	}
 	for answer, want := range map[string]bool{"y\n": true, " YES \n": true, "n\n": false, "\n": false, "": false, "yikes\n": false} {
 		var out strings.Builder
-		if got := confirm(strings.NewReader(answer), &out, "Sure?"); got != want || !strings.Contains(out.String(), "Sure?") {
+		if got := confirm(t.Context(), strings.NewReader(answer), &out, "Sure?"); got != want || !strings.Contains(out.String(), "Sure?") {
 			t.Errorf("confirm(%q) = %t after %q, want %t", answer, got, out.String(), want)
 		}
+	}
+
+	// Ctrl+C ends the question, although nobody ever answers it.
+	never, end := io.Pipe()
+	defer end.Close()
+	ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer stop()
+	answered := make(chan bool, 1)
+	go func() { answered <- confirm(ctx, never, io.Discard, "Sure?") }()
+	select {
+	case got := <-answered:
+		if got {
+			t.Error("stopped, the question counts as answered with yes")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the question does not end with its context")
 	}
 
 	local, err := db.ParseLocal(url)
@@ -203,7 +223,7 @@ func TestResetAsksFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, stdout, stderr := runIn(t, t.TempDir(), "db", "reset", "--yes")
-	if said := "deleted the database " + local.Name + " on 127.0.0.1:" + local.Port + " and made it again\n"; code != 0 || !strings.HasPrefix(stdout, said) || !strings.Contains(stdout, "00001_base.sql") {
+	if said := "✓ deleted the database " + local.Name + " on 127.0.0.1:" + local.Port + " and made it again\n"; code != 0 || !strings.HasPrefix(stdout, said) || !strings.Contains(stdout, "00001_base.sql") {
 		t.Errorf("run = %d, %q, %q; want 0, %q and the migrations", code, stdout, stderr, said)
 	}
 	code, stdout, stderr = runIn(t, t.TempDir(), "db", "migrate")
@@ -251,5 +271,30 @@ func TestShellGoesOnlyToTheCheckedDatabase(t *testing.T) {
 		if strings.HasPrefix(entry, "PGSSLMODE") || strings.HasPrefix(entry, "PGPASSWORD") {
 			t.Errorf("environment has %q, want nothing for what is not set", entry)
 		}
+	}
+}
+
+// The app would go on with connections and jobs of a database that is gone.
+func TestResetRefusesWhileDevRuns(t *testing.T) {
+	setEnv(t, "DATABASE_URL", "postgres://app:s3cret@127.0.0.1:1/app") // where nothing answers
+	root := t.TempDir()
+	t.Chdir(root)
+	unlock, free := lockProject(syscall.LOCK_SH)
+	if !free {
+		t.Fatal("a folder that nobody uses is locked")
+	}
+	if code, _, stderr := runIn(t, root, "db", "reset", "--yes"); code != 1 || !strings.Contains(stderr, "null dev is running") {
+		t.Errorf("reset = %d, %q; want 1 and what to stop", code, stderr)
+	}
+	unlock()
+	if _, _, stderr := runIn(t, root, "db", "reset", "--yes"); !strings.Contains(stderr, "cannot reach the database") {
+		t.Errorf("reset afterwards = %q, want it to try", stderr)
+	}
+
+	// Some file systems know no locks. That is no reason to stop.
+	flock = func(int, int) error { return syscall.ENOTSUP }
+	defer func() { flock = syscall.Flock }()
+	if _, free := lockProject(syscall.LOCK_SH); !free {
+		t.Error("without locks null dev does not start")
 	}
 }

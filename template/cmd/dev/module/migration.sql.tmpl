@@ -1,0 +1,22 @@
+-- +goose Up
+CREATE TABLE [[.Table]] (
+    [[.Pad "id"]] uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+[[- with .Parent]]
+    -- As long as [[$.Plural]] belong to it, [[a .One]] cannot be deleted. ON DELETE CASCADE
+    -- after REFERENCES would delete them too.
+    [[$.Pad .Column]] uuid NOT NULL REFERENCES [[.Table]],
+[[- end]]
+[[- range .Fields]]
+    [[$.Pad .Column]] [[.SQL]],
+[[- end]]
+    [[.Pad "version"]] integer NOT NULL DEFAULT 1,
+    [[.Pad "created_at"]] timestamptz NOT NULL DEFAULT now()
+);
+
+-- The order of the list.
+CREATE INDEX [[.Table]]_newest ON [[.Table]] (created_at DESC, id DESC);
+[[- with .Parent]]
+
+-- The same for one [[.One]]. Postgres also uses it before a delete.
+CREATE INDEX [[$.Table]]_[[.Code]] ON [[$.Table]] ([[.Column]], created_at DESC, id DESC);
+[[- end]]

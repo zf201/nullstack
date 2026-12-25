@@ -59,7 +59,7 @@ func TestPackageAge(t *testing.T) {
 		t.Helper()
 		p := packageAge{registry: url, now: now, ci: ci, timeout: 5 * time.Second}
 		var out strings.Builder
-		failed = RunSteps(t.Context(), &out, []Step{{Name: "package age", Run: func(ctx context.Context, w io.Writer) error {
+		failed, _ = RunSteps(t.Context(), &out, []Step{{Name: "package age", Run: func(ctx context.Context, w io.Writer) error {
 			return p.check(ctx, w, lock, base)
 		}}})
 		return failed, out.String()
@@ -174,7 +174,7 @@ func TestPackageAgeSeesAnotherSource(t *testing.T) {
 // The requests run beside the step, where its own recovery does not reach.
 func TestPackageAgeSurvivesAPanic(t *testing.T) {
 	p := packageAge{registry: "http://127.0.0.1:1", now: now, timeout: 5 * time.Second, transport: panicking{}}
-	failed := RunSteps(t.Context(), io.Discard, []Step{{Name: "package age", Run: func(ctx context.Context, w io.Writer) error {
+	failed, _ := RunSteps(t.Context(), io.Discard, []Step{{Name: "package age", Run: func(ctx context.Context, w io.Writer) error {
 		return p.check(ctx, w, lockfile(directEntry), nil)
 	}}})
 	if failed != 1 {

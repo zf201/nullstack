@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 // generator makes one kind of generated file. It writes to a folder fresh, laid
@@ -29,6 +28,7 @@ var generatedKinds = []generator{
 	{"database code", makeDatabaseCode, databaseCode},
 	{"api/openapi.json", makeOpenAPI, openAPIFile},
 	{"web client", makeWebClient, webClient},
+	{"index of the components", makeUIReadme, uiReadme},
 }
 
 // gen writes only what changed, and only after a kind was generated completely.
@@ -44,17 +44,15 @@ func gen(ctx context.Context, t *tool, _ []string) error {
 
 	changed := 0
 	for _, kind := range generatedKinds {
-		slow := time.AfterFunc(slowAfter, func() {
-			fmt.Fprintf(t.out, "… still generating the %s; the first time builds the tools, which takes minutes\n", kind.name)
-		})
+		done := during(t.out, "generating "+kind.name+"; "+firstTime)
 		err := kind.make(ctx, fresh)
-		slow.Stop()
+		done()
 		if err != nil {
 			return fmt.Errorf("%s: %w", kind.name, err)
 		}
 		files, err := apply(".", fresh, []generator{kind})
 		for _, file := range files {
-			fmt.Fprintln(t.out, file)
+			fmt.Fprintln(t.out, fine.on(t.out), file)
 		}
 		if err != nil {
 			return err
@@ -69,13 +67,13 @@ func gen(ctx context.Context, t *tool, _ []string) error {
 
 // generatedStep fails if stale returns anything.
 func generatedStep(stale func(context.Context) ([]string, error)) Step {
-	return Step{Name: "generated files", Fix: "null gen", Run: func(ctx context.Context, w io.Writer) error {
+	return Step{Name: "generated files", NeedsBuild: true, Slow: firstTime, Run: func(ctx context.Context, w io.Writer) error {
 		lines, err := stale(ctx)
 		for _, line := range lines {
 			fmt.Fprintln(w, line)
 		}
 		if err == nil && len(lines) > 0 {
-			err = errors.New("generated files must be as null gen writes them")
+			err = fixable{errors.New("generated files must be as null gen writes them"), "null gen"}
 		}
 		return err
 	}}
@@ -206,29 +204,49 @@ func refuseLinks(project, file string) error {
 }
 
 // makeDatabaseCode runs sqlc on a copy of the SQL files, because it writes next
-// to its configuration.
+// to its configuration. sqlc has no way to say "every module", so it runs once for
+// each, with the module's name in place of MODULE in sqlc.yaml.
 func makeDatabaseCode(ctx context.Context, fresh string) error {
-	copyFile := func(path string) error {
-		content, err := os.ReadFile(path)
+	config, err := os.ReadFile("sqlc.yaml")
+	if err != nil {
+		return err
+	}
+	var modules []string
+	err = walkProject(".", func(file string, _ os.DirEntry) error {
+		if path.Ext(file) != ".sql" {
+			return nil
+		}
+		module, name := path.Split(file)
+		if path.Dir(path.Clean(module)) == "internal/modules" && name == "queries.sql" {
+			modules = append(modules, path.Clean(module))
+		} else if strings.HasPrefix(file, "internal/modules/") && !inTestdata(file) {
+			return fmt.Errorf("%s is not used: the SQL of a module belongs in internal/modules/<name>/queries.sql", file)
+		}
+		content, err := os.ReadFile(file)
 		if err != nil {
 			return err
 		}
-		return writeFile(filepath.Join(fresh, path), content)
-	}
-	if err := copyFile("sqlc.yaml"); err != nil {
-		return err
-	}
-	err := walkProject(".", func(path string, _ os.DirEntry) error {
-		if filepath.Ext(path) != ".sql" {
-			return nil
-		}
-		return copyFile(path)
+		return writeFile(filepath.Join(fresh, file), content)
 	})
 	if err != nil {
 		return err
 	}
-	_, err = output(ctx, "", "go", "tool", "-modfile=tools/go.mod", "sqlc", "generate", "-f", filepath.Join(fresh, "sqlc.yaml"))
-	return err
+
+	own := filepath.Join(fresh, "sqlc.yaml")
+	for _, module := range modules {
+		if err := writeFile(own, bytes.ReplaceAll(config, []byte("MODULE"), []byte(path.Base(module)))); err != nil {
+			return err
+		}
+		if _, err := output(ctx, "", "go", "tool", "-modfile=tools/go.mod", "sqlc", "generate", "-f", own); err != nil {
+			// Without the command, which nobody can repeat with the real files.
+			said, _, _ := strings.Cut(err.Error(), "\ngo tool ")
+			return errors.New(strings.ReplaceAll(said, fresh+string(filepath.Separator), ""))
+		}
+		if made, err := databaseCode(filepath.Join(fresh, module)); err != nil || len(made) == 0 {
+			return errors.Join(err, fmt.Errorf("sqlc wrote no code for %s; sqlc.yaml must say internal/modules/MODULE", module))
+		}
+	}
+	return nil
 }
 
 // databaseCode finds the files of sqlc by their first line, so also those of a
@@ -286,21 +304,28 @@ func makeWebClient(ctx context.Context, fresh string) error {
 	})
 }
 
-func openAPIFile(root string) ([]string, error) {
-	const file = "api/openapi.json"
+func openAPIFile(root string) ([]string, error) { return ifThere(root, "api/openapi.json") }
+
+// makeUIReadme lists what is in web/src/ui, layouts and lib, for whoever writes a page.
+func makeUIReadme(ctx context.Context, fresh string) error {
+	file := filepath.Join(fresh, "web", "src", "ui", "README.md")
+	if err := writeFile(file, nil); err != nil {
+		return err
+	}
+	_, err := output(ctx, "web", "node", "ui-readme.ts", file)
+	return err
+}
+
+func uiReadme(root string) ([]string, error) { return ifThere(root, "web/src/ui/README.md") }
+
+// ifThere lists a file only if it exists. compare then reports it as missing.
+func ifThere(root, file string) ([]string, error) {
 	if _, err := os.Lstat(filepath.Join(root, file)); err != nil {
-		return nil, nil // compare reports it as missing
+		return nil, nil
 	}
 	return []string{file}, nil
 }
 
 func webClient(root string) ([]string, error) {
 	return markedFiles(root, "web/src/api", ".ts", "// This file is auto-generated by @hey-api/openapi-ts")
-}
-
-func writeFile(path string, content []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, content, 0o644)
 }

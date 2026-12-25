@@ -1,0 +1,118 @@
+
+ RUN  v5.1.2 /work/shop/web
+
+ ❯ src/lib/page.test.ts (2 tests | 2 failed) 8ms
+   × lists the first page 6ms
+   × lists the second page 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/lib/page.test.ts > lists the first page
+AssertionError: expected { …(2) } to deeply equal { …(2) }
+
+- Expected
++ Received
+
+  {
+    "items": [
+      {
+-       "email": "bob0@example.com",
++       "email": "ana0@example.com",
+        "id": 0,
+-       "name": "bob 0",
++       "name": "ana 0",
+        "tags": [
+          "a",
+          "b",
+        ],
+      },
+      {
+-       "email": "bob1@example.com",
++       "email": "ana1@example.com",
+        "id": 1,
+-       "name": "bob 1",
++       "name": "ana 1",
+        "tags": [
+          "a",
+          "b",
+        ],
+      },
+      {
+-       "email": "bob2@example.com",
++       "email": "ana2@example.com",
+        "id": 2,
+-       "name": "bob 2",
++       "name": "ana 2",
+        "tags": [
+          "a",
+          "b",
+        ],
+      },
+      {
+-       "email": "bob3@example.com",
++       "email": "ana3@example.com",
+        "id": 3,
+-       "name": "bob 3",
++       "name": "ana 3",
+        "tags": [
+          "a",
+          "b",
+        ],
+      },
+    ],
+-   "next": "y",
++   "next": "x",
+  }
+
+ ❯ src/lib/page.test.ts:4:26
+      2| const page = (name: string, n: number) => ({ items: Array.from({ lengt…
+      3| test("lists the first page", () => {
+      4|   expect(page("ana", 4)).toEqual({ ...page("bob", 4), next: "y" });
+       |                          ^
+      5| });
+      6| test("lists the second page", () => {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  src/lib/page.test.ts > lists the second page
+AssertionError: expected { …(2) } to deeply equal { …(2) }
+
+- Expected
++ Received
+
+@@ -17,16 +17,16 @@
+          "a",
+          "b",
+        ],
+      },
+      {
+-       "email": "none",
++       "email": "ana2@example.com",
+        "id": 2,
+        "name": "ana 2",
+        "tags": [
+          "a",
+          "b",
+        ],
+      },
+    ],
+-   "next": "z",
++   "next": "x",
+  }
+
+ ❯ src/lib/page.test.ts:8:15
+      6| test("lists the second page", () => {
+      7|   const got = page("ana", 3);
+      8|   expect(got).toEqual({ items: page("ana", 3).items.map((c, i) => (i =…
+       |               ^
+      9| });
+     10|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed (2)
+   Start at  14:53:47
+   Duration  700ms (environment 78%, setup 14%, transform 6%, tests 1%, worker 1%)
+

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,10 +14,11 @@ import (
 	"strings"
 )
 
-// changes is what the changes since the last commit can break.
+// changes is what the changes of a branch can break.
 type changes struct {
 	packages []string // for go test; none if it has nothing to do
 	web      bool
+	since    string // what was compared, for people
 }
 
 var everything = changes{packages: []string{"./..."}, web: true}
@@ -35,27 +37,50 @@ func (c changes) String() string {
 	return ", with tests for " + packages + " and not the web app"
 }
 
-// findChanges compares the working tree with the last commit. When it cannot
-// tell what a change affects, it returns everything.
+// findChanges compares the working tree with the commit that this branch shares
+// with the one it will go to. When there is none, or it cannot tell what a change
+// affects, it returns everything, so that a green line is never empty by mistake.
 func findChanges(ctx context.Context) (changes, error) {
-	changed, err := output(ctx, "", "git", "diff", "--name-only", "--no-renames", "--relative", "-z", "HEAD")
-	if err != nil {
-		return everything, ctx.Err() // no commit yet, or no repository
+	all := func(why string) (changes, error) {
+		c := everything
+		c.since = "everything, because " + why
+		return c, ctx.Err()
 	}
-	added, err := output(ctx, "", "git", "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil {
-		return everything, ctx.Err()
+	if commit(ctx, "HEAD") == "" {
+		return all("git cannot tell what changed")
 	}
-	files := strings.FieldsFunc(string(changed)+string(added), func(r rune) bool { return r == 0 })
+	branch, _ := gitOutput(ctx, "symbolic-ref", "--short", "--quiet", "HEAD")
+	upstream, _ := gitOutput(ctx, "rev-parse", "--symbolic-full-name", "@{upstream}")
+	target, local := strings.CutPrefix(upstream, "refs/heads/")
+	if !local {
+		target = mainBranch(ctx) // an upstream on a server is often the copy of this branch
+	}
+	if target == "" || target == branch {
+		return all("there is no other branch to compare with")
+	}
+	shared, err := gitOutput(ctx, "merge-base", "HEAD", target)
+	if err != nil {
+		return all("this branch shares no commit with " + target)
+	}
+	base := commit(ctx, shared) + ", the last commit shared with " + target
+	files, err := changedSince(ctx, shared)
+	if err != nil {
+		return all("git cannot tell what changed")
+	}
 	if len(files) == 0 {
-		return changes{}, nil
+		return all("nothing changed since " + base)
 	}
 	packages, err := listPackages(ctx)
 	if err != nil {
-		return everything, ctx.Err()
+		return all("Go cannot list the packages")
 	}
+	c := changesOf(files, packages)
+	c.since = "changes since " + base
+	return c, nil
+}
 
-	var c changes
+// changesOf says what changes of these files can break.
+func changesOf(files []string, packages []goPackage) (c changes) {
 	direct := map[string]bool{}
 	allGo := false
 	for _, file := range files {
@@ -93,7 +118,28 @@ func findChanges(ctx context.Context) (changes, error) {
 	} else {
 		c.packages = affectedBy(direct, packages)
 	}
-	return c, nil
+	return c
+}
+
+// changedSince lists the files that differ from a commit, also new ones.
+func changedSince(ctx context.Context, commit string) ([]string, error) {
+	changed, err := gitOutput(ctx, "diff", "--name-only", "--no-renames", "--relative", "-z", commit)
+	if err != nil {
+		return nil, err
+	}
+	added, err := gitOutput(ctx, "ls-files", "--others", "--exclude-standard", "-z")
+	return strings.FieldsFunc(changed+added, func(r rune) bool { return r == 0 }), err
+}
+
+func gitOutput(ctx context.Context, args ...string) (string, error) {
+	out, err := output(ctx, "", append([]string{"git"}, args...)...)
+	return strings.TrimSuffix(string(out), "\n"), err
+}
+
+// commit returns the short name of a commit, or "" if there is none.
+func commit(ctx context.Context, ref string) string {
+	name, _ := gitOutput(ctx, "rev-parse", "--verify", "--quiet", "--short", ref+"^{commit}")
+	return name
 }
 
 func inTestdata(file string) bool {
@@ -178,19 +224,28 @@ func affectedBy(direct map[string]bool, packages []goPackage) []string {
 	return tested
 }
 
+// mainBranch returns the name of the main branch, or "" if there is none.
+func mainBranch(ctx context.Context) string {
+	// What is on the server comes first: a local main can hold unchecked commits.
+	for _, ref := range []string{"origin/HEAD", "origin/main", "origin/master", "main", "master"} {
+		if commit(ctx, ref) != "" {
+			name, _ := gitOutput(ctx, "rev-parse", "--abbrev-ref", ref) // of origin/HEAD
+			return cmp.Or(name, ref)
+		}
+	}
+	return ""
+}
+
 // mainLockfile returns web/package-lock.json of the main branch, or nil if there
 // is none to compare with.
 func mainLockfile(ctx context.Context) []byte {
-	// What is on the server comes first: a local main can hold unchecked commits.
-	for _, ref := range []string{"origin/HEAD", "origin/main", "origin/master", "main", "master"} {
-		if _, err := output(ctx, "", "git", "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
-			continue
-		}
-		content, err := output(ctx, "", "git", "show", ref+":./web/package-lock.json")
-		if err != nil {
-			return nil
-		}
-		return content
+	main := mainBranch(ctx)
+	if main == "" {
+		return nil
 	}
-	return nil
+	content, err := output(ctx, "", "git", "show", main+":./web/package-lock.json")
+	if err != nil {
+		return nil
+	}
+	return content
 }

@@ -6,6 +6,7 @@ import boundaries from "eslint-plugin-boundaries";
 import a11y from "eslint-plugin-jsx-a11y-x";
 import hooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
+import { classes } from "./eslint.classes.js";
 
 /** The folders of src, from the top layer to the bottom one. */
 const layers = [
@@ -24,6 +25,33 @@ const layers = [
 // no-restricted-syntax, so every block that sets the rule names all it needs.
 const noReact = "Import from preact or preact/hooks; there is no preact/compat, so choose a library made for Preact.";
 const noLazyReact = { selector: "ImportExpression[source.value=/^(react|react-dom|preact\\u002Fcompat)(\\u002F|$)/]", message: noReact };
+
+// What an app is made of is in src/ui, so that a button looks and works the same
+// everywhere. A new element here needs a sample in eslint.test.ts.
+const components = {
+  button: 'Use <Button> from ui/Button, with variant="plain" where it needs a look of its own.',
+  input: "Use <Input> from ui/Input, or <Checkbox>, <FileInput>, <SearchInput> or <SearchPicker>.",
+  select: "Use <Select> from ui/Select, or <SearchPicker> for records from the API.",
+  textarea: "Use <Textarea> from ui/Textarea.",
+  dialog: "Use <Dialog> from ui/Dialog, <FormDialog> from layouts/FormDialog, or confirm from ui/Confirm.",
+  table: "Use <Table> from ui/Table, or <ListPage> from layouts/ListPage.",
+};
+const onlyInUi = Object.entries(components).flatMap(([element, message]) => [
+  { selector: `JSXOpeningElement[name.name="${element}"]`, message },
+  { selector: `CallExpression[callee.name=/^(h|createElement)$/][arguments.0.value="${element}"]`, message },
+]);
+
+const look = [
+  {
+    selector: 'JSXAttribute[name.name="style"]',
+    message:
+      "Use classes, so that sizes and colours stay those of src/styles.css. For a measure from data, such as a progress bar, use <progress> or an <svg>.",
+  },
+  {
+    selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
+    message: "Text from data could run as part of this page: show it as text, or make elements of it.",
+  },
+];
 
 const of = (categories) => ({ file: { categories } });
 
@@ -44,7 +72,7 @@ export default defineConfig(
   },
   {
     files: ["src/**/*.{ts,tsx}"],
-    plugins: { boundaries, "react-hooks": hooks, "jsx-a11y-x": a11y },
+    plugins: { boundaries, "react-hooks": hooks, "jsx-a11y-x": a11y, local: { rules: { classes } } },
     settings: {
       "boundaries/files": layers,
       "boundaries/root-path": import.meta.dirname,
@@ -80,6 +108,7 @@ export default defineConfig(
           ],
         },
       ],
+      "local/classes": "error",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
       ...a11y.configs.recommended.rules,
@@ -89,7 +118,27 @@ export default defineConfig(
           patterns: [{ regex: "^(react|react-dom|preact/compat)(/|$)", message: noReact }],
         },
       ],
-      "no-restricted-syntax": ["error", noLazyReact],
+      "no-restricted-syntax": ["error", noLazyReact, ...look, ...onlyInUi],
+    },
+  },
+  {
+    files: ["src/ui/**"],
+    rules: { "no-restricted-syntax": ["error", noLazyReact, ...look] },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/{lib,test}/**", "**/*.test.{ts,tsx}"],
+    languageOptions: { globals: { window: "readonly" } }, // or else window.fetch passes
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        {
+          globals: [
+            { name: "fetch", message: "Call the API with the options in src/api/@tanstack/preact-query.gen.ts, and anything else from a helper in lib." },
+          ],
+          checkGlobalObject: true,
+        },
+      ],
     },
   },
   {
@@ -99,8 +148,14 @@ export default defineConfig(
       "no-restricted-syntax": [
         "error",
         noLazyReact,
+        ...look,
+        ...onlyInUi,
         { selector: "Program", message: "This folder is no layer: move the file to pages, features/<name>, layouts, ui or lib." },
       ],
     },
+  },
+  {
+    files: ["**/*.test.{ts,tsx}"],
+    rules: { "local/classes": "off" }, // a test is not on the screen
   },
 );

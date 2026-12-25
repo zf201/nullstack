@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	appdb "example.com/app/db"
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/testkit"
@@ -23,18 +24,23 @@ import (
 // environment returns the app's settings. A project without a .env gets one,
 // unless its settings come from the environment, where ENV is always set.
 func environment(out io.Writer) (getenv func(string) string, err error) {
-	if _, set := os.LookupEnv("ENV"); !set && !isFile(".env") {
+	if needsDotEnv() {
 		example, err := os.ReadFile(".env.example")
 		if err != nil {
 			return nil, err
 		}
 		// Only for this user, because passwords may be added to it.
-		if err := os.WriteFile(".env", example, 0o600); err != nil {
+		if err := createFile(".env", example, 0o600); err != nil {
 			return nil, err
 		}
 		fmt.Fprintln(out, "made .env from .env.example")
 	}
 	return config.Environment(".env")
+}
+
+func needsDotEnv() bool {
+	_, set := os.LookupEnv("ENV")
+	return !set && !isFile(".env")
 }
 
 // localDatabase returns the app's settings and its database, which must be on
@@ -62,21 +68,31 @@ func localDatabase(out io.Writer) (config.Config, db.Local, error) {
 // left over from another project. It would win over .env, as servers need it to,
 // and lead these commands to that project's data.
 func refuseOtherDatabase() error {
-	exported, set := os.LookupEnv("DATABASE_URL")
-	file, err := config.ReadDotEnv(".env")
-	if err != nil {
+	theirs, ours, err := otherDatabase(".env")
+	if err != nil || theirs == "" {
 		return err
-	}
-	own, named := file["DATABASE_URL"]
-	if !set || !named || exported == own {
-		return nil
-	}
-	theirs, ours := db.Describe(exported), db.Describe(own)
-	if theirs == ours && theirs != db.Unreadable {
-		return nil
 	}
 	return fmt.Errorf("DATABASE_URL leads to two databases: %s in the environment, but %s in .env. "+
 		"To use the one in .env, run: unset DATABASE_URL. To use the other one, change .env", theirs, ours)
+}
+
+// otherDatabase describes the databases of the environment and of the file, if
+// these are not the same.
+func otherDatabase(dotEnv string) (theirs, ours string, err error) {
+	exported, set := os.LookupEnv("DATABASE_URL")
+	file, err := config.ReadDotEnv(dotEnv)
+	if err != nil {
+		return "", "", err
+	}
+	own, named := file["DATABASE_URL"]
+	if !set || !named || exported == own {
+		return "", "", nil
+	}
+	theirs, ours = db.Describe(exported), db.Describe(own)
+	if theirs == ours && theirs != db.Unreadable {
+		return "", "", nil
+	}
+	return theirs, ours, nil
 }
 
 func dbUp(ctx context.Context, t *tool, _ []string) error {
@@ -87,7 +103,7 @@ func dbUp(ctx context.Context, t *tool, _ []string) error {
 	if err := startDatabase(ctx, t.out, cfg.DatabaseURL); err != nil {
 		return err
 	}
-	fmt.Fprintf(t.out, "database %s is running on %s:%s\n", local.Name, local.Host, local.Port)
+	fmt.Fprintf(t.out, "%s database %s is running on %s:%s\n", fine.on(t.out), local.Name, local.Host, local.Port)
 	return nil
 }
 
@@ -97,8 +113,10 @@ func startDatabase(ctx context.Context, out io.Writer, url string) error {
 		if _, err := exec.LookPath("docker"); err != nil {
 			return errors.New("the database runs in Docker, which is not installed: https://docs.docker.com/get-docker/")
 		}
-		fmt.Fprintln(out, "starting the database; the first time downloads it")
-		if _, err := output(ctx, "", "docker", "compose", "up", "--detach", "--wait", "postgres"); err != nil {
+		done := during(out, "starting the database; the first time downloads it")
+		_, err := output(ctx, "", "docker", "compose", "up", "--detach", "--wait", "postgres")
+		done()
+		if err != nil {
 			return explainTakenPort(err)
 		}
 		if err := ping(ctx, url); err != nil {
@@ -148,16 +166,28 @@ func dbMigrate(ctx context.Context, t *tool, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return migrate(ctx, t.out, cfg.DatabaseURL)
+	return migrate(ctx, t.out, cfg)
 }
 
-func migrate(ctx context.Context, out io.Writer, url string) error {
-	applied, err := db.Migrate(ctx, url, slog.New(slog.DiscardHandler))
+func migrate(ctx context.Context, out io.Writer, cfg config.Config) error {
+	applied, err := db.Migrate(ctx, cfg.DatabaseURL, slog.New(slog.DiscardHandler))
+	queue := 0
 	for _, name := range applied {
-		fmt.Fprintln(out, name)
+		if strings.HasPrefix(name, "river ") {
+			queue++
+			continue
+		}
+		fmt.Fprintln(out, fine.on(out), name)
+	}
+	if queue > 0 {
+		fmt.Fprintln(out, fine.on(out), count(queue, "migration")+" of the job queue")
 	}
 	if err == nil && len(applied) == 0 {
 		fmt.Fprintln(out, "nothing to apply")
+	}
+	// Also after a failure, which an edited file may explain.
+	if files, readErr := readMigrations(appdb.Migrations); readErr == nil && cfg.Env != "production" {
+		warnEdited(ctx, out, cfg.DatabaseURL, files, true)
 	}
 	return err
 }
@@ -170,31 +200,72 @@ func dbReset(ctx context.Context, t *tool, args []string) error {
 	if cfg.Env == "production" {
 		return errors.New("null db reset never runs with ENV=production")
 	}
+	unlock, free := lockProject(syscall.LOCK_EX)
+	if !free {
+		return errors.New("null dev is running in this project, and its app would go on without its database: stop it, run null db reset again, then start it again")
+	}
+	defer unlock()
 	if !slices.Contains(args, "--yes") {
 		if !isTerminal(t.in) {
 			return errors.New("null db reset deletes all data; without a terminal to ask in, it needs --yes")
 		}
-		if !confirm(t.in, t.out, resetQuestion(local)) {
+		if !confirm(ctx, t.in, t.out, resetQuestion(local)) {
 			return errors.New("nothing was deleted")
 		}
 	}
 	if err := db.Recreate(ctx, cfg.DatabaseURL); err != nil {
 		return err
 	}
-	fmt.Fprintf(t.out, "deleted the database %s on %s:%s and made it again\n", local.Name, local.Host, local.Port)
-	return migrate(ctx, t.out, cfg.DatabaseURL)
+	fmt.Fprintf(t.out, "%s deleted the database %s on %s:%s and made it again\n", fine.on(t.out), local.Name, local.Host, local.Port)
+	if err := migrate(ctx, t.out, cfg); err != nil {
+		return err
+	}
+	if cfg.Env != "development" || slices.Contains(args, "--empty") {
+		return nil
+	}
+	return addSamples(ctx, t.out, cfg.DatabaseURL)
+}
+
+var flock = syscall.Flock
+
+// lockProject keeps null dev and null db reset apart: null dev shares the lock, and
+// a reset has it alone. It is on the project's folder, so it needs no file, and it
+// ends with the process, however that ends. Where locks do not work, it is free.
+func lockProject(how int) (unlock func(), free bool) {
+	folder, err := os.Open(".")
+	if err != nil {
+		return func() {}, true
+	}
+	if err := flock(int(folder.Fd()), how|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+		folder.Close()
+		return func() {}, false
+	}
+	return func() { folder.Close() }, true
 }
 
 func resetQuestion(local db.Local) string {
 	return fmt.Sprintf("Delete everything in the database %s on %s:%s?", local.Name, local.Host, local.Port)
 }
 
-// confirm takes only y and yes as a yes.
-func confirm(in io.Reader, out io.Writer, question string) bool {
+// confirm takes only y and yes as a yes. A read cannot be stopped, so it is left
+// behind when ctx ends.
+func confirm(ctx context.Context, in io.Reader, out io.Writer, question string) bool {
 	fmt.Fprint(out, question, " [y/N] ")
-	answer, _ := bufio.NewReader(in).ReadString('\n')
-	answer = strings.ToLower(strings.TrimSpace(answer))
-	return answer == "y" || answer == "yes"
+	answers := make(chan string, 1)
+	go func() {
+		answer, _ := bufio.NewReader(in).ReadString('\n')
+		answers <- strings.ToLower(strings.TrimSpace(answer))
+	}()
+	select {
+	case answer := <-answers:
+		if c, ok := out.(*console); ok {
+			c.open = false // whoever answered has ended the line
+		}
+		return answer == "y" || answer == "yes"
+	case <-ctx.Done():
+		fmt.Fprintln(out)
+		return false
+	}
 }
 
 // dbShell becomes psql, so that the terminal and its signals are psql's alone.

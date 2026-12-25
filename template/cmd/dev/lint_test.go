@@ -214,6 +214,75 @@ var (
 	_ driver.Valuer
 )
 `,
+	"cmd/dev/process.go": `package main
+
+import (
+	"os"
+	"os/exec"
+)
+
+func Run() error { return exec.Command(os.Args[1], os.Args[2:]...).Run() }
+`,
+	"cmd/dev/shell.go": `package main
+
+import (
+	"os"
+	"os/exec"
+)
+
+func Shell() error { return exec.Command("sh", "-c", "ls "+os.Args[1]).Run() } // want gosec G702
+`,
+	"internal/platform/shell/shell.go": `package shell
+
+import (
+	"net/http" // want depguard http.go
+	"os/exec"
+)
+
+func Handle(_ http.ResponseWriter, r *http.Request) {
+	_ = exec.Command("sh", "-c", "ls "+r.FormValue("folder")).Run() // want gosec G702
+}
+`,
+	"cmd/dev/migrations.go": `package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func main() {
+	var pool *pgxpool.Pool
+	if _, err := pool.Exec(context.Background(), "SELECT 1"); err != nil {
+		fmt.Println(err)
+	}
+}
+`,
+	"internal/platform/loud/loud.go": `package loud
+
+import (
+	"fmt"
+	"os"
+)
+
+func Say() {
+	fmt.Println("x")            // want forbidigo *slog.Logger
+	fmt.Print("x")              // want forbidigo *slog.Logger
+	println("x")                // want forbidigo *slog.Logger
+	fmt.Fprintln(os.Stdout, "") // want forbidigo *slog.Logger
+	fmt.Fprintln(os.Stderr, "")
+}
+`,
+	"internal/modules/orders/loud.go": `package orders
+
+import "fmt"
+
+func Say() string {
+	fmt.Printf("%d", 1) // want forbidigo *slog.Logger
+	return fmt.Sprint(1)
+}
+`,
 	"cmd/app/main.go": `package main
 
 import (

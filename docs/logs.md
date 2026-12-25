@@ -31,7 +31,7 @@ Other personal data, such as names, is not recognised. Do not log it.
 
 ## Write to the log
 
-Use the `*slog.Logger` that `newApp` in `cmd/app/app.go` has. Pass it to your service, and log a fixed text with values:
+Use the logger that `addModules` in `cmd/app/app.go` has, `p.log`. Pass it to your service, and log a fixed text with values:
 
 ```go
 s.log.Info("import finished", "rows", count)

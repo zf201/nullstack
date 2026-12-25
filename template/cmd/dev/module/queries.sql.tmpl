@@ -1,0 +1,34 @@
+-- name: Create[[.Type]] :one
+INSERT INTO [[.Table]] ([[join .Columns ", "]])
+VALUES (@[[join .Columns ", @"]])
+RETURNING *;
+
+-- name: Get[[.Type]] :one
+SELECT * FROM [[.Table]] WHERE id = @id;
+
+-- name: List[[.Types]] :many
+-- Without a position the list starts at the newest [[.One]]. An "IS NULL OR"
+-- would say the same, but then Postgres reads every newer row to reach a page.
+SELECT * FROM [[.Table]]
+WHERE [[$many := gt (len .Searched) 1]][[if $many]]([[end]][[range $i, $f := .Searched]][[if $i]] OR [[end]][[$f.Column]] ILIKE @pattern[[end]][[if $many]])[[end]]
+[[- range .ChoiceFields]]
+  AND (@[[.Column]]::text = '' OR [[.Column]] = @[[.Column]])
+[[- end]]
+[[- with .Parent]]
+  AND (@[[.Column]]::uuid = '00000000-0000-0000-0000-000000000000' OR [[.Column]] = @[[.Column]])
+[[- end]]
+  AND (created_at, id) < (
+    coalesce(sqlc.narg(after_created_at)::timestamptz, 'infinity'),
+    coalesce(sqlc.narg(after_id)::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'))
+ORDER BY created_at DESC, id DESC
+LIMIT @max_rows;
+
+-- name: Update[[.Type]] :one
+-- No row means that there is no such [[.One]], or no longer with this version.
+UPDATE [[.Table]]
+SET [[range .Columns]][[.]] = @[[.]], [[end]]version = version + 1
+WHERE id = @id AND version = @version
+RETURNING *;
+
+-- name: Delete[[.Type]] :one
+DELETE FROM [[.Table]] WHERE id = @id RETURNING id;

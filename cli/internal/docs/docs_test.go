@@ -139,10 +139,14 @@ var flagPattern = regexp.MustCompile(`--[a-z][a-z-]*`)
 // projectCommands reads the list of commands in the template's cmd/dev, and their
 // flags. The cli cannot import it, and building it here would need a network.
 func projectCommands(t *testing.T) map[string][]string {
+	return listedCommands(t, "template/cmd/dev/main.go", "commands")
+}
+
+func listedCommands(t *testing.T, file, name string) map[string][]string {
 	found := map[string][]string{}
-	list, _ := variable(t, "template/cmd/dev/main.go", "commands").(*ast.CompositeLit)
+	list, _ := variable(t, file, name).(*ast.CompositeLit)
 	if list == nil {
-		t.Fatal("template/cmd/dev/main.go has no list of commands")
+		t.Fatalf("%s has no list of %s", file, name)
 	}
 	for _, element := range list.Elts {
 		name, flags := "", []string{}
@@ -160,31 +164,11 @@ func projectCommands(t *testing.T) map[string][]string {
 	return found
 }
 
-// ownCommands reads the commands that null handles itself, and their flags from
-// the lines that start with "usage: null".
+// ownCommands are those that null handles itself. --version is another way to
+// write version.
 func ownCommands(t *testing.T) map[string][]string {
-	found := map[string][]string{}
-	list, _ := variable(t, "cli/cmd/null/main.go", "own").(*ast.CompositeLit)
-	if list == nil {
-		t.Fatal("cli/cmd/null/main.go has no list of its own commands")
-	}
-	for _, element := range list.Elts {
-		name := texts(element.(*ast.KeyValueExpr).Key)[0]
-		// --version is another way to write version, so it belongs to that section.
-		if plain, isFlag := strings.CutPrefix(name, "--"); isFlag {
-			found["null "+plain] = append(found["null "+plain], name)
-		} else {
-			found["null "+name] = nil
-		}
-	}
-	for _, file := range []string{"main.go", "new.go", "update.go"} {
-		for _, m := range regexp.MustCompile(`usage: (null \w+)(.*)`).FindAllStringSubmatch(read(t, "cli/cmd/null/"+file), -1) {
-			if _, known := found[m[1]]; !known {
-				t.Errorf("%s explains %s, which does not exist", file, m[1])
-			}
-			found[m[1]] = append(found[m[1]], flagPattern.FindAllString(m[2], -1)...)
-		}
-	}
+	found := listedCommands(t, "cli/cmd/null/main.go", "own")
+	found["null version"] = append(found["null version"], "--version")
 	return found
 }
 

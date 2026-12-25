@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -123,13 +124,25 @@ func read(t *testing.T, root, name string) string {
 // TestMain also stands in for a command that runs until it is stopped.
 func TestMain(m *testing.M) {
 	if pidFile := os.Getenv("RUN_UNTIL_STOPPED"); pidFile != "" {
+		lookForParent = 50 * time.Millisecond
 		ctx, stop := untilStopped()
 		defer stop()
 		os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o644)
 		<-ctx.Done()
 		return
 	}
-	os.Exit(m.Run())
+	// The tests must not depend on where they run. Those about CI set it, and
+	// those about nohup start it.
+	os.Unsetenv("CI")
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP) // or children inherit that nohup ignores it
+	var err error
+	if scripts, err = os.MkdirTemp("", "dev-test-"); err != nil {
+		panic(err)
+	}
+	os.Setenv("TMPDIR", scripts) // for all that the commands leave there
+	code := m.Run()
+	os.RemoveAll(scripts)
+	os.Exit(code)
 }
 
 // "go run" does not pass on the signal that kills it.
@@ -161,8 +174,8 @@ func TestGoesOnWithoutItsParentUnderNohup(t *testing.T) {
 	}()
 	parent.Process.Kill()
 	parent.Wait()
-	// Without nohup, it sees within a second that the parent is gone.
-	time.Sleep(2500 * time.Millisecond)
+	// Without nohup, it sees ten times sooner that the parent is gone.
+	time.Sleep(10 * 50 * time.Millisecond)
 	if err := syscall.Kill(pid, 0); err != nil {
 		t.Errorf("it ended with its parent: %v", err)
 	}

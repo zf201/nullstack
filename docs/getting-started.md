@@ -1,6 +1,6 @@
 # Getting started
 
-This page takes you from nothing to a running app, and then to your first change: a phone number for each customer.
+This page takes you from nothing to a running app, and then to your first module and its first rule.
 
 You do not need to know Go.
 
@@ -35,12 +35,13 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 ```sh
 null new shop
 cd shop
-npm ci --prefix web
 ```
 
 `null new` also says which tools are missing or too old. If your code will be on GitHub, add its address: `null new shop --module github.com/you/shop`.
 
-`npm ci` may report vulnerabilities. They are in packages for development, which never reach a server or a browser: `npm audit --omit=dev --prefix web` looks at the others, and finds none.
+It also installs the packages of the web app. If that fails, for example without a network, it prints the command to repeat later.
+
+If you run `npm ci` yourself, it may report vulnerabilities. They are in packages for development, which never reach a server or a browser: `npm audit --omit=dev --prefix web` looks at the others.
 
 ## Run it
 
@@ -50,259 +51,93 @@ Start Docker, then:
 null dev
 ```
 
-The first time, this downloads the database and the Go packages. Then it prints an address. Open it, and add a customer.
+The first time, this downloads the database and the Go packages. Then it prints an address. Open it: the page there says what you can do next. Go to Customers, where a new project has a few samples, and add one of your own.
 
 Now look at the terminal. The app has "sent" a mail about the new customer. In development, mail is only printed.
 
 `null dev` keeps running and reloads when you save a file. Ctrl+C stops it. If it says that a port is taken, change `PORT` or `WEB_PORT` in `.env`.
 
-## Your first change
+If anything else does not work, run [`null doctor`](commands.md#null-doctor). It checks your computer and the project, and says how to repair what it finds.
 
-Customers get a phone number. You will go through every layer, from the table to the screen. [Structure](structure.md) explains why they are apart.
+## Your first module
 
-Leave `null dev` running, and use a second terminal in the folder `shop`.
-
-### 1. The table
-
-Create the file `db/migrations/00004_customer_phone.sql`:
-
-```sql
--- +goose Up
-ALTER TABLE customers
-    ADD COLUMN phone text NOT NULL DEFAULT '' CHECK (char_length(phone) <= 50);
-```
-
-`null dev` applies it when you save, and prints its name. The customers that you have get an empty phone number.
-
-A migration runs only once. If yours was applied with a mistake in it, correct the file and run `null db reset --yes`. This deletes your local data.
-
-### 2. The SQL
-
-In `internal/modules/customers/queries.sql`, replace the first query:
-
-```sql
--- name: CreateCustomer :one
-INSERT INTO customers (name, email, phone)
-VALUES (@name, @email, @phone)
-RETURNING *;
-```
-
-Then generate the Go code for it:
+Say your customers have projects. This command makes everything for them, from the table to the pages. Leave `null dev` running, and use a second terminal in the folder `shop`:
 
 ```sh
-null gen
+null make module projects --fields "title:string status:open|active|done dueOn:date? total:money? notes:text?" --belongs-to customers
 ```
 
-### 3. The types
+A `?` means that a field may be empty. [Commands](commands.md#null-make-module) lists all kinds of fields.
 
-In `internal/modules/customers/customers.go`, replace the two types:
+Look at the browser: there is a page Projects. Add a project for one of your customers. Search, filter by status, open it, change it, delete it. Then try to delete a customer who has a project.
 
-```go
-// Customer is a saved customer.
-type Customer struct {
-	ID        uuid.UUID `json:"id" format:"uuid"`
-	Name      string    `json:"name"`
-	Email     string    `json:"email"`
-	Phone     string    `json:"phone"`
-	CreatedAt time.Time `json:"createdAt"`
-}
+It is code as you would write it, with its tests, and from now on it is yours. Have a look at `internal/modules/projects`:
 
-// NewCustomer is what it takes to create a customer.
-type NewCustomer struct {
-	Name  string `json:"name" minLength:"1" maxLength:"200"`
-	Email string `json:"email" format:"email" maxLength:"254"`
-	Phone string `json:"phone,omitempty" maxLength:"50"`
-}
+| File | What is in it |
+|---|---|
+| `projects.go` | what a project is |
+| `queries.sql` | its SQL |
+| `service.go` | its rules |
+| `http.go` | its API |
+
+The pages are in `web/src/features/projects`. Save this first step:
+
+```sh
+git add .
+git commit -m "Add projects"
 ```
 
-`omitempty` means that a request may leave the phone number out.
+## Your first rule
 
-### 4. A test
+The command writes no rules, because only you know them. Here is one: who marks a project as done has to write in the notes how it went.
 
-Write down what should happen, before you make it work. Add this at the end of `internal/modules/customers/service_test.go`:
+Write down what should happen, before you make it work. Add this at the end of `internal/modules/projects/service_test.go`:
 
 ```go
-func TestCreateKeepsPhone(t *testing.T) {
-	s, _ := newService(t)
-	in := customers.NewCustomer{Name: "Ana", Email: "ana@example.com", Phone: " 040 123 456 "}
-	created, err := s.Create(t.Context(), in)
-	if err != nil || created.Phone != "040 123 456" {
-		t.Errorf("created %+v, %v; want the phone without the spaces around it", created, err)
-	}
-
-	in.Phone = "040\n123"
-	_, err = s.Create(t.Context(), in)
-	testkit.WantError(t, err, apperr.KindInvalid, "invalid", "phone")
+func TestDoneProjectHasNotes(t *testing.T) {
+	r := newRig(t)
+	in := r.input("Website")
+	in.Status, in.Notes = projects.StatusDone, " "
+	_, err := r.Create(t.Context(), in)
+	testkit.WantError(t, err, apperr.KindInvalid, "invalid", "notes")
 }
 ```
 
 Run it:
 
 ```sh
-go test ./internal/modules/customers -run TestCreateKeepsPhone
+go test ./internal/modules/projects -run TestDoneProjectHasNotes
 ```
 
-It fails, because nothing saves the phone number yet.
-
-### 5. The rules
-
-All changes of this step are in `internal/modules/customers/service.go`.
-
-In `Create`, pass the phone number to the query. Replace the line with `CreateCustomerParams`:
+It fails, because nothing checks this yet. New and changed projects both go through the function `clean` in `internal/modules/projects/service.go`. In it, below the line that starts with `notes, notesErr`, add:
 
 ```go
-		row, err = db.New(tx).CreateCustomer(ctx, db.CreateCustomerParams{Name: in.Name, Email: in.Email, Phone: in.Phone})
+	if in.Status == StatusDone && notes == "" {
+		notesErr = apperr.Invalid("notes", "must say how the project went")
+	}
 ```
 
-Below `maxEmail = 254`, add the limit:
+Run the test again: it passes. Now mark a project without notes as done in the browser. The form shows your message at the field, without any change in the web app.
 
-```go
-	maxPhone = 50
-```
-
-In `clean`, below the line that starts with `in.Email =`, remove the spaces around the number:
-
-```go
-	in.Phone = strings.TrimSpace(in.Phone)
-```
-
-A few lines further down, below `return in, apperr.Invalid("email", "is not an email address")`, add the checks:
-
-```go
-	case !text.Readable(in.Phone) || !text.SingleLine(in.Phone):
-		return in, apperr.Invalid("phone", unreadable)
-	case utf8.RuneCountInString(in.Phone) > maxPhone:
-		return in, apperr.Invalid("phone", fmt.Sprintf("must not be longer than %d characters", maxPhone))
-```
-
-At the end of the file, in `fromRow`, add the field below `Email`:
-
-```go
-		Phone:     row.Phone,
-```
-
-Now run all tests of the module:
-
-```sh
-go test ./internal/modules/customers
-```
-
-Yours passes. Another one, `TestHTTPCreateGetAndList`, fails: it expects exactly four fields in an answer. That is on purpose, so that nobody publishes a field without noticing. In `internal/modules/customers/http_test.go`, change `len(created) != 4` to `len(created) != 5`, and run the tests again.
-
-### 6. The web client
-
-The API has changed, so generate its description and the TypeScript client:
-
-```sh
-null gen
-```
-
-It prints the files that it wrote. In `web/src/api/types.gen.ts`, `Customer` now has a `phone`.
-
-### 7. The form
-
-All changes of this step are in `web/src/features/customers/CustomerForm.tsx`.
-
-Replace the line with `const empty`:
-
-```tsx
-const empty: NewCustomer = { name: "", email: "", phone: "" };
-```
-
-In `onSuccess`, replace the line with `setValues`:
-
-```tsx
-      setValues((current) => (current.name === sent.name && current.email === sent.email && current.phone === sent.phone ? empty : current));
-```
-
-In `submit`, replace the line with `create.mutate`:
-
-```tsx
-    create.mutate({ body: { name: text("name"), email: text("email"), phone: text("phone") } });
-```
-
-Below the `<Field … />` for the email, add another one:
-
-```tsx
-        <Field
-          label="Phone"
-          name="phone"
-          type="tel"
-          required={false}
-          error={errors.phone}
-          value={values.phone}
-          onValue={(phone) => setValues((current) => ({ ...current, phone }))}
-          maxLength={50}
-        />
-```
-
-Until now every field was required. At the end of the file, in `Field`, move the line `required` above `{...input}`, so that a field can say otherwise:
-
-```tsx
-      <input
-        required
-        {...input}
-        onInput={(event) => onValue(event.currentTarget.value)}
-        id={id}
-        autocomplete="off"
-```
-
-### 8. The list
-
-In `web/src/features/customers/CustomerList.tsx`, in `CustomerRow`, add a line below the one with `customer.email`:
-
-```tsx
-      <span class="min-w-0 flex-1 wrap-anywhere">{customer.phone}</span>
-```
-
-Look at the browser: the form has the new field. Add a customer with a phone number, and it is in the list.
-
-### 9. The tests of the form
-
-The form now also sends `phone`, so three of its tests must expect that. In `web/src/features/customers/CustomerForm.test.tsx`, replace this text everywhere, which is three times:
-
-```tsx
-toEqual({ name: "Ana", email: "ana@example.com" })
-```
-
-with:
-
-```tsx
-toEqual({ name: "Ana", email: "ana@example.com", phone: "" })
-```
-
-And add a test at the end of the file:
-
-```tsx
-test("sends the phone number", async () => {
-  const requests = serve(() => json(ana, 201));
-  renderWithQueries(<CustomerForm />);
-  await userEvent.type(nameInput(), "Ana");
-  await userEvent.type(emailInput(), "ana@example.com");
-  await userEvent.type(screen.getByLabelText("Phone"), "040 123 456");
-  await userEvent.click(button());
-  await waitFor(() => expect(requests).toHaveLength(1));
-  expect(await requests[0]?.json()).toEqual({ name: "Ana", email: "ana@example.com", phone: "040 123 456" });
-});
-```
-
-### 10. Check and commit
+## Check and commit
 
 ```sh
 null check
 ```
 
-This can take a minute. If something is wrong, it says what, and often which command repairs it. When all checks pass:
+This runs the linters and all tests, and can take a minute. If something is wrong, it says what, and often which command repairs it. When all checks pass:
 
 ```sh
 git add .
-git commit -m "Add a phone number to customers"
+git commit -m "Ask for notes when a project is done"
 ```
 
 ## Next
 
+- [Add a field](add-a-field.md): change what is there, layer by layer
 - [Structure](structure.md): where to put the next thing
 - [API and types](api-and-types.md): add an operation of your own
+- [The web app](frontend.md): make a page and a form, and give the app its own colour
 - [Commands](commands.md): everything that `null` can do
 
 If you work with a coding agent, it finds the rules of the project in `AGENTS.md`.

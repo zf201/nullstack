@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"example.com/app/internal/platform/testkit"
@@ -97,13 +101,16 @@ func TestFailedBuildKeepsTheOldAPI(t *testing.T) {
 
 	write(t, root, "cmd/app/main.go", "package main\n\nfunc main() { oops }\n")
 	api.rebuild(t.Context(), nil)
-	if api.process != first || first.ended() || !strings.Contains(out.String(), "undefined: oops") {
+	if api.process != first || first.ended() || !strings.Contains(out.String(), "✗ the build failed, the old version keeps running\n") || !strings.Contains(out.String(), "undefined: oops") {
 		t.Errorf("the old version still runs = %t; output %s", !first.ended(), out.String())
 	}
 
 	write(t, root, "cmd/app/main.go", strings.Replace(fakeApp, "VERSION", "two", 1))
 	api.rebuild(t.Context(), nil)
 	eventually(t, "the second version", func() bool { return strings.Contains(out.String(), "serving two") })
+	if !strings.Contains(out.String(), "✓ repaired, built in") {
+		t.Errorf("output %s, want that the build is repaired", out.String())
+	}
 	if !first.ended() {
 		t.Error("the old version still runs beside the new one")
 	}
@@ -113,6 +120,15 @@ func TestFailedBuildKeepsTheOldAPI(t *testing.T) {
 	api.rebuild(t.Context(), nil)
 	if api.process != second {
 		t.Error("the app was restarted although nothing in it changed")
+	}
+
+	write(t, root, "cmd/app/main_test.go", "package main\n\nfunc {\n")
+	write(t, root, "cmd/app/more.go", "package main\n\nfunc {\n")
+	api.rebuild(t.Context(), nil)
+	os.Remove("cmd/app/more.go")
+	api.rebuild(t.Context(), nil)
+	if api.process != second || strings.Count(out.String(), "repaired") != 2 {
+		t.Errorf("output %s, want that undoing a change repairs it too", out.String())
 	}
 }
 
@@ -145,7 +161,7 @@ func TestWebPort(t *testing.T) {
 func TestLabelledLinesStayWhole(t *testing.T) {
 	var out strings.Builder
 	c := &console{w: &out}
-	api, web := c.labelled("api"), c.labelled("web")
+	api, web := c.labelled("api", false), c.labelled("web", false)
 	api.Write([]byte("one\ntw"))
 	web.Write([]byte("three\n"))
 	api.Write([]byte("o\nlast"))
@@ -180,7 +196,7 @@ func TestLastWordsOfTheAPIAreShown(t *testing.T) {
 			script += "; while :; do sleep 0.05; done"
 		}
 		out := &testkit.Buffer{}
-		label := (&console{w: out}).labelled("api")
+		label := (&console{w: out}).labelled("api", false)
 		p, err := start(label, "sh", "-c", script)
 		if err != nil {
 			t.Fatal(err)
@@ -194,5 +210,49 @@ func TestLastWordsOfTheAPIAreShown(t *testing.T) {
 		if !strings.Contains(out.String(), "api │ last words\n") {
 			t.Errorf("%s: output = %q, want the unfinished line", name, out.String())
 		}
+	}
+}
+
+// The whole command, with stand-ins for the app and the web server.
+func TestDev(t *testing.T) {
+	url, _ := noted(t, fstest.MapFS{"00001_a.sql": file("CREATE TABLE a ();")})
+	setEnv(t, "DATABASE_URL", url)
+	t.Setenv("PORT", freePort(t))
+	t.Setenv("WEB_PORT", freePort(t))
+	root := t.TempDir()
+	write(t, root, "go.mod", "module x\n\ngo 1.27\n")
+	write(t, root, "cmd/app/main.go", strings.Replace(fakeApp, "VERSION", "one", 1))
+	write(t, root, "db/migrations/00001_a.sql", "CREATE TABLE a ();")
+	program(t, filepath.Join(root, "web/node_modules/.bin"), "vite", "sleep 60")
+	// The migration is edited while the first build runs.
+	real, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	program(t, bin, "go", `[ -e changed ] || { touch changed; echo 'CREATE TABLE a (x int, y int);' > db/migrations/00001_a.sql; }
+exec "`+real+`" "$@"`)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Chdir(root)
+
+	unlock, _ := lockProject(syscall.LOCK_EX)
+	if code, _, stderr := runIn(t, root, "dev"); code != 1 || !strings.Contains(stderr, "null db reset is running") {
+		t.Errorf("dev during a reset = %d, %q; want a refusal", code, stderr)
+	}
+	unlock()
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var out testkit.Buffer
+	ended := make(chan int)
+	go func() { ended <- run(ctx, []string{"dev"}, nil, &out, &out) }()
+	eventually(t, "the app", func() bool { return strings.Contains(out.String(), "serving one") })
+	if _, free := lockProject(syscall.LOCK_EX); free {
+		t.Error("a reset would not see that null dev runs")
+	}
+	stop()
+	<-ended
+	if said := out.String(); strings.Count(said, "00001_a.sql changed after it was applied") != 1 || strings.Count(said, "built in") != 1 {
+		t.Errorf("output = %s, want one warning, from the second build", said)
 	}
 }

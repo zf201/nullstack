@@ -15,10 +15,11 @@ All generated files are committed. Never edit them.
 In `internal/modules/customers/customers.go`:
 
 ```go
-// NewCustomer is what it takes to create a customer.
+// NewCustomer is what it takes to create a customer, who is then a lead.
 type NewCustomer struct {
 	Name  string `json:"name" minLength:"1" maxLength:"200"`
 	Email string `json:"email" format:"email" maxLength:"254"`
+	Notes string `json:"notes,omitempty" maxLength:"2000"`
 }
 ```
 
@@ -45,6 +46,7 @@ After `null gen`, the web app has the same type:
 export type NewCustomer = {
     email: string;
     name: string;
+    notes?: string;
 };
 ```
 
@@ -69,7 +71,7 @@ fix: null gen
 
 ## Add an operation
 
-1. Add the input and output types to `http.go`. Fields tagged `path` or `query` come from the address, and `Body` is the JSON.
+1. Add the input and output types to `http.go`. Fields tagged `path` or `query` come from the address, and `Body` is the JSON. For an ID in the path there is `httpx.ByID`, and for an answer without content `httpx.NoContent`.
 2. Register the operation with `httpx.Register`. Say who may call it: `httpx.SignedIn()` or `httpx.Public()`. Without that, the app does not start.
 3. Call the service. Return its error as it is.
 4. Run `null gen`, then `null routes` to see the result.
@@ -81,10 +83,48 @@ How Go types look in TypeScript:
 | `string`, `uuid.UUID`, `time.Time` | `string` |
 | `int`, `float64` | `number` |
 | a field with `omitempty` | an optional field: `phone?: string` |
+| your own string type with `enum:"lead,active"` | `"lead" \| "active"` |
 | `[]Customer` with `nullable:"false"` | `Array<Customer>` |
 | `[]Customer` without it | `Array<Customer> \| null` |
 
+A calendar day is a `string` with the tag `format:"date"`, such as `2027-01-31`. In the service, `day.Parse` turns it into the `time.Time` that a column of the type `date` takes.
+
+A day that may be missing is a `*string` with the same tag, and without `omitempty`. In TypeScript it is `string | null`, and a request must say one of the two. Its column allows `NULL`, and is a `*time.Time` in Go:
+
+```go
+paidOn, err := day.ParseOptional("paidOn", in.PaidOn) // from the request to the table
+invoice.PaidOn = day.FormatOptional(row.PaidOn)       // from the table to the answer
+```
+
+## Add a value to a choice
+
+A customer's status has three values. For a fourth, `lost`, change three places:
+
+1. In `customers.go`, add the constant `StatusLost`, and `lost` to each `enum` tag.
+2. In a new migration, replace the rule of the table. Postgres named it after the table and the column:
+
+```sql
+-- +goose Up
+ALTER TABLE customers
+    DROP CONSTRAINT customers_status_check,
+    ADD CONSTRAINT customers_status_check CHECK (status IN ('lead', 'active', 'former', 'lost'));
+```
+
+3. Run `null gen`.
+
+If you forget the migration, `TestEveryStatusCanBeSaved` fails.
+
 All modules share one set of type names, so call a type `CustomerPage`, not `Page`.
+
+## Change and delete
+
+`PUT /api/customers/{id}` replaces everything that can be changed. Every field of `CustomerEdit` is required. If one could be left out, a browser tab from before your last deploy, which does not know a new field, would erase it.
+
+Two people who edit the same customer could also undo each other's work. To prevent that, each customer has a `version`, which grows with each change. An edit sends back the version that the user saw. If the customer has changed since, the answer is 409 with the code `customer_changed`, and nothing is saved.
+
+This takes a column, a field, and a condition in `UpdateCustomer`. Leave them out where it does no harm that the last change wins.
+
+`DELETE /api/customers/{id}` answers 204, without content. It does not look at the version, so it also deletes a customer that somebody has just changed. If data of another module still belongs to the customer, the answer is 409 with the code `customer_in_use`.
 
 ## Errors
 
@@ -111,4 +151,4 @@ In a service, return one of these from `internal/platform/apperr`:
 | `apperr.Invalid("name", "must not be blank")` | 422, `invalid`, with the field |
 | any other error | 500, `internal`; the reason is only [in the log](logs.md) |
 
-In the web app, `messageFor(error)` and `fieldErrors(error)` from `web/src/lib/problem.ts` turn a `Problem` into text for the user.
+In the web app, `messageFor(error)` and `fieldErrors(error)` from `web/src/lib/problem.ts` turn a `Problem` into text for the user. [Forms](frontend.md#make-a-form) and lists do that by themselves.

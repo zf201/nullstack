@@ -20,17 +20,22 @@ import (
 // golangciLint runs the linter of tools/go.mod on the Go code.
 const golangciLint = "go tool -modfile=tools/go.mod golangci-lint run"
 
+const firstTime = "the first time builds the tools, which takes minutes"
+
 // checkSteps are the checks of the code. A new one is one more line. Those with
-// Dir web are skipped by --fast when nothing there changed.
+// Dir web are skipped by --fast when nothing there changed. Those that need no
+// build use the time until it ends.
 func checkSteps(goPackages []string) []Step {
 	return []Step{
-		{Name: "go test", Cmd: append([]string{"go", "test"}, goPackages...)},
-		{Name: "go vet", Cmd: []string{"go", "vet", "./..."}},
-		{Name: "go lint", Cmd: strings.Fields(golangciLint), Fix: "do what each message above says; only some are repaired by: " + golangciLint + " --fix"},
+		{Name: goBuild, Cmd: []string{"go", "build", "./..."}, Fix: "correct what is said above; if only something from a queries.sql is missing: null gen"},
 		{Name: "gofmt", Run: gofmt},
 		{Name: "web types", Dir: "web", Cmd: []string{"node_modules/.bin/tsc", "--noEmit"}},
+		{Name: "go vet", NeedsBuild: true, Cmd: []string{"go", "vet", "./..."}},
+		generatedStep(compareGenerated),
+		{Name: "go test", NeedsBuild: true, Cmd: append([]string{"go", "test"}, goPackages...)},
+		{Name: "go lint", NeedsBuild: true, Cmd: strings.Fields(golangciLint), Fix: "do what each message above says; only some are repaired by: " + golangciLint + " --fix", Slow: firstTime},
 		{Name: "web tests", Dir: "web", Cmd: []string{"node_modules/.bin/vitest", "run"}},
-		{Name: "web lint", Dir: "web", Cmd: []string{"node_modules/.bin/eslint", "--max-warnings=0", "."}, Fix: "npm run lint --prefix web -- --fix"},
+		{Name: "web lint", Dir: "web", Cmd: []string{"node_modules/.bin/eslint", "--max-warnings=0", "."}, Fix: "do what each message above says; only some are repaired by: npm run lint --prefix web -- --fix"},
 		{Name: "web format", Dir: "web", Cmd: []string{"node_modules/.bin/prettier", "--check", "."}, Fix: "npm run format --prefix web"},
 		{Name: "web build", Dir: "web", Run: webBuild},
 	}
@@ -51,6 +56,7 @@ func check(ctx context.Context, t *tool, args []string) error {
 		if affected, err = findChanges(ctx); err != nil {
 			return err
 		}
+		fmt.Fprintln(t.out, affected.since)
 		scope = affected.String()
 	}
 	if err := prerequisites(ctx, len(affected.packages) > 0); err != nil {
@@ -58,27 +64,29 @@ func check(ctx context.Context, t *tool, args []string) error {
 	}
 
 	begin := time.Now()
-	// First, because old generated files often explain the failures that follow.
-	total, failed := 1, RunSteps(ctx, t.out, []Step{generatedStep(compareGenerated)})
-
 	steps := stepsFor(affected)
 	age, err := packageAgeStep(ctx)
 	if err != nil {
 		return err
 	}
 	steps = append(steps, age...)
-	total += len(steps)
-	failed += RunSteps(ctx, t.out, steps)
+	total := len(steps)
+	failed, skipped := RunSteps(ctx, t.out, steps)
+
+	warnEditedLocally(ctx, t.out)
 
 	took := time.Since(begin).Seconds()
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case failed > 0:
+		if skipped > 0 {
+			scope = fmt.Sprintf(", %d did not run", skipped) + scope
+		}
 		fmt.Fprintf(t.out, "\n%s in %.1f s%s\n", paint(t.out, red, fmt.Sprintf("%d of %d checks failed", failed, total)), took, scope)
 		return errReported
 	}
-	fmt.Fprintf(t.out, "%s in %.1f s%s\n", paint(t.out, green, fmt.Sprintf("%d checks passed", total)), took, scope)
+	fmt.Fprintf(t.out, "\n%s in %.1f s%s\n", paint(t.out, green, fmt.Sprintf("%d checks passed", total)), took, scope)
 	return nil
 }
 

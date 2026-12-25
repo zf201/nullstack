@@ -68,8 +68,8 @@ func explainLock(err error) error {
 	return err
 }
 
-// Pending returns the names of the migrations that Migrate would apply. In a
-// database without it, it creates goose's table goose_db_version.
+// Pending returns the names of the migrations that Migrate would apply. It changes
+// nothing.
 func Pending(ctx context.Context, url string) ([]string, error) {
 	pool, err := Open(ctx, url)
 	if err != nil {
@@ -93,11 +93,23 @@ func PendingApp(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Status would create goose's table in a database that has none.
+	var migrated bool
+	const exists = "SELECT EXISTS (SELECT FROM pg_tables WHERE schemaname = current_schema() AND tablename = 'goose_db_version')"
+	if err := pool.QueryRow(ctx, exists).Scan(&migrated); err != nil {
+		return nil, err
+	}
+	var pending []string
+	if !migrated {
+		for _, s := range provider.ListSources() {
+			pending = append(pending, path.Base(s.Path))
+		}
+		return pending, nil
+	}
 	statuses, err := provider.Status(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var pending []string
 	for _, s := range statuses {
 		if s.State == goose.StatePending {
 			pending = append(pending, path.Base(s.Source.Path))

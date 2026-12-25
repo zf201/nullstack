@@ -39,56 +39,106 @@ func repository(t *testing.T, sub string) (project string) {
 }
 
 func TestFastRunsWhatAChangeCanBreak(t *testing.T) {
-	project := repository(t, "app")
-	got, err := findChanges(t.Context())
+	repository(t, "app")
+	packages, err := listPackages(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(got.packages, []string{"./..."}) || !got.web {
-		t.Errorf("before the first commit = %+v, want everything", got)
-	}
-	git(t, project, "add", "-A")
-	git(t, project, "commit", "-q", "-m", "one")
+	// The boundary test reads packages without importing them, so no import shows
+	// that a change concerns it.
+	boundary := goPackage{ImportPath: "x/internal/platform"}
+	boundary.Module.Path = "x"
+	withBoundary := append(slices.Clone(packages), boundary)
 
 	for _, c := range []struct {
-		name, file, content string
-		packages            string
-		web                 bool
+		name, file string
+		listed     []goPackage
+		packages   string
+		web        bool
 	}{
-		{"nothing", "", "", "", false},
-		{"a package, its importers and those whose tests import them", "base/base.go", "package base\n\nvar X int\n", "x/base x/middle x/tested x/top", false},
-		{"a new file", "top/new.go", "package top\n", "x/top", false},
-		{"only a test", "tested/tested_test.go", "package tested\n", "x/tested x/above", false},
-		{"a file beside the code", "files/sql", "select 1", "x/files", false},
-		{"test data", "middle/testdata/x y.txt", "", "x/middle x/tested x/top", false},
-		{"text as test data", "middle/testdata/x.md", "", "x/middle x/tested x/top", false},
-		{"a file of no package", "sqlc.yaml", "version: 2", "./...", false},
-		{"the module", "go.mod", "module x\n\ngo 1.27.5\n", "./...", false},
-		{"web", "web/app.ts", "x", "", true},
-		{"the API", "api/openapi.json", "{}", "./...", true},
-		{"only text", "README.md", "x", "", false},
-		{"outside the project", "../outside.go", "package outside\n\nvar X int\n", "", false},
+		{"a package, its importers and those whose tests import them", "base/base.go", packages, "x/base x/middle x/tested x/top", false},
+		{"only a test", "tested/tested_test.go", packages, "x/above x/tested", false},
+		{"a file beside the code", "files/sql", packages, "x/files", false},
+		{"test data", "middle/testdata/x y.txt", packages, "x/middle x/tested x/top", false},
+		{"text as test data", "middle/testdata/x.md", packages, "x/middle x/tested x/top", false},
+		{"a file of no package", "sqlc.yaml", packages, "./...", false},
+		{"the module", "go.mod", packages, "./...", false},
+		{"a removed package", "gone/gone.go", packages, "./...", false},
+		{"web", "web/app.ts", packages, "", true},
+		{"the API", "api/openapi.json", packages, "./...", true},
+		{"only text", "README.md", packages, "", false},
+		{"Go code beside a boundary test", "above/above.go", withBoundary, "x/above x/internal/platform", false},
+		{"test data beside a boundary test", "middle/testdata/x.txt", withBoundary, "x/middle x/tested x/top", false},
+		{"web beside a boundary test", "web/app.ts", withBoundary, "", true},
 	} {
-		if c.file != "" {
-			write(t, project, c.file, c.content)
+		got := changesOf([]string{c.file}, c.listed)
+		slices.Sort(got.packages)
+		if strings.Join(got.packages, " ") != c.packages || got.web != c.web {
+			t.Errorf("%s: changes = %+v, want %q and web %t", c.name, got, c.packages, c.web)
 		}
+	}
+}
+
+// A clean tree with commits must not pass without a test.
+func TestFastComparesWithTheMainBranch(t *testing.T) {
+	project := repository(t, "app")
+	commit := func(name, content string) {
+		t.Helper()
+		write(t, project, name, content)
+		git(t, project, "add", "-A")
+		git(t, project, "commit", "-q", "-m", name)
+	}
+	want := func(state, packages, since string) {
+		t.Helper()
 		got, err := findChanges(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 		slices.Sort(got.packages)
-		want := strings.Fields(c.packages)
-		slices.Sort(want)
-		if !slices.Equal(got.packages, want) || got.web != c.web {
-			t.Errorf("%s: changes = %+v, want %q and web %t", c.name, got, want, c.web)
+		if strings.Join(got.packages, " ") != packages || !strings.Contains(got.since, since) {
+			t.Errorf("%s: %q, compared with %q; want %q and %q", state, got.packages, got.since, packages, since)
 		}
-		git(t, project, "stash", "-q", "-u")
 	}
+	const all = "./..."
+	want("no commit", all, "git cannot tell")
+	commit("one.md", "")
+	want("a clean main branch without a server", all, "no other branch")
+	write(t, project, "top/top.go", "package top\n")
+	want("a change on it", all, "no other branch")
+	git(t, project, "checkout", "-q", "top/top.go")
 
-	git(t, project, "rm", "-q", "-r", "above")
-	if got, err := findChanges(t.Context()); err != nil || !slices.Equal(got.packages, []string{"./..."}) {
-		t.Errorf("a removed package = %+v, %v; want everything", got, err)
-	}
+	git(t, project, "checkout", "-q", "-b", "feature")
+	want("a new branch", all, "nothing changed since")
+	commit("files/files.go", "package files\n")
+	commit("two.md", "")
+	want("a clean branch with commits", "x/files", "shared with main")
+	write(t, project, "top/new.go", "package top\n")
+	write(t, project, "above/staged.go", "package above\n")
+	git(t, project, "add", "above")
+	write(t, project, "../outside.go", "package outside\n\nvar X int\n")
+	want("commits, a staged and a new file", "x/above x/files x/top", "shared with main")
+	git(t, project, "stash", "-q", "-u")
+
+	// What others did on the main branch meanwhile is not a change of this one.
+	git(t, project, "checkout", "-q", "main")
+	commit("tested/tested.go", "package tested\n\nvar X int\n")
+	git(t, project, "update-ref", "refs/remotes/origin/main", "main~1")
+	want("a main branch that is not pushed", "x/above x/tested", "shared with origin/main")
+	git(t, project, "update-ref", "refs/remotes/origin/main", "main")
+	want("a main branch that is pushed", all, "nothing changed since")
+	git(t, project, "checkout", "-q", "feature")
+	want("a main branch that went on", "x/files", "shared with origin/main")
+
+	// A branch of another one. A file that moved counts in both places.
+	git(t, project, "checkout", "-q", "-b", "part")
+	git(t, project, "branch", "-q", "--set-upstream-to", "feature")
+	git(t, project, "mv", "tested/tested.go", "top/tested.go")
+	want("a branch with an upstream", "x/above x/tested x/top", "shared with feature")
+	git(t, project, "update-ref", "refs/remotes/origin/mine", "part")
+	git(t, project, "config", "remote.origin.url", ".")
+	git(t, project, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	git(t, project, "branch", "-q", "--set-upstream-to", "origin/mine")
+	want("a branch that is pushed under another name", "x/above x/files x/tested x/top", "shared with origin/main")
 }
 
 func TestFastWithoutGitRunsEverything(t *testing.T) {
@@ -114,38 +164,18 @@ func TestMainBranchLockfile(t *testing.T) {
 	if base := mainLockfile(t.Context()); string(base) != "one" {
 		t.Errorf("lockfile of the main branch = %q, want the one before the change", base)
 	}
-	git(t, project, "branch", "-m", "main", "trunk")
+	git(t, project, "branch", "-m", "main", "master")
+	if base := mainLockfile(t.Context()); string(base) != "one" {
+		t.Errorf("lockfile of master = %q, want the one before the change", base)
+	}
+	git(t, project, "update-ref", "refs/remotes/origin/main", "master")
+	git(t, project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	if got := mainBranch(t.Context()); got != "origin/main" {
+		t.Errorf("main branch = %q, want the one of the server, by the name that people know", got)
+	}
+	git(t, project, "update-ref", "-d", "refs/remotes/origin/main")
+	git(t, project, "branch", "-m", "master", "trunk")
 	if base := mainLockfile(t.Context()); base != nil {
 		t.Errorf("without a main branch = %q, want none", base)
-	}
-}
-
-// The boundary test reads packages without importing them, so no import shows
-// that a change concerns it.
-func TestFastRunsTheBoundaryTestAfterAGoChange(t *testing.T) {
-	project := repository(t, "app")
-	write(t, project, "internal/platform/boundaries_test.go", "package platform_test\n")
-	git(t, project, "add", "-A")
-	git(t, project, "commit", "-q", "-m", "one")
-
-	for _, c := range []struct {
-		file, content, packages string
-	}{
-		{"above/above.go", "package above\n", "x/above x/internal/platform"},
-		{"middle/testdata/x.txt", "", "x/middle x/tested x/top"},
-		{"web/app.ts", "x", ""},
-	} {
-		write(t, project, c.file, c.content)
-		got, err := findChanges(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		slices.Sort(got.packages)
-		want := strings.Fields(c.packages)
-		slices.Sort(want)
-		if !slices.Equal(got.packages, want) {
-			t.Errorf("%s: packages = %q, want %q", c.file, got.packages, want)
-		}
-		git(t, project, "stash", "-q", "-u")
 	}
 }

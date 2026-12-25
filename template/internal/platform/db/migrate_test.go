@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	neturl "net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -73,6 +74,9 @@ func TestMigrateListsWhatIsPending(t *testing.T) {
 	if want := append(appFiles(t), "river 001"); len(pending) < len(want) || !slices.Equal(pending[:len(want)], want) {
 		t.Fatalf("Pending = %q, want the app's files and then River's migrations", pending)
 	}
+	if tableExists(t, open(t, url), "goose_db_version") {
+		t.Error("Pending made a table, but it must only look")
+	}
 
 	applied, err := db.Migrate(ctx, url, quiet)
 	if err != nil {
@@ -87,6 +91,33 @@ func TestMigrateListsWhatIsPending(t *testing.T) {
 	}
 	if applied, err = db.Migrate(ctx, url, quiet); err != nil || len(applied) != 0 {
 		t.Errorf("second Migrate = %q, %v; want nothing", applied, err)
+	}
+}
+
+// An app in a schema of its own can see the table of another one in public.
+func TestPendingLooksOnlyInItsOwnSchema(t *testing.T) {
+	ctx := context.Background()
+	url := testkit.EmptyDatabase(t)
+	if _, err := db.Migrate(ctx, url, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(t, url).Exec(ctx, "CREATE SCHEMA own"); err != nil {
+		t.Fatal(err)
+	}
+	address, err := neturl.Parse(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := address.Query()
+	query.Set("search_path", "own,public")
+	address.RawQuery = query.Encode()
+	pool := open(t, address.String())
+	pending, err := db.PendingApp(ctx, pool)
+	if err != nil || !slices.Equal(pending, appFiles(t)) {
+		t.Errorf("PendingApp = %q, %v; want every file of the app", pending, err)
+	}
+	if tableExists(t, pool, "own.goose_db_version") {
+		t.Error("PendingApp made a table, but it must only look")
 	}
 }
 

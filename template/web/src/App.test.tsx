@@ -1,62 +1,34 @@
 import { screen, waitFor } from "@testing-library/preact";
-import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { App } from "./App";
+import { appName } from "./lib/app";
 import { renderWithQueries } from "./test/render";
 import { json, serve } from "./test/server";
 
-const ana = { id: "1", name: "Ana", email: "ana@example.com", createdAt: "2026-01-01T02:00:00Z" };
+// Of the pages only what does not depend on which there are: each has tests of its own.
 
-function open(url: string) {
-  history.replaceState(null, "", url);
+test("shows the next steps at / during development", async () => {
+  history.replaceState(null, "", "/");
   renderWithQueries(<App />);
-}
+  await screen.findByRole("heading", { name: `${appName} is running` });
+});
 
-test("leads from / to the customers", async () => {
+test("leads from / to the first page in production, and marks it in the navigation", async () => {
   serve(() => json({ items: [] }));
-  open("/");
-  await screen.findByRole("heading", { name: "Customers" });
-  expect(location.pathname).toBe("/customers");
-  expect(document.title).toBe("Customers");
+  vi.stubEnv("DEV", false);
+  vi.resetModules();
+  const { App: Production } = await import("./App");
+  const first = (await import("./nav")).nav[0];
+  history.replaceState(null, "", "/");
+  renderWithQueries(<Production />);
+  await screen.findByRole("heading", { level: 1, name: first?.label ?? "Page not found" });
+  vi.unstubAllEnvs();
+  expect(location.pathname).toBe(first?.href ?? "/");
+  if (first) await waitFor(() => expect(document.querySelector("nav [aria-current=page]")?.getAttribute("href")).toBe(first.href));
 });
 
 test("says that a page does not exist", async () => {
-  open("/nope");
+  history.replaceState(null, "", "/nope");
+  renderWithQueries(<App />);
   await screen.findByRole("heading", { name: "Page not found" });
-  expect(screen.getByRole("link").getAttribute("href")).toBe("/customers");
-  expect(document.title).toBe("Page not found");
-});
-
-test("keeps the search in the address", async () => {
-  const requests = serve(() => json({ items: [] }));
-  open("/customers?search=a%26b");
-  const input = await screen.findByLabelText<HTMLInputElement>("Search");
-  expect(input.value).toBe("a&b");
-  await screen.findByText("No customers match “a&b”.");
-
-  const entries = history.length;
-  await userEvent.clear(input);
-  await userEvent.type(input, "é+c");
-  await screen.findByText("No customers match “é+c”.");
-  expect(new URLSearchParams(location.search).get("search")).toBe("é+c");
-  expect(new URL(requests.at(-1)?.url ?? "").searchParams.get("search")).toBe("é+c");
-  expect(history.length).toBe(entries); // Back leaves the page, not one letter
-
-  await userEvent.clear(input);
-  await waitFor(() => expect(location.search).toBe(""));
-});
-
-test("lists a customer that was just added", async () => {
-  const saved: unknown[] = [];
-  serve((request) => {
-    if (request.method === "GET") return json({ items: saved });
-    saved.push(ana);
-    return json(ana, 201);
-  });
-  open("/customers");
-  await screen.findByText("No customers yet.");
-  await userEvent.type(screen.getByLabelText("Name"), "Ana");
-  await userEvent.type(screen.getByLabelText("Email"), "ana@example.com");
-  await userEvent.click(screen.getByRole("button", { name: "Add customer" }));
-  expect((await screen.findByRole("listitem")).textContent).toContain("Ana");
 });

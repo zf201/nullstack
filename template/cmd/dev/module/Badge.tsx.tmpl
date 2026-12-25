@@ -1,0 +1,16 @@
+import type { [[.Module.Type]] } from "../../api";
+import { Badge, type Tone } from "../../ui/Badge";
+import type { Option } from "../../ui/Select";
+[[with .Field]]
+export const [[.JSON]]Options: readonly Option<[[$.Module.Type]]["[[.JSON]]"]>[] = [
+[[- range .Choices]]
+  { value: "[[.Value]]", label: "[[.Label]]" },
+[[- end]]
+];
+
+const tones: Record<[[$.Module.Type]]["[[.JSON]]"], Tone> = { [[range $i, $c := .Choices]][[if $i]], [[end]][[$c.Value]]: "[[$c.Tone]]"[[end]] };
+
+export function [[.Go]]Badge({ [[.JSON]] }: { [[.JSON]]: [[$.Module.Type]]["[[.JSON]]"] }) {
+  return <Badge tone={tones[ [[.JSON]] ]}>{[[.JSON]]Options.find(({ value }) => value === [[.JSON]])?.label ?? [[.JSON]]}</Badge>;
+}
+[[end -]]

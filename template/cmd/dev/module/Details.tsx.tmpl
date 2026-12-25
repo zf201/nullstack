@@ -1,0 +1,72 @@
+import { useQuery } from "@tanstack/preact-query";
+import { useLocation } from "preact-iso";
+import { useState } from "preact/hooks";
+import type { [[.Type]] } from "../../api";
+import { get[[.Type]]Options } from "../../api/@tanstack/preact-query.gen";
+import { DetailPage } from "../../layouts/DetailPage";
+[[- if .Uses "money"]]
+import { formatMoney } from "../../lib/money";
+[[- end]]
+import { Button } from "../../ui/Button";
+import { Details } from "../../ui/Details";
+[[- if .Uses "email"]]
+import { Link } from "../../ui/Link";
+[[- end]]
+import { Time } from "../../ui/Time";
+import { [[.Type]]Form } from "./[[.Type]]Form";
+[[- range .ChoiceFields]]
+import { [[.Go]]Badge } from "./[[.Go]]Badge";
+[[- end]]
+import { useDelete[[.Type]] } from "./useDelete[[.Type]]";
+
+export function [[.Type]]Details({ id }: { id: string }) {
+  const { route } = useLocation();
+  const query = useQuery(get[[.Type]]Options({ path: { id } }));
+  const [edited, setEdited] = useState<[[.Type]]>();
+  const { remove, isDeleting } = useDelete[[.Type]]();
+
+  return (
+    <>
+      <DetailPage
+        back={{ href: "/[[.Path]]", label: "[[.Title]]" }}
+        query={query}
+        title={([[.Var]]) => [[.Var]].[[.Label.JSON]]}
+[[- with .Note]]
+        note={([[$.Var]]) => [[.Show $.Var]]}
+[[- end]]
+        actions={([[.Var]]) => (
+          <>
+            <Button icon="trash-2" busy={isDeleting} onClick={() => remove([[.Removed]], () => route("/[[.Path]]"))}>
+              Delete…
+            </Button>
+            <Button icon="pencil" onClick={() => setEdited([[.Var]])}>
+              Edit
+            </Button>
+          </>
+        )}
+      >
+        {([[.Var]]) => (
+          <Details
+            items={[
+[[- with .Parent]]
+              {
+                label: "[[.Label]]",
+                value: (
+                  <a href={`/[[.Path]]/${[[$.Var]].[[.JSON]]}`} class="underline decoration-line-strong underline-offset-2 hover:decoration-current">
+                    {[[$.Var]].[[.NameJSON]]}
+                  </a>
+                ),
+              },
+[[- end]]
+[[- range .Details]]
+              { label: "[[.Label]]", value: [[.Show $.Var]] },
+[[- end]]
+              { label: "Added", value: <Time value={[[.Var]].createdAt} /> },
+            ]}
+          />
+        )}
+      </DetailPage>
+      {edited && <[[.Type]]Form [[.Var]]={edited} onClose={() => setEdited(undefined)} />}
+    </>
+  );
+}

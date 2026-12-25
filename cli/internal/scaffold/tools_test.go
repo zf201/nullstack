@@ -3,6 +3,7 @@ package scaffold
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -20,6 +21,21 @@ func TestInRange(t *testing.T) {
 	}
 	if !inRange("v1.0.0", "~2.0") {
 		t.Error("a range of an unknown form must not lead to a complaint")
+	}
+}
+
+// Projects cannot import this module, but null doctor judges versions as null new
+// does.
+func TestProjectsJudgeVersionsTheSame(t *testing.T) {
+	code := func(file, declaration string) string {
+		_, code, found := strings.Cut(read(t, file), declaration)
+		if !found {
+			t.Fatalf("%s has no %q", file, declaration)
+		}
+		return code
+	}
+	if code("versions.go", "\npackage scaffold\n") != code(templateFolder+"/cmd/dev/versions.go", "package main\n") {
+		t.Error("versions.go and template/cmd/dev/versions.go differ: copy the change to the other one")
 	}
 }
 

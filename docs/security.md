@@ -16,7 +16,7 @@ So an app in production starts and shows its pages, but every operation that nee
 
 **There are no roles.** Once there is sign-in, anyone who can sign in sees and changes everything, until your project adds permissions. The service is the place to check them. It does not know the user by itself: `http.go` reads it with `httpx.CurrentUser(ctx)` and passes it on.
 
-**Also missing:** limits on how often someone may call the API, a record of who changed what, and a CI workflow in new projects. Run `null check` in your own CI.
+**Also missing:** limits on how often someone may call the API, and a record of who changed what.
 
 ## What is protected
 
@@ -41,6 +41,19 @@ Attacks through npm usually sit in a release of the last few days, and are found
 `null check` looks up the age in the npm registry when `web/package-lock.json` is not the one of the main branch, and always in CI. If a package is too young, it fails and names an older version. Without a network it only warns; in CI it fails.
 
 Go has no such check. Go does compare every module with a public list of checksums, and runs no code of a module when it is downloaded.
+
+## Checks on GitHub
+
+A new project has a workflow, `.github/workflows/ci.yml`. On GitHub it runs for every pull request and every push to `main` or `master`:
+
+- `null check` on a Postgres of its own. So generated files that are out of date and packages that are too young fail there too.
+- `govulncheck`, which looks for known vulnerabilities in the Go code and its modules.
+
+It needs no secrets, may only read the repository, and its actions are pinned to exact commits. GitHub reads it only in the main folder of a repository, so move it there if your project is in a folder of a larger one, and set the folder in which its commands run.
+
+It stops nobody from merging. For that, make both jobs required in the settings of your repository.
+
+Pinned actions do not update themselves. Dependabot can propose newer ones: add `.github/dependabot.yml` with the ecosystem `github-actions`, and read what changed before you merge.
 
 ## Secrets
 

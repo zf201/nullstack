@@ -10,7 +10,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,12 +29,12 @@ const (
 		settings.DatabaseCloseTimeout + time.Second
 )
 
-func dev(ctx context.Context, t *tool, _ []string) error {
+func dev(ctx context.Context, t *tool, args []string) error {
 	getenv, err := environment(t.out)
 	if err != nil {
 		return err
 	}
-	cfg, _, err := localDatabase(t.out)
+	cfg, local, err := localDatabase(t.out)
 	if err != nil {
 		return err
 	}
@@ -42,26 +45,49 @@ func dev(ctx context.Context, t *tool, _ []string) error {
 	if err := errors.Join(nodeModules(), portFree("PORT", cfg.Port), portFree("WEB_PORT", web)); err != nil {
 		return err
 	}
-	if err := startDatabase(ctx, t.out, cfg.DatabaseURL); err != nil {
+	unlock, free := lockProject(syscall.LOCK_SH)
+	if !free {
+		return errors.New("null db reset is running in this project, start null dev when it has ended")
+	}
+	defer unlock()
+	out, ok := t.out.(*console)
+	if !ok {
+		out = &console{w: t.out}
+	}
+	fmt.Fprintf(out, "%s %s\n\n", paint(out, bold, pageTitle()), paint(out, faint, "· "+cfg.Env))
+	begin := time.Now()
+	if err := startDatabase(ctx, out, cfg.DatabaseURL); err != nil {
 		return err
 	}
+	finished(out, "Database", local.Name+" on "+local.Host+":"+local.Port, begin).write(out)
 	bin, err := os.MkdirTemp("", "dev-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(bin)
 
-	out, ok := t.out.(*console)
-	if !ok {
-		out = &console{w: t.out}
-	}
-	apiOut, webOut := out.labelled("api"), out.labelled("web")
+	pretty := out.person && !slices.Contains(args, "--raw")
+	apiOut, webOut := out.labelled("api", pretty), out.labelled("web", pretty)
 	now := make(chan struct{}) // closed by a second Ctrl+C
 
 	api := &apiServer{out: apiOut, bin: bin, grace: stopGrace}
+	if cfg.Env != "production" {
+		api.database = cfg.DatabaseURL
+	}
+	if cfg.Env == "development" {
+		if api.samples, err = isNew(ctx, cfg.DatabaseURL); err != nil {
+			return err
+		}
+	}
+	defer func() {
+		if api.samples && isFile(seedFile) {
+			finding{warn, "Sample data", "not added, because null dev stopped before", "null db seed"}.write(out)
+		}
+	}()
 	built := scan(".")
 	api.rebuild(ctx, now)
 	defer api.stop(now)
+	begin = time.Now()
 	vite, err := startIn("web", webOut, "node_modules/.bin/vite", "--clearScreen", "false")
 	if err != nil {
 		return err
@@ -70,7 +96,18 @@ func dev(ctx context.Context, t *tool, _ []string) error {
 		vite.stop(5*time.Second, now)
 		webOut.flush()
 	}()
-	go announce(ctx, out, web)
+	go func() {
+		if !answers(ctx, web) {
+			return
+		}
+		finished(out, "Web", "ready", begin).write(out)
+		mail := "is printed here"
+		if cfg.SMTPURL != "" {
+			mail = "goes to the server of SMTP_URL"
+		}
+		fmt.Fprintf(out, "\n%s %s\n", paint(out, green, "➜ Open"), paint(out, bold+cyan, fmt.Sprintf("  http://127.0.0.1:%d", web)))
+		fmt.Fprintf(out, "  API    http://127.0.0.1:%d\n  Mail   %s\n  Stop   Ctrl+C; the database keeps running\n\n", cfg.Port, mail)
+	}()
 	go func() {
 		<-ctx.Done()
 		closeAtSecondSignal(now)
@@ -110,17 +147,16 @@ func closeAtSecondSignal(now chan<- struct{}) {
 	close(now)
 }
 
-// announce prints the address once the web server answers.
-func announce(ctx context.Context, out *console, port int) {
-	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+// answers waits until a program listens on the port.
+func answers(ctx context.Context, port int) bool {
 	for ctx.Err() == nil {
-		if conn, err := net.Dial("tcp", address); err == nil {
+		if conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
 			conn.Close()
-			fmt.Fprintf(out, "\n  %s\n\n", paint(out, bold, "open http://"+address))
-			return
+			return true
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	return false
 }
 
 // webPort reads WEB_PORT as web/vite.config.ts does.
@@ -137,10 +173,15 @@ func webPort(getenv func(string) string) (int, error) {
 }
 
 func portFree(setting string, port int) error {
-	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	err := tryPort(port)
 	if errors.Is(err, syscall.EADDRINUSE) {
-		return fmt.Errorf("port %d is taken: stop the program that uses it, or change %s in .env", port, setting)
+		return fmt.Errorf("port %d is taken\nStop the program that uses it, or change %s in .env.", port, setting) //nolint:revive,staticcheck // two sentences for people
 	}
+	return err
+}
+
+func tryPort(port int) error {
+	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		return err
 	}
@@ -152,10 +193,14 @@ type apiServer struct {
 	out   io.Writer
 	bin   string // folder for the builds
 	grace time.Duration
+	// database is where edited migrations are looked for; none if empty.
+	database string
+	samples  bool // the database is new, and gets the sample data after its migrations
 
 	builds  int
 	binary  string   // the build that runs
 	process *process // nil if none runs
+	broken  bool     // the last build failed
 }
 
 // rebuild replaces the running app if it can be built and migrated, and leaves it
@@ -164,16 +209,43 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 	begin := time.Now()
 	a.builds++
 	binary := filepath.Join(a.bin, "app"+strconv.Itoa(a.builds))
+	files, _ := readMigrations(os.DirFS("db/migrations"))
+	done := during(a.console(), "building the API")
 	// Without the state of git, a commit is no change of the app.
 	_, err := output(ctx, "", "go", "build", "-buildvcs=false", "-o", binary, "./cmd/app")
+	done()
+	if after, _ := readMigrations(os.DirFS("db/migrations")); err == nil && !reflect.DeepEqual(after, files) {
+		// Nobody knows which of the two would be applied. The next look at the files
+		// builds again.
+		os.Remove(binary)
+		return
+	}
+	failed := "the build failed"
 	if err == nil {
 		if a.process != nil && sameContent(binary, a.binary) {
 			os.Remove(binary) // only tests changed, or queries without null gen
+			if a.broken {
+				a.say(fine, "repaired, the version that runs is the right one")
+			}
+			a.broken = false
 			return
 		}
+		built := time.Now()
 		var applied []byte
-		if applied, err = output(ctx, "", binary, "migrate"); string(applied) != "nothing to apply\n" {
-			_, _ = a.out.Write(applied)
+		if applied, err = output(ctx, "", binary, "migrate"); err != nil {
+			failed = "a migration failed"
+		} else {
+			a.sayApplied(string(applied), built)
+		}
+		if a.database != "" {
+			warnEdited(ctx, a.console(), a.database, files, true)
+		}
+		if err == nil && a.samples {
+			a.samples = false
+			// The app works without.
+			if seedErr := addSamples(ctx, a.console(), a.database); seedErr != nil {
+				finding{warn, "Sample data", seedErr.Error(), "correct " + seedFile + ", then run null db seed"}.write(a.console())
+			}
 		}
 	}
 	if ctx.Err() != nil {
@@ -184,7 +256,13 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 		if a.process != nil {
 			state = "the old version keeps running"
 		}
-		fmt.Fprintf(a.out, "%v\n%s\n", err, paint(a.console(), red, "failed, "+state))
+		a.broken = true
+		a.say(problem, failed+", "+state)
+		why := err.Error()
+		if end := strings.LastIndexByte(why, '\n'); end > 0 {
+			why = why[:end] // the last line is only the call that failed
+		}
+		fmt.Fprintln(a.out, strings.TrimRight(brief("null dev", why), "\n"))
 		os.Remove(binary)
 		return
 	}
@@ -196,7 +274,45 @@ func (a *apiServer) rebuild(ctx context.Context, now <-chan struct{}) {
 		return
 	}
 	a.binary = binary
-	fmt.Fprintf(a.out, "%s in %.1f s\n", paint(a.console(), green, "built"), time.Since(begin).Seconds())
+	took := fmt.Sprintf("built in %.1f s", time.Since(begin).Seconds())
+	switch {
+	case a.builds == 1:
+		finished(a.console(), "API", "built", begin).write(a.console())
+	case a.broken:
+		a.say(fine, "repaired, "+took)
+	default:
+		a.say(fine, took)
+	}
+	a.broken = false
+}
+
+// say marks a line of null dev among those of the app.
+func (a *apiServer) say(m mark, text string) {
+	style := green
+	if m == problem {
+		style = bold + red
+	}
+	text = paint(a.console(), style, string(m)+" "+text)
+	if l, ok := a.out.(*labelled); ok {
+		l.say(text)
+		return
+	}
+	fmt.Fprintln(a.out, text)
+}
+
+func (a *apiServer) sayApplied(names string, since time.Time) {
+	names = strings.TrimSpace(names)
+	if a.builds > 1 {
+		if names != "nothing to apply" {
+			a.say(fine, "applied "+strings.ReplaceAll(names, "\n", ", "))
+		}
+		return
+	}
+	text := names
+	if queue := strings.Count(names, "river "); queue > 0 {
+		text = fmt.Sprintf("%d of the app, %d of the job queue", strings.Count(names, "\n")+1-queue, queue)
+	}
+	finished(a.console(), "Migrations", strings.ReplaceAll(text, "\n", ", "), since).write(a.console())
 }
 
 // console is what the output goes to in the end, for its colours.
@@ -234,7 +350,7 @@ func (a *apiServer) ended() <-chan struct{} {
 
 func (a *apiServer) reportEnd() {
 	a.flush()
-	fmt.Fprintf(a.out, "%s\n", paint(a.console(), red, fmt.Sprintf("the app stopped (%v), and starts again at the next change", a.process.err)))
+	a.say(problem, fmt.Sprintf("the app stopped (%v), and starts again at the next change", a.process.err))
 	a.stop(nil)
 }
 

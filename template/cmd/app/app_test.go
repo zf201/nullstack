@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -22,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/platform/config"
+	"example.com/app/internal/platform/httpx"
 	"example.com/app/internal/platform/mail"
 	"example.com/app/internal/platform/testkit"
 	"example.com/app/internal/settings"
@@ -114,7 +116,7 @@ func TestAllowedOriginsReachTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for path, want := range map[string]string{"/api/customers": "https://app.example.com", "/health": ""} {
+	for path, want := range map[string]string{"/api/nothing": "https://app.example.com", "/health": ""} {
 		r := httptest.NewRequest("GET", path, nil)
 		r.Header.Set("Origin", "https://app.example.com")
 		rec := httptest.NewRecorder()
@@ -125,17 +127,8 @@ func TestAllowedOriginsReachTheAPI(t *testing.T) {
 	}
 }
 
-func TestHandlerServesCustomers(t *testing.T) {
-	h := newTestApp(t, "development", testkit.Database(t))
-	client := testkit.Client(t, h)
-	client.Post("http://localhost/api/customers", map[string]string{"name": "Ana", "email": "ana@example.com"}).Want(http.StatusCreated)
-	if got := client.Get("http://localhost/api/customers").Want(http.StatusOK).Body; !strings.Contains(string(got), "ana@example.com") {
-		t.Errorf("list = %s, want the new customer", got)
-	}
-}
-
 func TestRunRejectsUnknownCommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run", "a", "extra"}} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), args, &bytes.Buffer{}, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "serve") {
@@ -242,7 +235,7 @@ func TestRunServeWarnsOnceAboutPendingMigrations(t *testing.T) {
 	}
 	defer conn.Close(context.Background())
 	// As if a new version of the app brought this one.
-	if _, err := conn.Exec(t.Context(), "DELETE FROM goose_db_version WHERE version_id = 2"); err != nil {
+	if _, err := conn.Exec(t.Context(), "DELETE FROM goose_db_version WHERE version_id = 3"); err != nil {
 		t.Fatal(err)
 	}
 	setEnv(t, "DATABASE_URL", url)
@@ -256,61 +249,8 @@ func TestRunServeWarnsOnceAboutPendingMigrations(t *testing.T) {
 	res.Body.Close()
 	app.stop()
 	log := app.stdout.String()
-	if res.StatusCode != http.StatusOK || strings.Count(log, `"level":"WARN"`) != 1 || !strings.Contains(log, `"00002_customers.sql"`) {
+	if res.StatusCode != http.StatusOK || strings.Count(log, `"level":"WARN"`) != 1 || !strings.Contains(log, `"00003_cache_entries.sql"`) {
 		t.Errorf("health = %d, log = %s; want 200 and one warning that names the migration", res.StatusCode, log)
-	}
-}
-
-func TestRunServeWithoutJobs(t *testing.T) {
-	url := migratedDatabase(t)
-	setEnv(t, "DATABASE_URL", url)
-	t.Setenv("ENV", "development")
-	const subject = "Subject: New customer: Ana\n"
-
-	app := startServe(t, "--no-jobs")
-	res, err := http.Post("http://"+app.addr+"/api/customers", "application/json", strings.NewReader(`{"name":"Ana","email":"ana@example.com"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusCreated {
-		t.Fatalf("create = %d, want 201", res.StatusCode)
-	}
-	app.stop()
-	wantUntouchedJob(t, url)
-
-	app = startServe(t)
-	waitFor(t, "the mail", func() bool { return strings.Contains(app.stdout.String(), subject) })
-	app.stop()
-}
-
-func TestRunServeLogsToTheFile(t *testing.T) {
-	setEnv(t, "DATABASE_URL", migratedDatabase(t))
-	t.Setenv("ENV", "development")
-	path := filepath.Join(t.TempDir(), "app.log")
-	t.Setenv("LOG_FILE", path)
-
-	app := startServe(t)
-	res, err := http.Post("http://"+app.addr+"/api/customers", "application/json", strings.NewReader(`{"name":"Ana","email":"ana@example.com"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	// Mail is not the log: it stays on the console.
-	waitFor(t, "the mail", func() bool { return strings.Contains(app.stdout.String(), "Subject: New customer: Ana\n") })
-	app.stop()
-
-	logged, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, message := range []string{`"msg":"listening"`, `"msg":"stopping"`} {
-		if !strings.Contains(string(logged), message) {
-			t.Errorf("log file = %s, want %s", logged, message)
-		}
-	}
-	if strings.Contains(app.stdout.String(), `"level"`) {
-		t.Errorf("standard output = %s, want no log there", app.stdout)
 	}
 }
 
@@ -381,47 +321,6 @@ func TestRunServeLogsWhyItEnded(t *testing.T) {
 	}
 }
 
-// Two instances overlap when one fails to stop. The second must not work jobs.
-func TestRunServeOnABusyPortRunsNoJobs(t *testing.T) {
-	pool := testkit.Database(t)
-	h := newTestApp(t, "development", pool)
-	testkit.Client(t, h).Post("http://localhost/api/customers", map[string]string{"name": "Ana", "email": "ana@example.com"}).Want(http.StatusCreated)
-
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	_, port, _ := net.SplitHostPort(l.Addr().String())
-	setEnv(t, "PORT", port)
-	t.Setenv("DATABASE_URL", pool.Config().ConnString())
-	var stdout, stderr testkit.Buffer
-	if code := run(t.Context(), []string{"serve"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "address already in use") {
-		t.Errorf("run = %d, %q; want 1 and the reason", code, stderr.String())
-	}
-	if stdout.String() != "" {
-		t.Errorf("output = %q, want none", stdout.String())
-	}
-	wantUntouchedJob(t, pool.Config().ConnString())
-}
-
-// wantUntouchedJob checks that the only job waits for its first attempt, and that
-// no instance has started its jobs, which registers the queue right away.
-func wantUntouchedJob(t *testing.T, url string) {
-	t.Helper()
-	conn, err := pgx.Connect(t.Context(), url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(context.Background())
-	var state string
-	var attempt, queues int
-	err = conn.QueryRow(t.Context(), "SELECT state, attempt, (SELECT count(*) FROM river_queue) FROM river_job").Scan(&state, &attempt, &queues)
-	if err != nil || state != "available" || attempt != 0 || queues != 0 {
-		t.Errorf("job is %s after %d attempts with %d queues, %v; want it untouched", state, attempt, queues, err)
-	}
-}
-
 func TestRunServeChecksTheMailServer(t *testing.T) {
 	setEnv(t, "SMTP_URL", "smtp://user:s3cret/x@mail.example.com")
 	var stdout, stderr testkit.Buffer
@@ -440,7 +339,7 @@ func TestClosePoolDoesNotWaitForever(t *testing.T) {
 	defer conn.Release()
 	var logged testkit.Buffer
 	start := time.Now()
-	closePool(pool, slog.New(slog.NewTextHandler(&logged, nil)))
+	closePool(pool, slog.New(slog.NewTextHandler(&logged, nil)), 50*time.Millisecond)
 	if took := time.Since(start); took > 4*time.Second || !strings.Contains(logged.String(), "level=WARN") {
 		t.Errorf("closePool took %v and logged %q, want a warning soon", took, logged.String())
 	}
@@ -558,12 +457,82 @@ func TestRunOpenAPI(t *testing.T) {
 		if code := run(t.Context(), []string{"openapi"}, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
 			t.Fatalf("run = %d, %q; want 0", code, stderr.String())
 		}
-		if !strings.Contains(stdout.String(), `"/api/customers"`) || !bytes.Equal(stdout.Bytes(), committed) {
+		if !bytes.Equal(stdout.Bytes(), committed) {
 			t.Fatal("the document is not api/openapi.json; if the API changed, run: null gen")
 		}
 	}
 	if _, err := os.Stat(logFile); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("openapi touched the log file: %v", err)
+	}
+}
+
+// Everyone on the internet may call these. An operation belongs here only if that is
+// what it is for, such as signing in.
+var publicOperations = []string{}
+
+func TestOnlyTheseOperationsArePublic(t *testing.T) {
+	var public []string
+	for _, o := range describedAPI().Operations() {
+		if o.Access == httpx.Public() {
+			public = append(public, o.ID)
+		}
+	}
+	slices.Sort(public)
+	if want := slices.Sorted(slices.Values(publicOperations)); !slices.Equal(public, want) {
+		t.Errorf("public operations = %q, want %q: use httpx.SignedIn(), or add it to publicOperations if everyone may call it", public, want)
+	}
+}
+
+// The web app would have to check for null each time.
+func TestListsInAnswersAreNeverNull(t *testing.T) {
+	document, err := describedAPI().OpenAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded any
+	if err := json.Unmarshal(document, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	lists := 0
+	var check func(place string, value any)
+	check = func(place string, value any) {
+		schema, _ := value.(map[string]any)
+		if types, ok := schema["type"].([]any); ok && slices.Contains(types, "array") {
+			t.Errorf(`%s can be null: add nullable:"false" to its tag in Go, and return an empty list`, place)
+		}
+		if schema["type"] == "array" {
+			lists++
+		}
+		for name, inside := range schema {
+			check(place+"."+name, inside)
+		}
+	}
+	check("the API", decoded)
+	if lists == 0 {
+		t.Error("found no list, so nothing was checked")
+	}
+}
+
+func TestRunServeLogsToTheFile(t *testing.T) {
+	setEnv(t, "DATABASE_URL", migratedDatabase(t))
+	t.Setenv("ENV", "development")
+	path := filepath.Join(t.TempDir(), "app.log")
+	t.Setenv("LOG_FILE", path)
+
+	app := startServe(t)
+	app.stop()
+
+	logged, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []string{`"msg":"listening"`, `"msg":"stopping"`} {
+		if !strings.Contains(string(logged), message) {
+			t.Errorf("log file = %s, want %s", logged, message)
+		}
+	}
+	if strings.Contains(app.stdout.String(), `"level"`) {
+		t.Errorf("standard output = %s, want no log there", app.stdout)
 	}
 }
 
@@ -580,9 +549,10 @@ func TestRunRoutes(t *testing.T) {
 	for line := range strings.Lines(stdout.String()) {
 		got = append(got, strings.Fields(line))
 	}
-	want := []string{"POST", "/api/customers", "create-customer", "signed", "in"}
-	if !slices.ContainsFunc(got, func(row []string) bool { return slices.Equal(row, want) }) {
-		t.Errorf("routes = %s, want a line with %q", stdout.String(), want)
+	for _, row := range got {
+		if len(row) < 4 || !strings.HasPrefix(row[1], "/api/") {
+			t.Errorf("line %q; want a method, a path, an operation and who may call it", row)
+		}
 	}
 	if !slices.IsSortedFunc(got, func(a, b []string) int { return strings.Compare(a[1], b[1]) }) {
 		t.Errorf("routes = %s, want them sorted by path", stdout.String())

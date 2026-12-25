@@ -1,0 +1,30 @@
+import { screen } from "@testing-library/preact";
+import { LocationProvider } from "preact-iso";
+import { expect, test } from "vitest";
+import type { [[.Type]] } from "../../api";
+[[- if .ShowsDays]]
+import { formatDay } from "../../lib/dates";
+[[- end]]
+[[- if .Uses "money"]]
+import { formatMoney } from "../../lib/money";
+[[- end]]
+import { renderWithQueries } from "../../test/render";
+import { json, serve } from "../../test/server";
+import { [[.Type]]Details } from "./[[.Type]]Details";
+
+const one: [[.Type]] = [[.TSSample 1]];
+
+test("shows everything about [[a .One]]", async () => {
+  serve(() => json(one));
+  renderWithQueries(
+    <LocationProvider>
+      <[[.Type]]Details id="1" />
+    </LocationProvider>,
+  );
+  await screen.findByRole("heading", { name: /^One/ });
+  const shown = screen.getAllByRole("definition").map((value) => value.textContent);
+  expect(shown.slice(0, -1)).toEqual([ [[with .Parent]]"[[.Sample]]", [[end]][[range .Details]][[.Shown]], [[end]]]);
+[[- with .Note]]
+  expect(screen.getAllByText([[.Shown]])[0]).toBeTruthy();
+[[- end]]
+});

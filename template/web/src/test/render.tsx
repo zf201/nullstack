@@ -8,7 +8,8 @@ export function renderWithQueries(children: ComponentChildren) {
   const queryClient = createQueryClient();
   const { queries, ...others } = queryClient.getDefaultOptions();
   queryClient.setDefaultOptions({ ...others, queries: { ...queries, retryDelay: 0 } });
-  return render(<>{children}</>, {
+  const view = render(<>{children}</>, {
     wrapper: ({ children }: { children?: ComponentChildren }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
   });
+  return { ...view, queryClient };
 }
