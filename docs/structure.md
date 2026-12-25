@@ -114,7 +114,7 @@ Delete the migrations only as long as no server has run them. After that, write 
 There are no roles, and anyone can sign up. So records that are not for everybody need an owner, in every query. `null make module notes --fields "title:string" --owner user` writes a module like this:
 
 - **The table** has `user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE`: whoever deletes their account deletes their notes. For records that you have to keep, such as invoices, leave out `ON DELETE CASCADE`; then the account cannot be deleted while it has some. The index of the list starts with `user_id`.
-- **Every query** has `user_id = @user_id`: the list with its search, and also the one that changes or deletes.
+- **Every query** has `user_id = @user_id`: the list with its search, and also the one that changes or deletes. `null check` finds a query that forgets it. One that is meant for all users, such as in a daily job, says why in a line below its name: `-- All users: the job sends every reminder.`
 - **The service** takes the `userID`, and `http.go` passes it `httpx.CurrentUser(ctx).ID`. It is never in the input, where anybody could write another one.
 - **For somebody else** a note is not found, which is a 404. A 403 would say that it exists. A test tries each operation with a second user.
 

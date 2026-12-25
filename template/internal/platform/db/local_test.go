@@ -252,7 +252,7 @@ func TestCreateLimited(t *testing.T) {
 			if err == nil {
 				var pool *pgxpool.Pool
 				if pool, err = db.Open(t.Context(), limited); err == nil {
-					_, err = pool.Exec(t.Context(), "CREATE TABLE notes (body text)")
+					_, err = pool.Exec(t.Context(), "CREATE TABLE test_notes (body text)")
 					pool.Close()
 				}
 			}
