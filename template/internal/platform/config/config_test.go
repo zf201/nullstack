@@ -191,7 +191,7 @@ func TestLoadChecksMailFrom(t *testing.T) {
 			t.Errorf("error shows the value: %v", err)
 		}
 	}
-	for _, address := range []string{"app@example.com", "Shop <app@Example.org>", "app@mail.example.net"} {
+	for _, address := range []string{"app@example.com", "Shop <app@Example.org>", "app@mail.example.net", "app@shop.example"} {
 		_, err := load(production, from(address))
 		wantError(t, err, "MailFrom in internal/settings/settings.go is still an example")
 		if _, err := load(valid(nil), from(address)); err != nil {

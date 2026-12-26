@@ -205,7 +205,7 @@ func load(getenv func(string) string, choice choices) (Config, error) {
 }
 
 // exampleAddress matches the domains that nobody can have, and those under them.
-var exampleAddress = regexp.MustCompile(`(?i)[@.]example\.(com|org|net)$`)
+var exampleAddress = regexp.MustCompile(`(?i)[@.]example(\.(com|org|net))?$`)
 
 // checkAddress checks a constant that holds an email address. Only production needs a
 // real one.
