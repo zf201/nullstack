@@ -404,7 +404,9 @@ last_words() {
 
 # change <version> <activate or rollback> ends the script.
 change() {
-  local version=$1 old kept next back=''
+  local version=$1 old kept next back='' due
+  # null writes a new text there before it changes .env.
+  due=$(cat restart-due 2>/dev/null)
   hidden='' alone=''
   # As the app reads it: spaces and quotes may be around it, and the last one counts.
   PORT=$(sed -n "s/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*[\"']\{0,1\}\([1-9][0-9]\{0,4\}\)[\"']\{0,1\}[[:space:]]*\$/\1/p" .env 2>/dev/null | tail -n 1)
@@ -426,6 +428,7 @@ change() {
   switch "$version" "$next"
   case $? in
     0)
+      [ "$(cat restart-due 2>/dev/null)" != "$due" ] || rm -f restart-due
       prune
       echo "live: $version"
       exit 0

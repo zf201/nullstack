@@ -714,6 +714,25 @@ func (s *site) failing(want int, command string) (stderr string) {
 }
 
 // A version that does not stop when asked is killed, while the next one answers.
+// TestRestartDue: null leaves a note before it changes .env. It goes with a good start, but
+// not if it is newer than the begin of that start.
+func TestRestartDue(t *testing.T) {
+	s := newSite(t, servertest.Home+"/apps/shop", "")
+	s.goLive(version(1))
+	due := func() string { return s.Shell(`cat "$1/restart-due" 2>/dev/null || true`, s.base) }
+	s.Write(s.base+"/restart-due", "one", "600")
+	s.want(0, "live: ", nil, "activate "+version(1))
+	if got := due(); got != "" {
+		t.Errorf("after a restart the note is still there: %q", got)
+	}
+	s.Write(s.base+"/restart-due", "two", "600")
+	s.Shell(`(sleep 2; echo three > "$1/restart-due") > /dev/null 2>&1 &`, s.base)
+	s.want(0, "live: ", nil, "activate "+version(1))
+	if got := due(); got != "three\n" {
+		t.Errorf("the note of a change during the restart = %q", got)
+	}
+}
+
 func TestHangsAtStop(t *testing.T) {
 	s := newSite(t, "/home/site/app", quick+" STOP_SECONDS=5")
 	s.put(version(1), "hang")

@@ -7,7 +7,7 @@
 # a .bashrc, is ignored. Values of settings are never printed.
 #
 # Exit codes: 0 good, 1 failed, 2 somebody else has changed something since null looked, 3
-# this account may not set a group or a mode.
+# this account may not set a group or a mode. restart ends with the codes of remote.sh.
 #
 # shellcheck disable=SC2015 # in "a && b || fail", fail ends the script, which is what is meant
 set -u
@@ -122,6 +122,11 @@ put() {
   [ -n "$placed" ] || [ -z "$2" ] || content+=$2$'\n'
   replace "$base/.env" 600 "$content"
 }
+
+# due notes that the app has to start again to read its settings. It comes before a change of
+# .env, so that a cut in between is only a restart too many. The text is new each time:
+# remote.sh deletes the note after a good start, but not one that came while it worked.
+due() { replace "$base/restart-due" 600 "$(date +%s)-$$-$RANDOM"; }
 
 # tell_settings says for each setting whether it is set.
 tell_settings() {
@@ -271,7 +276,7 @@ look() {
   local remote=$1 run=$2 page=$3 call=$4 template=$5 cron=$6 address=$7 name port='' mount options
   shift 7
   local names=()
-  repair
+  repair ''
 
   # The disk.
   tell free "$(df -Pk "$HOME" | awk 'NR == 2 { print $4 }')"
@@ -299,6 +304,7 @@ look() {
   fi
   [ "$(sum "$base/remote.sh")" = "$remote" ] && [ "$(sum "$base/run.sh")" = "$run" ] && tell scripts same
   tell live "$(live)"
+  [ ! -e "$base/restart-due" ] || tell restart_due yes
 
   # Settings.
   if [ -L "$base/.env" ]; then
@@ -333,6 +339,8 @@ look() {
   fi
   web_real=$(cd -P -- "$web" && pwd)
   tell web "$web_real"
+  tell web_mode "$(stat -c %a "$web_real")"
+  tell page_sum "$(sum "$web/start.php")"
   [[ "$base_real/" != "$web_real/"* && "$web_real/" != "$base_real/"* ]] || tell nested yes
   [ -w "$web" ] || tell web_closed yes
   while IFS= read -r -d '' name; do names+=("$name"); done < <(find "$web_real" -mindepth 1 -maxdepth 1 \
@@ -344,7 +352,7 @@ look() {
       tell page same
     elif grep -qF -- "$call" "$web/start.php"; then
       tell page old
-    elif grep -q '^// The web server shows this page when the app does not answer' "$web/start.php"; then
+    elif own_page; then
       tell page neighbour # of another app that null has set up
     else
       tell page other
@@ -426,7 +434,7 @@ random() { head -c 32 /dev/urandom; }
 # settings <address> <port>: what is missing or empty in .env. The two secrets are made
 # here, and never leave the server.
 settings() {
-  local name line
+  local name line noted=''
   lock
   [ ! -L "$base/.env" ] || fail "$base/.env is a link: put the file itself there, so that null does not take its place"
   [ ! -e "$base/.env" ] || chmod 600 "$base/.env" || fail "cannot protect $base/.env"
@@ -441,6 +449,8 @@ settings() {
       PROXY_SECRET) line=$(random | sha256sum | cut -d ' ' -f 1) ;;
     esac
     [ -n "$line" ] || fail "cannot make a value for $name"
+    [ -n "$noted" ] || due
+    noted=1
     put "$name" "$name=$line"
   done
 }
@@ -484,7 +494,10 @@ note_mode() {
 
 try_begin() {
   local dir=$web/.well-known file=$base/tries/$1
+  # Two at once would each take the mode of the other for the one of before.
+  repair all
   lock
+  [ -z "$(find "$base/tries" -type f 2>/dev/null | head -n 1)" ] || fail "another null setup is trying this web folder: wait until it is done"
   mkdir -p "$base/tries" || fail "cannot write to $base; is the disk full?"
   note_mode "$1" ''
   exec 7< "$file"
@@ -533,17 +546,21 @@ settle() {
 }
 
 try_end() { lock; settle "$1"; }
-try_back() { lock; give_back "$1"; }
+try_back() { lock; still_trying "$1"; give_back "$1"; }
 
-# repair ends the tries that nobody watches any more. For one that has changed the mode of
-# the web folder it waits, because what is seen meanwhile is not how the account is.
+# still_trying <token>: the server has not given up the try.
+still_trying() { [ -e "$base/tries/$1" ] && [ -d "$web/.well-known/$1" ] || fail "the try took too long, so the server has ended it. Is the connection slow? Run null setup again"; }
+
+# repair <all or nothing> ends the tries that nobody watches any more. For one that has
+# changed the mode of the web folder it waits, because what is seen meanwhile is not how the
+# account is. With all it waits for the others too.
 repair() {
   local file mode
   for file in "$base/tries/"*; do
     [ -f "$file" ] || continue
     mode=$(tail -n 1 "$file" 2>/dev/null)
     exec 7< "$file" || continue
-    if flock -n 7 || { [ -n "$mode" ] && flock -w "$((TRY_SECONDS + 5))" 7; }; then
+    if flock -n 7 || { [ -n "$mode$1" ] && flock -w "$((TRY_SECONDS + 5))" 7; }; then
       (lock && settle "${file##*/}") || exit 1
       [ -z "$mode" ] || tell repaired "$mode"
     fi
@@ -556,8 +573,8 @@ repair() {
 try_way() {
   local mode
   lock
+  still_trying "$1"
   touch "$base/tries/$1"
-  [ -d "$web/.well-known/$1" ] || fail "the try took too long; is the connection slow?"
   if [ "$4" != - ]; then
     [ -O "$web" ] || denied "this account may not change the mode of $web"
     mode=$(stat -L -c %a "$web")
@@ -572,14 +589,22 @@ proven() { lock; replace "$base/proven" 600 "$1 $web"; }
 
 # ---- The web server ----
 
+# own_page: start.php is from null, for this or another app.
+own_page() { grep -q '^// The web server shows this page when the app does not answer' "$web/start.php" 2>/dev/null; }
+
 # connect <token> <expected sum> <mode> <group> <mode of the web folder> <template>
-# <start.php>: from here on the visitors get the app. What was there before is written down
+# <start.php> <restart or nothing>: from here on the visitors get the app. What was there before is written down
 # first: before-setup/last has the copy of .htaccess (or -), that of start.php (or -, or null
 # if it was from null), and the mode of the web folder. before-setup/first is the same from
-# the last time when null was not connected.
+# the last time when null was not connected. Until connect is done it is called first.next:
+# if connect stops half way, the next one takes from it what the first one has changed.
+#
+# With restart, an app that visitors see gets new settings, perhaps another secret or port.
+# Then .htaccess changes in the moment in which remote.sh switches, and not at all if the app
+# does not start with them. Both are in one call, so a lost connection cannot part them.
 connect() {
   lock
-  local token=$1 new page='' state mode
+  local token=$1 new page='' state mode old_page='' old_mode='' notes=$base/before-setup
   shift
   [ "$(sum "$web/.htaccess")" = "$1" ] || moved "$web/.htaccess"
   block "$5"
@@ -593,7 +618,7 @@ connect() {
 
   mode=$(tail -n 1 "$base/tries/$token" 2>/dev/null)
   [ -n "$mode" ] || mode=$(stat -L -c %a "$web")
-  if grep -q '^// The web server shows this page when the app does not answer' "$web/start.php" 2>/dev/null; then
+  if own_page; then
     page=null
   else
     keep "$web/start.php"
@@ -602,10 +627,14 @@ connect() {
   fi
   keep "$web/.htaccess"
   [ "$COPY" = - ] || tell copy "$COPY"
-  mkdir -p "$base/before-setup" || fail "cannot write to $base; is the disk full?"
+  mkdir -p "$notes" || fail "cannot write to $base; is the disk full?"
+  if [ -z "$part" ] && { read -r _ && read -r old_page && read -r old_mode; } 2>/dev/null < "$notes/first.next"; then
+    [ "$page" != null ] || page=$old_page
+    [ "$mode" != 750 ] || mode=$old_mode
+  fi
   state=$COPY$'\n'$page$'\n'$mode$'\n'
-  replace "$base/before-setup/last" 600 "$state"
-  [ -n "$part" ] || replace "$base/before-setup/first" 600 "$state"
+  replace "$notes/last" 600 "$state"
+  [ -n "$part" ] || replace "$notes/first.next" 600 "$state"
 
   if [ "$4" != - ]; then
     chmod "$4" "$web" || fail "cannot change the mode of $web"
@@ -614,8 +643,27 @@ connect() {
   # with it, and with the old one others could read the file that comes next.
   [ ! -e "$base/tries/$token" ] || note_mode "$token" ''
   [ "$(sum "$web/start.php")" = "$(printf %s "$6" | sha256sum | cut -d ' ' -f 1)" ] || replace "$web/start.php" 644 "$6"
+  local link code=0 pid=''
+  if [ "${7-}" = restart ]; then
+    link=$(stat -c '%i %z' "$base/app")
+    (restart) 8>&- &
+    pid=$!
+    while [ "$(stat -c '%i %z' "$base/app" 2>/dev/null)" = "$link" ]; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep .05
+    done
+    if [ "$(stat -c '%i %z' "$base/app" 2>/dev/null)" = "$link" ]; then
+      wait "$pid"
+      code=$?
+      exit "$((code == 0 ? 1 : code))"
+    fi
+  fi
   replace "$web/.htaccess" "$2" "$new" "${3#-}"
+  [ -z "$pid" ] || wait "$pid" || exit
+  [ ! -e "$notes/first.next" ] || mv -f "$notes/first.next" "$notes/first"
   tell sum "$(sum "$web/.htaccess")"
+  tell page_sum "$(sum "$web/start.php")"
+  tell web_mode "$(stat -L -c %a "$web")"
 }
 
 # back <copy or -> <file>
@@ -623,26 +671,46 @@ back() {
   if [ "$1" = - ]; then
     rm -f "$2"
   else
-    [ -f "$1" ] && cp -p "$1" "$web/.htaccess-null-back" && mv -f "$web/.htaccess-null-back" "$2"
+    cp -p "$1" "$web/.htaccess-null-back" && mv -f "$web/.htaccess-null-back" "$2"
   fi || fail "cannot put the old $2 back${1:+ from $1}"
 }
 
-# disconnect <sum> <last or first>: everything in the web folder as it was. .htaccess of now
-# is kept, because somebody may have changed their own lines since.
+# disconnect <sum of .htaccess> <sum of start.php> <mode of the web folder> <last or first>:
+# everything in the web folder as it was, if it still is as null has seen it. What goes is
+# kept, because somebody may have changed their own lines since. If a copy is missing, at
+# least the part of null goes.
 disconnect() {
   lock
-  local copy page mode
+  local copy page mode note=$base/before-setup/$4
   [ "$(sum "$web/.htaccess")" = "$1" ] || moved "$web/.htaccess"
-  { read -r copy && read -r page && read -r mode; } 2>/dev/null < "$base/before-setup/$2" ||
+  [ "$(sum "$web/start.php")" = "$2" ] || moved "$web/start.php"
+  [ "$(stat -L -c %a "$web")" = "$3" ] || moved "the mode of $web"
+  [ "$4" != first ] || [ ! -e "$note.next" ] || note=$note.next # connect was cut off at its very end
+  { read -r copy && read -r page && read -r mode; } 2>/dev/null < "$note" && [[ $mode =~ ^[0-7]{3,4}$ ]] ||
     fail "there is no note of how the web folder was before. To disconnect the app, delete the lines from $begin to $end in $web/.htaccess"
-  if [ "$2" = first ]; then
+  if [ "$4" = first ]; then
+    own_page || keep "$web/start.php"
     keep "$web/.htaccess"
     tell copy "$COPY"
   fi
-  back "$copy" "$web/.htaccess"
-  [ "$page" = null ] || back "$page" "$web/start.php"
+  if [ "$copy" = - ] || [ -f "$copy" ]; then
+    back "$copy" "$web/.htaccess"
+  else
+    tell lacking "$copy"
+    slurp "$web/.htaccess"
+    split "$begin" "$end" < <(printf %s "$CONTENT")
+    [ -z "$broken" ] || fail "the part of null in $web/.htaccess is damaged, and the copy of before is missing: $copy"
+    if [ -n "$before$after" ]; then replace "$web/.htaccess" 644 "$before${after#$'\n'}"; else rm -f "$web/.htaccess"; fi
+  fi
+  if [ "$page" = - ] || [ -f "$page" ]; then
+    back "$page" "$web/start.php"
+  elif [ "$page" != null ]; then
+    tell lacking "$page"
+    back - "$web/start.php"
+  fi
   # Last, because it can let others in again, and the secret is gone only now.
-  [ "$(stat -L -c %a "$web")" = "$mode" ] || chmod "$mode" "$web" || fail "cannot give $web its mode $mode back"
+  [ "$3" = "$mode" ] || chmod "$mode" "$web" || fail "cannot give $web its mode $mode back"
+  rm -f "$base/before-setup/first.next"
 }
 
 # unstart: makes sure that the next visitor starts run.sh, and that started can tell. Only
@@ -715,7 +783,10 @@ restart() {
   local version
   version=$(live)
   [ -n "$version" ] || fail "no version is live"
-  SSH_ORIGINAL_COMMAND="activate $version" bash "$base/remote.sh" deploy >&2 || exit 1
+  SSH_ORIGINAL_COMMAND="activate $version" bash "$base/remote.sh" deploy >&2
+  local code=$?
+  ((code <= 3)) || code=1
+  ((code == 0)) || exit "$code"
 }
 
 # database: whether the database fits. The password is only in the environment of psql,
@@ -769,8 +840,10 @@ main() {
   cron_begin="# BEGIN nullstack $base" cron_end="# END nullstack $base"
   case $what in
     look | folder | settings | try_begin | try_way | try_back | try_end | proven | connect | disconnect | unstart | started | schedule | keys | restart | database | hello) "$what" "$@" ;;
-    list) [ -e "$base/remote.sh" ] || fail "there is no app of null in $base"; tell live "$(live)"; tell_settings ;;
-    set) lock; put "$1" "$2"; tell live "$(live)" ;;
+    list) [ -e "$base/remote.sh" ] || fail "there is no app of null in $base"; tell live "$(live)"
+      [ ! -e "$base/restart-due" ] || tell restart_due yes
+      tell_settings ;;
+    set) lock; due; put "$1" "$2"; tell live "$(live)" ;;
     *) fail "unknown: $what" ;;
   esac
   exit 0 # what goes wrong ends in fail

@@ -75,16 +75,18 @@ type Setup struct {
 	present Settings // on the server
 	files   serverFiles
 	ways    []way
-	written string // the checksum of .htaccess, if this call has changed it
+	written facts // how connect has left the web folder; nil if this call did not
 	keys    keyTest
 	address []Note // what a visitor sees that is not good
 	broken  string // what the web server answers if it cannot work with .htaccess
+	refuses bool   // the app that runs has another PROXY_SECRET than the web server
 	todo    []Note
 }
 
 // keyTest is what was found out about the keys of null.
 type keyTest struct {
 	tried   bool
+	unknown string // why nobody knows; then the next two are empty
 	refused string // the server does not accept them
 	open    string // they may do more than they should
 }
@@ -147,11 +149,13 @@ func (s *Setup) Look(ctx context.Context) error {
 	if s.keys = (keyTest{}); s.HostKey == nil && s.seen.one("scripts") == "same" && s.installed(lines) {
 		if s.keys, err = s.tryKeys(ctx); ctx.Err() != nil {
 			return ctx.Err()
-		} // another error leaves them untried, so there is a step that tries again
+		} else if err != nil {
+			s.keys = keyTest{unknown: notTried + oneLine(err.Error())}
+		}
 	}
-	s.address, s.broken = nil, ""
+	s.address, s.broken, s.refuses = nil, "", false
 	if len(s.seen["part"]) > 0 {
-		_, broken, err := s.visit(ctx, 5*time.Second)
+		_, broken, err := s.visit(ctx, 2*time.Second)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -183,7 +187,12 @@ func (s *Setup) absent() (names []string) {
 	return names
 }
 
-func (s *Setup) mustRestart() bool { return s.Live() != "" && len(s.absent()) > 0 }
+// mustRestart reports whether the live version runs with other settings than those in .env,
+// as far as anybody can tell. A restart too many does no harm: visitors do not notice it.
+func (s *Setup) mustRestart() bool {
+	return s.Live() != "" && (len(s.absent()) > 0 || s.seen.yes("restart_due") || s.refuses ||
+		len(s.seen["part"]) > 0 && !slices.Contains(s.seen["part"], "same")) // PORT or PROXY_SECRET may be new
+}
 
 // ShowsSite reports whether visitors see something in the web folder that would vanish if
 // the app took its place now, before any version of it is live. Then a person should decide
@@ -211,11 +220,15 @@ func (s *Setup) Broken() string { return s.broken }
 
 // Restore puts everything in the web folder back as it was before the app was connected.
 func (s *Setup) Restore(ctx context.Context) (string, error) {
-	f, err := s.Account.call(ctx, "disconnect", s.seen.one("htaccess"), "first")
+	f, err := s.Account.call(ctx, "disconnect", s.seen.one("htaccess"), s.seen.one("page_sum"), s.seen.one("web_mode"), "first")
 	if err != nil {
 		return "", err
 	}
-	return "the web folder is as it was before null setup.\nA copy of the .htaccess until now: " + f.one("copy"), nil
+	text := "the web folder is as it was before null setup"
+	if lacking := f["lacking"]; len(lacking) > 0 {
+		text = "the app is not connected any more, but not all is as before. These copies are missing:\n" + strings.Join(lacking, "\n")
+	}
+	return text + ".\nA copy of the .htaccess until now: " + f.one("copy"), nil
 }
 
 // Live is the version that is live on the server, or "".
@@ -310,6 +323,8 @@ func (s *Setup) Notes() (notes []Note) {
 		add(Problem, "Access", s.keys.refused, "")
 	case s.keys.open != "":
 		add(Warning, "Access", s.keys.open, "")
+	case s.keys.unknown != "":
+		add(Warning, "Access", s.keys.unknown, "run null setup again in some minutes")
 	}
 	return append(notes, s.address...)
 }
@@ -382,24 +397,6 @@ func (s *Setup) Steps() (steps []Step, err error) {
 			return base, err
 		}})
 	}
-	absent := s.absent()
-	mode := f.one("env_mode")
-	if len(absent) > 0 || mode != "600" {
-		var changes []string
-		if len(absent) > 0 {
-			changes = append(changes, "add to its .env: "+strings.Join(absent, ", ")+secretsStay(absent))
-		}
-		if mode != "" && mode != "600" {
-			changes = append(changes, "let only this account read .env")
-		}
-		steps = append(steps, Step{Name: "Settings", Where: There, Changes: changes, Run: func(ctx context.Context) (string, error) {
-			_, err := s.Account.call(ctx, "settings", s.Target.Address, f.one("port"))
-			if len(absent) == 0 {
-				return "protected", err
-			}
-			return strings.Join(absent, ", "), err
-		}})
-	}
 	if f.one("cron") == "ready" {
 		steps = append(steps, Step{Name: "cron", Where: There, Changes: []string{"add two lines to the crontab, which start the app after a restart of the server"},
 			Run: func(ctx context.Context) (string, error) {
@@ -419,9 +416,29 @@ func (s *Setup) Steps() (steps []Step, err error) {
 		access.Changes = []string{"take both keys out of ~/.ssh/authorized_keys again, because the server does not limit them.\nAfter that, setup ends"}
 		access.Run = func(ctx context.Context) (string, error) { return "", s.dropKeys(ctx, lines, s.keys.open) }
 		steps = append(steps, access)
-	case !s.keys.tried:
+	case !s.keys.tried && s.keys.unknown == "":
 		access.Changes = []string{"try whether both keys work, and are limited to one script of null. If not, take them out of ~/.ssh/authorized_keys"}
 		steps = append(steps, access)
+	}
+
+	// After the slow steps, so that .env, .htaccess and an app that runs disagree only shortly.
+	absent := s.absent()
+	mode := f.one("env_mode")
+	if len(absent) > 0 || mode != "600" {
+		var changes []string
+		if len(absent) > 0 {
+			changes = append(changes, "add to its .env: "+strings.Join(absent, ", ")+secretsStay(absent))
+		}
+		if mode != "" && mode != "600" {
+			changes = append(changes, "let only this account read .env")
+		}
+		steps = append(steps, Step{Name: "Settings", Where: There, Changes: changes, Run: func(ctx context.Context) (string, error) {
+			_, err := s.Account.call(ctx, "settings", s.Target.Address, f.one("port"))
+			if len(absent) == 0 {
+				return "protected", err
+			}
+			return strings.Join(absent, ", "), err
+		}})
 	}
 
 	// The web server.
@@ -436,13 +453,12 @@ func (s *Setup) Steps() (steps []Step, err error) {
 	if !s.webReady() {
 		changes, loses := s.webChanges()
 		steps = append(steps, Step{Name: "Web server", Where: Public, Changes: changes, Loses: loses, Run: s.connect})
-	}
-	if restart {
-		steps = append(steps, Step{Name: "Restart", Where: Public, Changes: []string{"restart the app, so that it reads its new settings"}, Run: func(ctx context.Context) (string, error) {
+	} else if restart && len(s.Missing()) == 0 { // without them it cannot start: see Todo
+		steps = append(steps, Step{Name: "Restart", Where: Public, Changes: []string{"restart the app, so that it reads its settings, which are newer than its start. Visitors do not notice that"}, Run: func(ctx context.Context) (string, error) {
 			return s.Live(), s.Account.Restart(ctx)
 		}})
 	}
-	if restart || !s.webReady() {
+	if restart && len(s.Missing()) == 0 || !s.webReady() {
 		steps = append(steps, Step{Name: "Address", Where: Public, Run: s.checkAddress})
 	}
 	return steps, nil
@@ -488,6 +504,9 @@ func (s *Setup) webChanges() (changes []string, loses string) {
 	}
 	if number(f.one("files")) > 0 && len(f["part"]) == 0 {
 		loses = "visitors will no longer see what is in this folder now: " + s.Site() + ".\nIt stays there, but from this moment all addresses lead to the app"
+	}
+	if s.mustRestart() {
+		changes = append(changes, "restart the app at the same time, so that it reads its settings. If the port or the secret is new,\nvisitors can get an error for a moment")
 	}
 	if s.Live() == "" {
 		changes = append(changes, `until the first deploy, visitors see "Starting, one moment."`)
@@ -540,6 +559,8 @@ func (s *Setup) saveHere(ignored bool) (string, error) {
 	return remote.TargetFile, s.Target.Save(s.Root)
 }
 
+const notTried = "null could not find out whether both keys work and are limited: "
+
 // installKeys adds the keys and tries them: some servers keep the list of keys elsewhere.
 func (s *Setup) installKeys(ctx context.Context) (string, error) {
 	lines, err := s.lines()
@@ -549,15 +570,22 @@ func (s *Setup) installKeys(ctx context.Context) (string, error) {
 	if slices.Contains(lines, "") {
 		return "", errors.New("a key is missing on this computer, run null setup again")
 	}
-	if !s.installed(lines) {
+	added := !s.installed(lines)
+	if added {
 		if _, err := s.Account.call(ctx, "keys", append([]string{"add"}, lines...)...); err != nil {
 			return "", err
 		}
 	}
 	found, err := s.tryKeys(ctx)
 	switch {
-	case err != nil: // nobody knows what they may do
-		return "", s.dropKeys(ctx, lines, "null could not find out whether the server limits the new keys: "+err.Error())
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil && added:
+		return "", fmt.Errorf("%s%w.\nThey stay in ~/.ssh/authorized_keys. Run null setup again in some minutes: it tries them then", notTried, err)
+	case err != nil: // they were good before, so this is no reason to stop
+		s.keys = keyTest{unknown: notTried + oneLine(err.Error())}
+		s.todo = append(s.todo, Note{Warning, "Access", s.keys.unknown, "run null setup again in some minutes"})
+		return "not tried", nil
 	case found.open != "":
 		return "", s.dropKeys(ctx, lines, found.open)
 	case found.refused != "":
@@ -656,11 +684,11 @@ func CheckValue(name, value string) error {
 // Todo says what is left before the first deploy. It asks the server about the database, if
 // its address is known.
 func (s *Setup) Todo(ctx context.Context) ([]Note, error) {
-	settings, _, err := s.Account.List(ctx)
+	now, err := s.Account.call(ctx, "list")
 	if err != nil {
 		return nil, err
 	}
-	s.present = settings
+	s.present = settingsFrom(now)
 	todo := append(slices.Clone(s.todo), s.address...)
 	if names := s.Missing(); len(names) > 0 {
 		text := "not yet set on the server:"
@@ -672,6 +700,9 @@ func (s *Setup) Todo(ctx context.Context) ([]Note, error) {
 			fix += ", and so on"
 		}
 		todo = append(todo, Note{Warning, "Settings", text, fix})
+	}
+	if now.one("live") != "" && now.yes("restart_due") {
+		todo = append(todo, Note{Warning, "Restart", "the app still runs with settings from before the last change", "null restart, when no setting is missing"})
 	}
 	if names := s.Settings.Constants(); len(names) > 0 {
 		todo = append(todo, Note{Warning, "Code", strings.Join(names, ", ") + " " + plural(len(names), "is", "are") + " not yet set in " + project.SettingsFile, "set " + plural(len(names), "it", "them") + " there, and commit"})

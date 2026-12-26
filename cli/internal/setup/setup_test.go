@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -30,7 +31,8 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	people = dir
-	script = strings.Replace(script, "TRY_SECONDS=45", "TRY_SECONDS=10", 1)
+	// Shorter waits: for null to say something, and for PHP to start the app.
+	script = strings.NewReplacer("TRY_SECONDS=45", "TRY_SECONDS=6", "{1..20}", "{1..8}").Replace(script)
 	// One config for all tests: %p is the port, and each server has its own.
 	remote.ConfigFile = filepath.Join(dir, "config")
 	config := "IdentityFile " + dir + "/%p\nIdentitiesOnly yes\nIdentityAgent none\n"
@@ -562,7 +564,15 @@ func TestRestart(t *testing.T) {
 	if err != nil || live != v {
 		t.Fatalf("Set = %q, %v", live, err)
 	}
+	due := func(want bool) {
+		t.Helper()
+		if got, err := a.RestartDue(t.Context()); err != nil || got != want {
+			t.Errorf("RestartDue = %v, %v; want %v", got, err, want)
+		}
+	}
+	due(true)
 	must(t, a.Restart(t.Context()))
+	due(false)
 	if after := r.Shell(`pgrep -xf './app serve'`); after == pid || !regexp.MustCompile(`^\d+\n$`).MatchString(after) {
 		t.Errorf("processes %q, before %q", after, pid)
 	}
@@ -586,8 +596,23 @@ func TestRestart(t *testing.T) {
 	if _, err := a.Remove(t.Context(), "PROXY_SECRET"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Restart(t.Context()); err == nil || !strings.Contains(err.Error(), "PROXY_SECRET must have") {
-		t.Errorf("Restart = %v", err)
+	code := func() int {
+		failed, _ := errors.AsType[*remote.Failed](err)
+		if failed == nil {
+			return 0
+		}
+		return failed.Code
+	}
+	if err = a.Restart(t.Context()); err == nil || !strings.Contains(err.Error(), "PROXY_SECRET must have") || code() != 1 {
+		t.Errorf("Restart = %d, %v", code(), err)
+	}
+	due(true)
+	for _, want := range []int{2, 3} {
+		r.Shell(`mv apps/shop/remote.sh r; echo "exit $1" > apps/shop/remote.sh`, strconv.Itoa(want))
+		if err = a.Restart(t.Context()); code() != want {
+			t.Errorf("Restart = %d, %v; want %d", code(), err, want)
+		}
+		r.Shell(`mv r apps/shop/remote.sh`)
 	}
 	if status, _ := r.get("/"); status != 200 {
 		t.Errorf("the app answers %d", status)

@@ -167,6 +167,13 @@ func (s *Setup) connect(ctx context.Context) (text string, err error) {
 		if passed.status != http.StatusBadGateway && passed.status != http.StatusServiceUnavailable {
 			return "", fmt.Errorf("the web server does not pass requests on to a program (it answers %d): ask the host for mod_proxy and mod_proxy_http in .htaccess", passed.status)
 		}
+		// After all that can fail. If the app does not start with its settings, visitors keep
+		// what they have. If they see the app already, connect restarts it.
+		if s.mustRestart() && len(s.seen["part"]) == 0 {
+			if err := s.Account.Restart(ctx); err != nil {
+				return "", fmt.Errorf("the app was not restarted, so the web server was not changed. The server says:\n%w", err)
+			}
+		}
 		return s.replaceSite(ctx, name, way)
 	}
 	switch last.status {
@@ -191,11 +198,15 @@ func (s *Setup) wrongFolder(a answer) error {
 }
 
 func (s *Setup) replaceSite(ctx context.Context, name string, w way) (string, error) {
-	f, err := s.Account.call(ctx, "connect", name, s.seen.one("htaccess"), w.file, w.group, w.folder, s.files.htaccess, s.files.page)
+	restart := ""
+	if s.mustRestart() && len(s.seen["part"]) > 0 {
+		restart = "restart"
+	}
+	f, err := s.Account.call(ctx, "connect", name, s.seen.one("htaccess"), w.file, w.group, w.folder, s.files.htaccess, s.files.page, restart)
 	if err != nil {
 		return "", err
 	}
-	s.written = f.one("sum")
+	s.written = f
 	text := ".htaccess, mode " + w.file
 	if w.folder != "-" {
 		text += ", web folder " + w.folder
@@ -221,11 +232,15 @@ func (s *Setup) checkAddress(ctx context.Context) (string, error) {
 		return "", err
 	case broken == "":
 		return good, nil
-	case s.written == "":
+	case s.written == nil:
 		return "", errors.New(broken + ".\nThe error log in the control panel of the host says why")
 	}
-	if _, err := s.Account.call(ctx, "disconnect", s.written, "last"); err != nil {
+	f, err := s.Account.call(ctx, "disconnect", s.written.one("sum"), s.written.one("page_sum"), s.written.one("web_mode"), "last")
+	if err != nil {
 		return "", fmt.Errorf("%s, and the old state is not back: %w", broken, err)
+	}
+	if lacking := f["lacking"]; len(lacking) > 0 {
+		return "", errors.New(broken + ", so the app is not connected any more. Not all is as before, because these copies are missing:\n" + strings.Join(lacking, "\n"))
 	}
 	return "", errors.New(broken + ", so the old state is back.\nThe error log in the control panel of the host says why")
 }
@@ -234,7 +249,7 @@ func (s *Setup) checkAddress(ctx context.Context) (string, error) {
 // is not good, because an app may just start. broken says that the web server cannot work
 // with .htaccess. What else a person should know is in s.address after it.
 func (s *Setup) visit(ctx context.Context, patience time.Duration) (good, broken string, err error) {
-	s.address = nil
+	s.address, s.refuses = nil, false
 	const starting = "<p>Starting"
 	place := "/"
 	if s.Live() != "" {
@@ -246,7 +261,10 @@ func (s *Setup) visit(ctx context.Context, patience time.Duration) (good, broken
 	healthy := func() bool { return a.status == http.StatusOK && strings.Contains(a.body, `"ok":true`) }
 	for deadline := time.Now().Add(patience); ; {
 		a, err = s.get(ctx, place)
-		if err == nil && (place == "/" || healthy()) || ctx.Err() != nil || time.Now().After(deadline) {
+		if err == nil && place == "/health" && healthy() {
+			s.refuses, err = s.refused(ctx)
+		}
+		if err == nil && (place == "/" || healthy() && !s.refuses) || ctx.Err() != nil || time.Now().After(deadline) {
 			break
 		}
 		select {
@@ -260,6 +278,9 @@ func (s *Setup) visit(ctx context.Context, patience time.Duration) (good, broken
 		return "", "", ctx.Err()
 	case err != nil:
 		return "", "", s.unreachable(err)
+	case s.refuses:
+		warn("Address", "visitors get 403: the app that runs has another PROXY_SECRET than the web server", "null restart")
+		return "answers, but refuses visitors", "", nil
 	case place == "/health" && healthy():
 		return s.Target.Address + " shows the app", "", nil
 	case strings.Contains(a.body, "<?php"):
@@ -282,6 +303,18 @@ func (s *Setup) visit(ctx context.Context, patience time.Duration) (good, broken
 	}
 	warn("Address", text, "look for the reason in your own lines in .htaccess, or in the control panel of the host")
 	return "answers, but not yet as it should", "", nil
+}
+
+// refused reports whether the app turns visitors away because the web server does not send
+// the right secret; /health does not need one. A page of the app may answer 403 for a reason
+// of its own, but not also an address that does not exist.
+func (s *Setup) refused(ctx context.Context) (bool, error) {
+	for _, place := range []string{"/", "/null-" + token()} {
+		if a, err := s.get(ctx, place); err != nil || a.status != http.StatusForbidden {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // checkPHP finds out whether start.php can start the app. visit has made sure that nobody

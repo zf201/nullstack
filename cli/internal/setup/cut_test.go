@@ -341,3 +341,179 @@ func TestTooMuch(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// An app that is live gets a new secret or port, and the connection breaks before the web
+// server or before the restart. The next run has to bring .env, .htaccess and the app
+// together again.
+func TestNewSecretIsCutOff(t *testing.T) {
+	newSettingIsCutOff(t, [][2]string{{"PROXY_SECRET", "'settings'"}, {"PROXY_SECRET", "'try_way'"}})
+}
+
+func TestNewPortIsCutOff(t *testing.T) {
+	newSettingIsCutOff(t, [][2]string{{"PORT", "'settings'"}})
+}
+
+func newSettingIsCutOff(t *testing.T, cuts [][2]string) {
+	const v = "20261226-120000-abcdef1"
+	r := newRig(t, servertest.Home+"/apps/shop")
+	a := r.setup().Account
+	r.GoLive(r.base, v)
+	r.Shell(`printf 'DATABASE_URL=x\nSMTP_URL=x\n' >> apps/shop/.env`)
+	works := func(name string) {
+		t.Helper()
+		if status, body := r.get("/"); status != 200 || !strings.Contains(body, v) {
+			t.Errorf("%s: visitors get %d %q", name, status, body)
+		}
+		r.wantDone()
+	}
+	for _, c := range cuts {
+		_, err := a.Remove(t.Context(), c[0])
+		must(t, err)
+		s := r.look()
+		s.Account.Conn = &breaking{Runner: r.conn, after: c[1]}
+		if err := apply(t.Context(), s, -1); err == nil {
+			t.Fatal("no error after a lost connection")
+		}
+		if status, _ := r.get("/"); status != 200 {
+			t.Errorf("%v: after the cut visitors get %d", c, status)
+		}
+		var bad time.Duration
+		over, counted := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(counted)
+			visitor := &Setup{Target: r.target, HTTP: r.client()}
+			for last := time.Now(); ; last = time.Now() {
+				select {
+				case <-over:
+					return
+				case <-time.After(20 * time.Millisecond):
+				}
+				if a, err := visitor.get(t.Context(), "/"); err != nil || a.status != 200 {
+					bad += time.Since(last)
+				}
+			}
+		}()
+		r.setup()
+		close(over)
+		<-counted
+		t.Logf("%v: visitors saw errors for %v", c, bad)
+		if bad > 3*time.Second {
+			t.Errorf("%v: visitors saw errors for %v", c, bad)
+		}
+		works(fmt.Sprint(c))
+	}
+
+	// Somebody has changed both files by hand: only the app itself shows it.
+	r.Shell(`new=$(head -c 32 /dev/urandom | sha256sum | cut -d ' ' -f 1); old=$(sed -n 's/^PROXY_SECRET=//p' apps/shop/.env); sed -i "s/$old/$new/" apps/shop/.env public_html/.htaccess`)
+	s := r.look()
+	steps, err := s.Steps()
+	must(t, err)
+	if notes := fmt.Sprint(s.Notes()); !strings.Contains(notes, "another PROXY_SECRET") || len(steps) == 0 || steps[0].Name != "Restart" {
+		t.Errorf("notes = %s, steps = %v", notes, steps)
+	}
+}
+
+// TestTwoTries: two setups at once must not take the mode of the other for that of before.
+func TestTwoTries(t *testing.T) {
+	r := newRig(t, servertest.Home+"/apps/shop")
+	r.Root(`chgrp www-data /home/site/public_html; printf 'User www-data\nGroup www-data\n' > /etc/apache2/conf-enabled/who.conf; apache2ctl graceful; sleep 1`)
+	second := r.look()
+	upTo(t, second, "Web server")
+	first := r.look().Account
+	for _, args := range [][]string{{"try_begin", "null-a"}, {"try_way", "null-a", "644", "-", "750", "x"}} {
+		_, err := first.call(t.Context(), args[0], args[1:]...)
+		must(t, err)
+	}
+	// As long as somebody works on it, there is no second one.
+	r.Shell(`for i in {1..12}; do sleep 1; touch apps/shop/tries/null-a; done > /dev/null 2>&1 &`)
+	_, err := second.connect(t.Context())
+	wantError(t, err, "another null setup is trying")
+
+	_, err = second.connect(t.Context()) // waits for the end of the other
+	must(t, err)
+	_, err = first.call(t.Context(), "try_back", "null-a")
+	wantError(t, err, "took too long")
+	if got := r.Shell(`stat -c %a public_html; tail -n 1 apps/shop/before-setup/first; ls -A apps/shop | grep tries || true`); got != "750\n755\n" {
+		t.Errorf("mode, mode of before, tries = %q", got)
+	}
+
+	// The disk is full in the middle of connect: the mode of before is not forgotten.
+	r.reset()
+	r.Root(`printf '#!/bin/bash\n[[ $1 != */public_html/.htaccess-null-* || ! -e /home/site/full ]] || exit 1\nexec /usr/bin/mktemp "$@"\n' > /usr/local/bin/mktemp; chmod 755 /usr/local/bin/mktemp`)
+	r.Write(servertest.WebFolder+"/start.php", "mine", "640")
+	r.Shell(`touch full`)
+	wantError(t, apply(t.Context(), r.look(), -1), "is the disk full")
+	if got := r.Shell(`rm full; stat -c %a public_html`); got != "750\n" {
+		t.Fatalf("the folder has mode %q: this test tests nothing", got)
+	}
+	r.setup()
+	s := r.look()
+	s.broken = "x"
+	_, err = s.Restore(t.Context())
+	must(t, err)
+	if got := r.Shell(`stat -c %a public_html; cat public_html/start.php; ls -A public_html apps/shop/before-setup | grep -e next -e htaccess || true`); !strings.HasPrefix(got, "755\nmine") || strings.Contains(got, "next") {
+		t.Errorf("after Restore: %q", got)
+	}
+}
+
+// TestRestoreLooksAgain: between the question and the answer much can happen.
+func TestRestoreLooksAgain(t *testing.T) {
+	r := newRig(t, servertest.Home+"/apps/shop")
+	r.Write(servertest.WebFolder+"/.htaccess", "# mine\n", "644")
+	r.Write(servertest.WebFolder+"/start.php", "mine", "640")
+	r.setup()
+	for change, undo := range map[string]string{
+		`cp public_html/start.php s; echo new > public_html/start.php`: `mv s public_html/start.php`,
+		`chmod 711 public_html`: `chmod 755 public_html`,
+	} {
+		s := r.look()
+		r.Shell(change)
+		before := r.Shell(`stat -c '%a %n' public_html; cat public_html/start.php public_html/.htaccess`)
+		_, err := s.Restore(t.Context())
+		wantError(t, err, "has changed since")
+		if after := r.Shell(`stat -c '%a %n' public_html; cat public_html/start.php public_html/.htaccess`); after != before {
+			t.Errorf("after %s it was changed", change)
+		}
+		r.Shell(undo)
+	}
+	r.Shell(`rm apps/shop/before-setup/start.php-* apps/shop/before-setup/.htaccess-*`)
+	text, err := r.look().Restore(t.Context())
+	must(t, err)
+	if strings.Count(text, "\n") < 3 || !strings.Contains(text, "before-setup/start.php-") {
+		t.Errorf("Restore = %q", text)
+	}
+	if got := r.Shell(`cat public_html/.htaccess; ls -A public_html`); got != "# mine\n.htaccess\n" {
+		t.Errorf("the web folder has %q", got)
+	}
+}
+
+// TestKeysThatCannotBeTried: a lock-out or a bad network says nothing about the keys.
+func TestKeysThatCannotBeTried(t *testing.T) {
+	r := newRig(t, servertest.Home+"/apps/shop")
+	kept := func() {
+		t.Helper()
+		if got := r.Shell(`grep -c restrict .ssh/authorized_keys || true`); got != "2\n" {
+			t.Errorf("%s keys are left, want 2", got)
+		}
+	}
+	s := r.look()
+	upTo(t, s, "Access")
+	s.Target.Port = 1 // the login of the person is open already
+	_, err := s.installKeys(t.Context())
+	wantError(t, err, "could not find out")
+	kept()
+	r.setup()
+	s.HostKey = nil
+	must(t, s.Look(t.Context()))
+	if notes := fmt.Sprint(s.Notes()); !strings.Contains(notes, "could not find out") {
+		t.Errorf("notes = %s", notes)
+	}
+	must(t, apply(t.Context(), s, -1))
+	kept()
+
+	// A server that never stops, on standard error.
+	begin := time.Now()
+	if err := r.conn.Run(t.Context(), nil, io.Discard, "yes >&2"); !errors.Is(err, remote.ErrTooMuch) || time.Since(begin) > 10*time.Second {
+		t.Errorf("err = %v after %v", err, time.Since(begin))
+	}
+}
