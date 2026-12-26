@@ -73,7 +73,10 @@ func ParseState(answer string) (s State, err error) {
 // LostDatabase reports whether the database is not the one that the live version had: not even
 // its table of migrations is there.
 func (s State) LostDatabase() bool {
-	return s.Live != "" && slices.Contains(s.MissingTables, "goose_db_version")
+	return s.Live != "" && slices.ContainsFunc(s.MissingTables, func(table string) bool {
+		// With its schema in front, if that is not public. A name in quotes ends with one.
+		return table == "goose_db_version" || strings.HasSuffix(table, ".goose_db_version")
+	})
 }
 
 // Works reports whether exactly this version runs, and nothing beside it.

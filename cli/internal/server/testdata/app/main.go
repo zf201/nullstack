@@ -71,6 +71,8 @@ func main() {
 			fail(err.Error())
 		}
 		fmt.Println("applied: " + version)
+	case args == "status --json" && isFile("database-is-silent"):
+		fmt.Println(`{"version":"` + version + `","database":"nothing answers","pendingMigrations":[],"failedJobs24h":0,"tables":null,"lastBackup":null,"backupProblem":""}`)
 	case args == "status --json":
 		json.NewEncoder(os.Stdout).Encode(map[string]any{"version": version, "pendingMigrations": pending(),
 			"failedJobs24h": 0, "tables": tables(), "lastBackup": nil, "backupProblem": "", "database": "ok"})
@@ -85,6 +87,8 @@ func main() {
 		os.Exit(2)
 	}
 }
+
+func isFile(name string) bool { _, err := os.Stat(name); return err == nil }
 
 func fail(problem string) {
 	fmt.Fprintln(os.Stderr, problem)

@@ -442,3 +442,14 @@ func TestNewer(t *testing.T) {
 		}
 	}
 }
+
+func TestLostDatabase(t *testing.T) {
+	for table, want := range map[string]bool{
+		"goose_db_version": true, "ana.goose_db_version": true, `"an-A".goose_db_version`: true,
+		"old_goose_db_version": false, `"ana.goose_db_version"`: false, "customers": false,
+	} {
+		if got := (State{Live: "x", MissingTables: []string{"a", table}}).LostDatabase(); got != want {
+			t.Errorf("%s: %t, want %t", table, got, want)
+		}
+	}
+}

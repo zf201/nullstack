@@ -332,7 +332,13 @@ stop_helpers() { stop $(helpers); }
 # A name stays everywhere as the app writes it: a text in JSON, with its quotes. It can have
 # every character, and so nothing here has to understand it.
 JSON_TEXT='"([^"\]|\\.)*"'
-MIGRATIONS='"goose_db_version"' # the table without which no version could have been live
+
+# The table of migrations, without which no version could have been live. It is not always
+# in the schema public: Postgres prefers one with the name of the user, and the address can
+# name another. The schema stands in front, with a dot. A name that only ends like it, such as
+# "x.goose_db_version", would have a quote at its end.
+MIGRATIONS='"(.*\.)?goose_db_version"'
+migrated() { grep -qxE "$MIGRATIONS" <<< "$1"; }
 
 # tables <answer to app status> prints the names, and fails if they are not known.
 tables() {
@@ -342,20 +348,22 @@ tables() {
 }
 
 # lost <answer of the live version to app status> prints those that are gone. The table of
-# migrations is one of them also if the file is not there.
+# migrations is one of them also if the file does not name it.
 lost() {
-  local now name
+  local now name known
   now=$(tables "$1") || return 0
+  known=$(cat tables 2>/dev/null)
+  migrated "$known"$'\n'"$now" || echo '"goose_db_version"'
   while read -r name; do
     [[ $name =~ ^$JSON_TEXT$ && $'\n'$now$'\n' != *$'\n'"$name"$'\n'* ]] && echo "$name"
-  done < <({ echo "$MIGRATIONS"; cat tables 2>/dev/null; } | awk '!seen[$0]++')
+  done <<< "$known"
 }
 
 # remember <version> [names] writes them down, and also those names.
 remember() {
   local now
-  now=$(tables "$(app 40 "$1" status --json 2>/dev/null)") && [[ $'\n'$now$'\n' == *$'\n'"$MIGRATIONS"$'\n'* ]] &&
-    printf '%s\n' "$now" ${2:+"$2"} > tables.next && mv -f tables.next tables
+  now=$(tables "$(app 40 "$1" status --json 2>/dev/null)") && migrated "$now" &&
+    printf '%s\n' "$now" ${2:+"$2"} | awk '!seen[$0]++' > tables.next && mv -f tables.next tables
   return 0
 }
 
@@ -366,10 +374,13 @@ migrate() {
     answer=$(app 40 "$live" status --json 2>/dev/null)
     # A version from before the names were in the answer. The new one can say them.
     tables "$answer" > /dev/null || answer=$(app 40 "$1" status --json 2>/dev/null)
+    # Without an answer a loss would stay unseen, and then be forgotten below.
+    tables "$answer" > /dev/null || [[ $answer == *'"database":"ok"'* ]] ||
+      refuse "the database does not answer, so it was not changed. Try again when it does; null status shows more"
     gone=$(lost "$answer")
   fi
   # Migrations would make empty tables, and hide that the data is gone.
-  [[ $'\n'$gone$'\n' != *$'\n'"$MIGRATIONS"$'\n'* ]] ||
+  ! migrated "$gone" ||
     refuse "the database has no table of migrations, although version $live was live with it. Is it the right one? null restore brings the data back from a backup"
   attempt "the migration" 3600 "$1" migrate
   code=$?
