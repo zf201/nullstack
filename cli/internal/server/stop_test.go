@@ -142,3 +142,31 @@ func TestStopsWhatIsBusy(t *testing.T) {
 	}
 	s.wantStopped(v, "")
 }
+
+// A person stops the app while somebody deploys: between two steps the lock is free.
+func TestStopDuringADeploy(t *testing.T) {
+	s := newSite(t, "/home/site/app", quick)
+	first, second := version(1), version(2)
+	s.goLive(first)
+	s.put(second, "")
+	if out := s.person("stop"); !strings.Contains(out, "exit code 0") {
+		t.Fatal(out)
+	}
+	since := s.status().Stopped
+	for _, asked := range []string{"activate " + second + " " + first + " running", "activate " + second + " " + first + " 2020-01-01T00:00:00Z"} {
+		if stderr := s.failing(2, asked); !strings.Contains(stderr, "has stopped the app") {
+			t.Errorf("%s says\n%s", asked, stderr)
+		}
+	}
+	s.wantStopped(first, "")
+
+	t.Log("who knew it may start it")
+	s.want(0, "live: "+second, nil, "activate "+second+" "+first+" "+since)
+	s.wantLive(second, first)
+	s.want(0, "live: "+second, nil, "activate "+second+" "+first+" "+since) // repeated
+	s.person("stop")
+	if stderr := s.failing(2, "rollback "+second+" running"); !strings.Contains(stderr, "has stopped the app") {
+		t.Errorf("rollback says\n%s", stderr)
+	}
+	s.want(0, "live: "+first, nil, "rollback "+second+" "+s.status().Stopped)
+}

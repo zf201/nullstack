@@ -25,6 +25,7 @@ base=$PWD
 TOOLS='awk cat chmod curl cut date du env find flock grep head ln mkdir mktemp mv paste pgrep ps readlink rm sed sha256sum sleep sort stat tail timeout touch tr'
 
 VERSION='([0-9]{8}-[0-9]{6}-[0-9a-f]{7,12})'
+TIME='[-0-9TZ:]{20}' # as stopped prints it
 MAX_BYTES=200000000 # of an uploaded binary
 KEEP=5              # releases, besides the live and the previous one
 START_SECONDS=20    # for a version to answer; connecting to the database may take 10
@@ -43,7 +44,7 @@ refuse() { say "refused: $*"; exit 2; }
 stopped() {
   local since
   [ -e stopped ] || return 0
-  since=$(head -n 1 stopped | grep -xE '[-0-9TZ:]{20}') || since=$(date -u -r stopped +%Y-%m-%dT%H:%M:%SZ)
+  since=$(head -n 1 stopped | grep -xE "$TIME") || since=$(date -u -r stopped +%Y-%m-%dT%H:%M:%SZ)
   echo "$since"
 }
 
@@ -214,10 +215,13 @@ app() {
   timeout -k "$STOP_SECONDS" "$seconds" "${clean[@]}" "releases/$version/app" "$@" < /dev/null
 }
 
-# step <name> <seconds> <version> <arguments>: the output comes at the end, because the
+# step is attempt, and ends the script if it fails.
+step() { attempt "$@" || fail "$1 failed, the version that runs was not changed"; }
+
+# attempt <name> <seconds> <version> <arguments>: the output comes at the end, because the
 # app would die if it wrote into a lost connection.
-step() {
-  local name=$1 output code
+attempt() {
+  local output code
   shift
   output=$(app "$@" 2>&1)
   code=$?
@@ -226,8 +230,8 @@ step() {
     return
   fi
   [ -z "$output" ] || say "$output"
-  ((code == 124 || code == 137)) && say "it was stopped after $2 seconds"
-  fail "$name failed, the version that runs was not changed"
+  ((code == 124 || code == 137)) && say "it was stopped after $1 seconds"
+  return 1
 }
 
 # complete <version> <checksum>
@@ -324,39 +328,55 @@ stop_helpers() { stop $(helpers); }
 # The file tables has the names of the tables that the database had after the last migration.
 # So status notices if some are gone, such as after somebody has deleted the database. If
 # they are gone on purpose, delete the file: the next deploy writes it again.
+#
+# A name stays everywhere as the app writes it: a text in JSON, with its quotes. It can have
+# every character, and so nothing here has to understand it.
+JSON_TEXT='"([^"\]|\\.)*"'
+MIGRATIONS='"goose_db_version"' # the table without which no version could have been live
 
 # tables <answer to app status> prints the names, and fails if they are not known.
 tables() {
-  [[ $1 =~ \"tables\":\[([^]]*)\] ]] || return 1
-  tr -d '" ' <<< "${BASH_REMATCH[1]}" | tr , '\n'
+  [[ $1 =~ \"tables\":\[(($JSON_TEXT,?)*)\] ]] || return 1
+  grep -oE "$JSON_TEXT" <<< "${BASH_REMATCH[1]}"
+  return 0
 }
 
-# lost <answer to app status> prints those that are gone.
+# lost <answer of the live version to app status> prints those that are gone. The table of
+# migrations is one of them also if the file is not there.
 lost() {
   local now name
   now=$(tables "$1") || return 0
   while read -r name; do
-    [[ $'\n'$now$'\n' == *$'\n'"$name"$'\n'* ]] || echo "$name"
-  done < <(cat tables 2>/dev/null)
+    [[ $name =~ ^$JSON_TEXT$ && $'\n'$now$'\n' != *$'\n'"$name"$'\n'* ]] && echo "$name"
+  done < <({ echo "$MIGRATIONS"; cat tables 2>/dev/null; } | awk '!seen[$0]++')
 }
 
 # remember <version> [names] writes them down, and also those names.
 remember() {
   local now
-  now=$(tables "$(app 40 "$1" status --json 2>/dev/null)") && [ -n "$now" ] &&
+  now=$(tables "$(app 40 "$1" status --json 2>/dev/null)") && [[ $'\n'$now$'\n' == *$'\n'"$MIGRATIONS"$'\n'* ]] &&
     printf '%s\n' "$now" ${2:+"$2"} > tables.next && mv -f tables.next tables
   return 0
 }
 
 migrate() {
-  local live gone=''
+  local live gone='' answer code
   live=$(live)
-  [ -z "$live" ] || gone=$(lost "$(app 40 "$live" status --json 2>/dev/null)")
+  if [ -n "$live" ]; then
+    answer=$(app 40 "$live" status --json 2>/dev/null)
+    # A version from before the names were in the answer. The new one can say them.
+    tables "$answer" > /dev/null || answer=$(app 40 "$1" status --json 2>/dev/null)
+    gone=$(lost "$answer")
+  fi
   # Migrations would make empty tables, and hide that the data is gone.
-  [[ $'\n'$gone$'\n' != *$'\ngoose_db_version\n'* ]] ||
+  [[ $'\n'$gone$'\n' != *$'\n'"$MIGRATIONS"$'\n'* ]] ||
     refuse "the database has no table of migrations, although version $live was live with it. Is it the right one? null restore brings the data back from a backup"
-  step "the migration" 3600 "$1" migrate
+  attempt "the migration" 3600 "$1" migrate
+  code=$?
+  # Also after a failure: the migrations before it stay, and what they have renamed or
+  # deleted is not lost.
   remember "$1" "$gone"
+  ((code == 0)) || fail "the migration failed, the version that runs was not changed"
 }
 
 # shut <since> stops the app, and keeps run.sh, start.php and cron from starting it. The
@@ -597,11 +617,14 @@ failed() {
   exit 3
 }
 
-# agreed <expected> <version>: somebody has agreed to replace the version that was live then.
-# It is compared under the lock, so nobody can come in between. The version itself may be
-# live already: then a command is repeated after a lost connection.
+# agreed <expected> <version> [running or since when it was stopped]: somebody has agreed to
+# replace the version that was live then. It is compared under the lock, so nobody can come in
+# between. The version itself may be live already: then a command is repeated after a lost
+# connection. And who has stopped the app since then did not want it to start again.
 agreed() {
-  local now
+  local now since
+  since=$(stopped)
+  [ -z "${3-}" ] || [ -z "$since" ] || [ "$since" = "$3" ] || refuse "a person has stopped the app in the meantime, so it stays stopped"
   now=$(live)
   now=${now:-none}
   [ "$now" = "$1" ] || [ "$now" = "$2" ] || refuse "version $now is live now, and not $1, so nothing was changed"
@@ -612,7 +635,7 @@ rollback() {
   version=$(previous)
   [ -n "$version" ] || refuse "there is no previous version"
   need "$version"
-  [ -z "$1" ] || agreed "$1" "$version"
+  [ -z "$1" ] || agreed "$1" "$version" "${2-}"
   # After a rollback the previous version is the live one. So a repeated rollback stays
   # there, and does not go forward again to the version that was left.
   # shellcheck disable=SC2046 # one argument for each process
@@ -658,7 +681,7 @@ status() {
   if web_differs; then differs=true; fi
   scripts=$(cat remote.sh run.sh | sha256sum | head -c 12) # null compares them with its own
   printf '{"app": %s, "running": %s, "live": %s, "previous": %s, "releases": %s, "alsoRunning": %s, "uptimeSeconds": %d, "memoryBytes": %d, "diskBytes": %d, "webServerDiffers": %s, "scripts": "%s", "stopped": %s, "missingTables": %s}\n' \
-    "$app" "$running" "$(quote "$version")" "$(quote "$before")" "$(releases | list)" "$(list <<< "$others")" "${uptime:-0}" "$((${memory:-0} * 1024))" "$((${disk:-0} * 1024))" "$differs" "$scripts" "$(quote "$(stopped)")" "$(lost "$app" | list)"
+    "$app" "$running" "$(quote "$version")" "$(quote "$before")" "$(releases | list)" "$(list <<< "$others")" "${uptime:-0}" "$((${memory:-0} * 1024))" "$((${disk:-0} * 1024))" "$differs" "$scripts" "$(quote "$(stopped)")" "[$(lost "$app" | paste -sd , -)]"
 }
 
 # logs prints the log, and to standard error what does not get into it: crashes, and
@@ -707,18 +730,18 @@ main() {
       migrate) migrate "$version" ;;
       activate) change "$version" activate ;;
     esac
-  elif [[ $asked =~ ^activate\ $VERSION\ ($VERSION|none)$ ]]; then
-    local version=${BASH_REMATCH[1]} expected=${BASH_REMATCH[2]}
+  elif [[ $asked =~ ^activate\ $VERSION\ ($VERSION|none)(\ (running|$TIME))?$ ]]; then
+    local version=${BASH_REMATCH[1]} expected=${BASH_REMATCH[2]} was=${BASH_REMATCH[5]}
     need "$version"
     lock 0
-    agreed "$expected" "$version"
+    agreed "$expected" "$version" "$was"
     change "$version" activate
-  elif [[ $asked =~ ^rollback(\ $VERSION)?$ ]]; then
-    local expected=${BASH_REMATCH[2]}
+  elif [[ $asked =~ ^rollback(\ $VERSION(\ (running|$TIME))?)?$ ]]; then
+    local expected=${BASH_REMATCH[2]} was=${BASH_REMATCH[4]}
     lock 0
-    rollback "$expected"
+    rollback "$expected" "$was"
   else
-    refuse "this key may: status, web, logs <1 to 5000>, pending, check, backup, migrate or activate <version>, put <version> <sha256>, rollback; activate and rollback also with the version that must be live now"
+    refuse "this key may: status, web, logs <1 to 5000>, pending, check, backup, migrate or activate <version>, put <version> <sha256>, rollback; activate and rollback also with the version that must be live now, and then with running or the time since which the app is stopped"
   fi
 }
 main "$@"

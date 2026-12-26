@@ -77,6 +77,9 @@ func (c *serverCommand) rollback() error {
 	// rollback finds the target live already.
 	s.agreed = func() error {
 		now, err := s.state(c.ctx)
+		if err == nil {
+			err = stoppedSince(before, now)
+		}
 		if err == nil && now.Live != target && (now.Live != before.Live || now.Previous != target) {
 			err = &changed{fmt.Sprintf("somebody else has deployed in the meantime: %s is live now, and before it was %s.\nYou have agreed to go back from %s to %s", orNothing(now.Live), orNothing(now.Previous), before.Live, target)}
 		}
@@ -89,7 +92,7 @@ func (c *serverCommand) rollback() error {
 		st, err := s.settled()
 		return st.Works(target), err
 	}
-	out, err := s.step("Go back", nil, "rollback "+before.Live, nil, isBack, func(string) string { return "tried on the server, and then switched" })
+	out, err := s.step("Go back", nil, "rollback "+before.Live+" "+orRunning(before.Stopped), nil, isBack, func(string) string { return "tried on the server, and then switched" })
 	// Without an answer, isBack has looked.
 	if said := deploy.Lines(out); err == nil && len(said) > 0 && said[len(said)-1] != "live: "+target {
 		err = &changed{fmt.Sprintf("the server has gone back to another version than %s. It says: %s", target, said[len(said)-1])}

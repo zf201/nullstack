@@ -48,6 +48,11 @@ func main() {
 		if broken == "migrate" {
 			fail("migration 2 failed, nothing of it was applied")
 		}
+		if broken == "rename-and-fail" { // the first of two migrations stays
+			content, _ := os.ReadFile("tables-of-test")
+			os.WriteFile("tables-of-test", []byte(strings.Replace(string(content), "customers", "clients", 1)), 0o600)
+			fail("migration 2 failed, nothing of it was applied")
+		}
 		if broken == "slow-migrate" { // writes before and after a test cuts the connection
 			fmt.Println("begin")
 			time.Sleep(3 * time.Second)

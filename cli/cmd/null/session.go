@@ -164,7 +164,16 @@ func (e *changed) Error() string { return e.text }
 // isChanged also knows the answer of remote.sh, which looks once more under its lock.
 func isChanged(err error) bool {
 	_, ok := errors.AsType[*changed](err)
-	return ok || failedWith(err, 2, " is live now, and not ")
+	return ok || failedWith(err, 2, " is live now, and not ") || failedWith(err, 2, "has stopped the app in the meantime")
+}
+
+// stoppedSince is an error if a person has stopped the app after another has agreed to a
+// deploy or a rollback, which would start it again.
+func stoppedSince(before, now deploy.State) error {
+	if now.Stopped == "" || now.Stopped == before.Stopped {
+		return nil
+	}
+	return &changed{"a person has stopped the app in the meantime, so nothing more was done, and it stays stopped"}
 }
 
 func (s *session) sleep(d time.Duration) error {

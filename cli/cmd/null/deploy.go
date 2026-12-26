@@ -421,7 +421,7 @@ func (d *deployment) send() error {
 		st, err := d.settled()
 		return st.Works(d.version), err
 	}
-	if _, err := d.step("Go live", nil, "activate "+d.version+" "+orNone(d.before.Live), nil, isLive, func(string) string { return "tried on the server, and then switched" }); err != nil {
+	if _, err := d.step("Go live", nil, "activate "+d.version+" "+orNone(d.before.Live)+" "+orRunning(d.before.Stopped), nil, isLive, func(string) string { return "tried on the server, and then switched" }); err != nil {
 		return d.failed("Go live", err, lastWords+" Correct the code, commit, and null deploy")
 	}
 	return nil
@@ -520,6 +520,9 @@ func (d *deployment) unchanged() error {
 	if err != nil {
 		return err
 	}
+	if err := stoppedSince(d.before, st); err != nil {
+		return err
+	}
 	if st.Live != d.before.Live && st.Live != d.version {
 		return &changed{fmt.Sprintf("somebody else has deployed in the meantime: %s is live now, and you have agreed to replace %s", orNothing(st.Live), orNothing(d.before.Live))}
 	}
@@ -532,6 +535,14 @@ func orNone(version string) string {
 		return "none"
 	}
 	return version
+}
+
+// orRunning is how remote.sh calls it that nobody has stopped the app.
+func orRunning(since string) string {
+	if since == "" {
+		return "running"
+	}
+	return since
 }
 
 // shellWord quotes a path for a command that a person copies, if it has to be.
@@ -628,8 +639,7 @@ func (s *session) liveNow(err error, before string) string {
 	st, stateErr := s.state(s.ctx)
 	switch {
 	case stateErr == nil && st.Stopped != "" && !st.Running:
-		return "The app is stopped, as before. null restart starts " + st.Live + "."
-
+		return "The app is stopped. null restart starts " + st.Live + "."
 	case stateErr != nil:
 		return "What is live is not known, because the server does not answer now. Before, it was " + orNothing(before) + "; null status shows it when the server is back."
 	case len(st.AlsoRunning) > 0:

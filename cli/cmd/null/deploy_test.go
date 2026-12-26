@@ -21,7 +21,7 @@ import (
 
 func TestOnlyAPersonMayDeploy(t *testing.T) {
 	root := newProject(t, fakeDev)
-	for _, args := range [][]string{{"deploy"}, {"rollback"}, {"restart"}, {"stop"}} {
+	for _, args := range [][]string{{"deploy"}, {"rollback"}, {"restart"}, {"stop"}, {"restore", "backups/a.dump"}} {
 		cmd := null(t, root, args...)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // without a terminal
 		cmd.Stdin = strings.NewReader("shop\nshop\nyes\n")
@@ -45,7 +45,7 @@ func TestOnlyAPersonMayDeploy(t *testing.T) {
 		}
 		t.Logf("%s", stdout)
 	}
-	for _, args := range [][]string{{"deploy", "--yes"}, {"rollback", "shop"}, {"restart", "--force"}, {"stop", "--yes"}, {"status", "x"}, {"logs", "x"}, {"logs", "0"}, {"logs", "5001"}, {"logs", "5", "6"}} {
+	for _, args := range [][]string{{"deploy", "--yes"}, {"rollback", "shop"}, {"restart", "--force"}, {"stop", "--yes"}, {"restore", "--yes"}, {"restore", "a", "b"}, {"restore", "--keep-jobs"}, {"status", "x"}, {"logs", "x"}, {"logs", "0"}, {"logs", "5001"}, {"logs", "5", "6"}} {
 		if code, _, stderr := finish(t, null(t, root, args...)); code != 2 || stderr == "" {
 			t.Errorf("null %v = %d, %q; want 2 and why", args, code, stderr)
 		}

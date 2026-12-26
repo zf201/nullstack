@@ -139,7 +139,11 @@ func (s *session) appRows(st deploy.State, row func(m mark, what, text, fix stri
 			if st.LostDatabase() {
 				text = "it is empty, or not the one that this version had. It lacks the tables "
 			}
-			row(problem, "Database", text+strings.Join(few(st.MissingTables, 8), ", "), "null restore brings them back from a backup. If it is the wrong database: null env set DATABASE_URL")
+			fix := "null restore brings them back from a backup. If it is the wrong database: null env set DATABASE_URL"
+			if !st.LostDatabase() {
+				fix += ".\nIf somebody has deleted them on purpose, delete the file tables in " + s.target.Folder + " on the server"
+			}
+			row(problem, "Database", text+strings.Join(few(st.MissingTables, 8), ", "), fix)
 		} else if n := len(a.PendingMigrations); n > 0 {
 			row(warn, "Database", fmt.Sprintf("answers, but lacks %d %s of the live version: %s", n, plural(n, "migration", "migrations"), strings.Join(few(a.PendingMigrations, 8), ", ")), "null deploy")
 		} else {

@@ -63,6 +63,22 @@ func TestStop(t *testing.T) {
 	session.Answer("Type shop to ", "no")
 	s.ends(session, 1)
 
+	t.Log("who agreed to a deploy or a rollback has not agreed to start what somebody stops then")
+	live := s.Shell(`readlink apps/shop/app`)
+	for _, command := range []string{"deploy", "rollback"} {
+		s.Shell(`mv apps/shop/stopped before; echo 20261224-120000-abcdef0 > apps/shop/previous; mkdir -p apps/shop/releases/20261224-120000-abcdef0; cp apps/shop/app apps/shop/releases/20261224-120000-abcdef0/app`)
+		session = s.terminal(command)
+		session.Expect("Type shop to ")
+		s.Shell(`mv before apps/shop/stopped`)
+		session.Answer("", "shop")
+		session.Answer("Enter passphrase", passphrase)
+		s.ends(session, 1, "person has stopped the app in the meantime", "The app is stopped.")
+		if got := s.Shell(`pgrep -xf './app serve' || true`); got != "" || s.Shell(`readlink apps/shop/app`) != live {
+			t.Errorf("null %s has started it", command)
+		}
+	}
+	s.Shell(`rm -f apps/shop/previous`)
+
 	t.Log("a restart that does not work, and one that does")
 	s.Shell(`cd apps/shop && cp -p .env good && echo SMTP_URL=smtp://only-on-trial >> .env`)
 	session = s.terminal("restart")
@@ -103,6 +119,15 @@ func TestLostDatabase(t *testing.T) {
 	if code != 1 || !strings.Contains(stdout, "is empty, or not the one") || !strings.Contains(stdout, "null restore") || strings.Contains(stdout, "null deploy") {
 		t.Errorf("status = %d\n%s", code, stdout)
 	}
+	t.Log("names that SQL has to quote")
+	s.Shell(`cd apps/shop && echo '"\"order\""' >> tables && rm tables-of-test && echo 'goose_db_version customers' > tables-of-test`)
+	if code, stdout, stderr := finish(t, s.null("status")); code != 1 || !strings.Contains(stdout, `lacks tables that this version had: "order"`) || !strings.Contains(stdout, "null restore") {
+		t.Errorf("status = %d\n%s%s", code, stdout, stderr)
+	}
+	if code, stdout, _ := finish(t, s.null("status", "--json")); code != 1 || !strings.Contains(stdout, `"missingTables":["\"order\""]`) {
+		t.Errorf("status --json = %d\n%s", code, stdout)
+	}
+	s.Shell(`: > apps/shop/tables-of-test`)
 	s.ends(s.terminal("deploy"), 1, "othing was sent", "null restore", "cd /home/site/apps/shop && ./app migrate", "null env set DATABASE_URL")
 
 	t.Log("an app that does not start: its own words, and no guess about PORT")
