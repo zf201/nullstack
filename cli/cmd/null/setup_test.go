@@ -34,6 +34,7 @@ type hosted struct {
 	root   string // of the project
 	home   string // of the person, on this computer
 	config string // their ssh config
+	temp   string // for null alone, so that a test sees what it leaves behind
 }
 
 const appFolder = servertest.Home + "/apps/shop"
@@ -41,6 +42,18 @@ const appFolder = servertest.Home + "/apps/shop"
 func newHosted(t *testing.T) *hosted {
 	t.Helper()
 	h := &hosted{Server: servertest.Start(t), t: t, root: newProject(t, fakeDev), home: t.TempDir()}
+	// t.TempDir is too long for the socket of ssh.
+	temp, err := os.MkdirTemp("/tmp", "null-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.temp = temp
+	t.Cleanup(func() {
+		if left, err := os.ReadDir(temp); err != nil || len(left) > 0 {
+			t.Errorf("null has left behind: %v, %v", left, err)
+		}
+		os.RemoveAll(temp)
+	})
 	for _, file := range []string{".env.example", "internal/settings/settings.go"} {
 		content, err := os.ReadFile(filepath.Join(templateFolder(t), file))
 		if err != nil {
@@ -67,7 +80,7 @@ func newHosted(t *testing.T) *hosted {
 // null prepares a call of null by this person.
 func (h *hosted) null(args ...string) *exec.Cmd {
 	cmd := null(h.t, h.root, args...)
-	cmd.Env = append(cmd.Env, "SSH_CONFIG_OF_TEST="+h.config, "HOME="+h.home, "XDG_CONFIG_HOME=", "SSH_AUTH_SOCK=", "TERM=xterm", "CI=", "NO_COLOR=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd.Env = append(cmd.Env, "SSH_CONFIG_OF_TEST="+h.config, "HOME="+h.home, "XDG_CONFIG_HOME=", "SSH_AUTH_SOCK=", "TMPDIR="+h.temp, "TERM=xterm", "CI=", "NO_COLOR=1", "GIT_CONFIG_GLOBAL=/dev/null")
 	return cmd
 }
 

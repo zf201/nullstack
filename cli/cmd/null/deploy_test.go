@@ -574,7 +574,6 @@ func TestSomebodyElseDuringTheWait(t *testing.T) {
 }
 
 func TestDeployWithABadConnection(t *testing.T) {
-	before, _ := filepath.Glob(filepath.Join(os.TempDir(), "null-deploy-*"))
 	s := newShop(t)
 	// The site of before is still what visitors see.
 	s.Shell(`mv public_html/.htaccess htaccess; echo old > public_html/index.html`)
@@ -636,9 +635,6 @@ func TestDeployWithABadConnection(t *testing.T) {
 	}
 	if out, _ := exec.Command("pgrep", "-f", "null-[0-9]*/s -o ControlMaster=yes.*-p "+s.SSHPort).Output(); len(out) > 0 {
 		t.Errorf("a login is left behind: %s", out)
-	}
-	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "null-deploy-*")); len(left) > len(before) {
-		t.Errorf("left behind: %v, before %v", left, before)
 	}
 }
 
