@@ -84,8 +84,8 @@
 
 :root {
   color-scheme: light dark; /* the system decides, until public/theme.js sets data-theme */
-  /* Measures that change with the device, so they are not in @theme. A class uses them
-     as h-(--control-h). */
+  /* Measures and durations. Some change below on touch screens or with reduced motion,
+     so they are not in @theme. A class uses them as h-(--control-h). */
   --control-h: 32px; /* buttons and inputs */
   --control-h-sm: 28px;
   --row-h: 40px; /* of a table */
@@ -93,7 +93,7 @@
   --rail-w: 56px; /* the sidebar with icons only */
   --fast: 120ms; /* colours, and what closes */
   --enter: 160ms; /* menus */
-  --slow: 200ms; /* dialogs, the sidebar */
+  --slow: 200ms; /* dialogs, toasts, the sidebar */
 }
 :root[data-theme="light"] {
   color-scheme: light;

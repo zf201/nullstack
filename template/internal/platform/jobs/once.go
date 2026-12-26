@@ -18,8 +18,11 @@ import (
 // a key at the same time, the second waits for the end of the first, and saves its job
 // only if the first is undone.
 //
-// The key is kept for settings.JobKeyRetention and is in the backups, so it holds IDs and days, no
-// names or addresses. Whoever saves several jobs in one transaction should go through
+// If it returns an error, undo the transaction: the key may be in it already, and saved
+// without its job it would keep the job from ever being saved.
+//
+// The key is kept for settings.JobKeyRetention and is in the backups, so it holds IDs
+// and days, no names or addresses. Whoever saves several jobs in one transaction should go through
 // them in a fixed order, or two such transactions may wait for each other, and
 // Postgres ends one of them with an error.
 //

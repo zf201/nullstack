@@ -182,6 +182,8 @@ func checkedSettings(s settingsFacts) (config.Config, error) {
 	return config.Load(s.getenv)
 }
 
+// lookAtSettings also names what the environment sets, because a change of .env does
+// nothing for those.
 func lookAtSettings(s settingsFacts, invalid error) finding {
 	const what = ".env"
 	others := ""
@@ -275,7 +277,8 @@ func lookAtWebPort(ctx context.Context, s settingsFacts, api int) finding {
 	return lookAtPort(ctx, s, what, port, nil)
 }
 
-// lookAtPort only warns if null dev of this project has the port.
+// lookAtPort only warns if a program of this project has the port, which most likely is
+// null dev, or if it cannot see whose program has it. Another program is a problem.
 func lookAtPort(ctx context.Context, s settingsFacts, setting string, port int, invalid error) finding {
 	if invalid != nil {
 		return finding{mark: unchecked, what: setting, text: notRight}
@@ -363,6 +366,7 @@ func sameFolder(a, b string) bool {
 	return err == nil && os.SameFile(first, second)
 }
 
+// lookAtDatabase only warns of what null dev or a moment of waiting repairs.
 func lookAtDatabase(d databaseFacts) finding {
 	const what = "database"
 	switch {

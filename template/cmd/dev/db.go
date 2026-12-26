@@ -111,6 +111,7 @@ func otherDatabase(dotEnv string) (theirs, ours string, err error) {
 	return theirs, ours, nil
 }
 
+// dbUp leaves a database alone that already answers, also one that is not in Docker.
 func dbUp(ctx context.Context, t *tool, _ []string) error {
 	cfg, local, err := localDatabase(t.out)
 	if err != nil {

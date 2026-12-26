@@ -175,7 +175,7 @@ The database is gone, or its data is wrong.
 
    If it fails with `permission denied to create extension`, have an administrator of the database create that extension in the new database, and run it again with `--no-comments` after `--no-privileges`.
 5. **Point `DATABASE_URL` to the new database**, run `app migrate`, and start the app. Keep the old database until you are sure.
-6. **Think of what came after the backup.** Data from after it is lost. Jobs that were waiting then run again, such as mails. If they must not, run `TRUNCATE river_job` in the new database before you start the app.
+6. **Think of what came after the backup.** Data from after it is lost. Jobs that were waiting then run again, such as mails. If they must not, run `TRUNCATE river_job` in the new database before you start the app. The new database does not know what the app did after the backup: if a daily job ran since then, it runs again, and sends its mails again, also with `InsertOnceTx` and an empty `river_job`.
 7. Run `app backup`.
 
 ## Change the key

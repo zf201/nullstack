@@ -773,25 +773,29 @@ func (m *module) ListsMoney() bool {
 // maxSecondary is how many facts fit below the name on a phone, on one line or two.
 const maxSecondary = 3
 
-// Secondary is what a phone shows below the label, where there is no room for columns:
-// the first choice, day, amount and yes or no, then what the record belongs to, and
-// another text. They need not be among the columns.
-func (m *module) Secondary() (parts []string) {
-	add := func(part string) {
-		if len(parts) < maxSecondary {
-			parts = append(parts, part)
+// fact is one part of the line below the label on a phone. The field is empty for the
+// name of the parent.
+type fact struct{ field, show string }
+
+// facts are what a phone shows below the label, where there is no room for columns: the
+// first choice, day, amount and yes or no, then what the record belongs to, and another
+// text. They need not be among the columns.
+func (m *module) facts() (facts []fact) {
+	add := func(field, show string) {
+		if len(facts) < maxSecondary {
+			facts = append(facts, fact{field, show})
 		}
 	}
 	first := func(show func(f field) string, kinds ...string) {
 		for _, f := range m.Fields {
 			if f.JSON != m.Label.JSON && slices.Contains(kinds, strings.TrimSuffix(f.Kind, "?")) {
-				add(show(f))
+				add(f.JSON, show(f))
 				return
 			}
 		}
 	}
 	if choices := m.ChoiceFields(); len(choices) > 0 {
-		add(choices[0].Cell(m.Var))
+		add(choices[0].JSON, choices[0].Cell(m.Var))
 	}
 	// Without a heading, "–" would say nothing, and neither would "No".
 	filled := func(f field) string {
@@ -804,10 +808,33 @@ func (m *module) Secondary() (parts []string) {
 	first(filled, "money")
 	first(func(f field) string { return fmt.Sprintf("%s.%s && %q", m.Var, f.JSON, f.Label) }, "bool")
 	if m.Parent != nil {
-		add(m.Var + "." + m.Parent.NameJSON)
+		add("", m.Var+"."+m.Parent.NameJSON)
 	}
 	first(func(f field) string { return f.Cell(m.Var) }, "email", "string")
+	return facts
+}
+
+// Secondary are the facts as expressions.
+func (m *module) Secondary() (parts []string) {
+	for _, f := range m.facts() {
+		parts = append(parts, f.show)
+	}
 	return parts
+}
+
+// InColumn is the rest of the column of a field.
+func (m *module) InColumn(f field) string {
+	return strings.Replace(f.names.Replace(f.column), "$below", m.HideBelow(f.JSON), 1)
+}
+
+// HideBelow is where a column leaves; the one of the parent has no field. What a phone
+// shows below the label has its column, if there is one, from where that line ends, or it
+// would be nowhere in between. All others wait for more room, so that the label keeps enough.
+func (m *module) HideBelow(field string) string {
+	if slices.ContainsFunc(m.facts(), func(f fact) bool { return f.field == field }) {
+		return "sm"
+	}
+	return "md"
 }
 
 // Note is the choice shown next to the title, and Details are the fields below it.

@@ -4,11 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
+    <!-- The bar of the browser on phones: the two values of --color-page in src/styles.css. -->
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b0f11" media="(prefers-color-scheme: dark)" />
+    <!-- The name is also in src/lib/app.ts, public/icon.svg and AppName of settings.go. -->
     <title>Nullapp</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="preload" href="/src/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- Before the app and not a module, so that the page never flashes in the other theme. -->
     <script src="/theme.js"></script>
   </head>
   <body>
