@@ -23,7 +23,7 @@ import (
 type Service struct {
 	pool *pgxpool.Pool
 	jobs *jobs.Client
-	key  []byte
+	key  []byte // see keyed
 }
 
 // NewService returns a service that stores users in pool, and saves its jobs with j.

@@ -261,6 +261,8 @@ func migrate(ctx context.Context, stdout, stderr io.Writer) error {
 	return err
 }
 
+// migrationStatus prints the names of the pending migrations, one on each line, and
+// nothing if there are none, for scripts that deploy.
 func migrationStatus(ctx context.Context, stdout io.Writer) error {
 	cfg, err := loadConfig()
 	if err != nil {

@@ -68,6 +68,8 @@ func mailbox(email string) string {
 	return name + "@" + domain
 }
 
+// count adds one use to a limit, and returns an error once there are more than most in
+// the period. The key is hashed, so the table has no addresses.
 func (s *Service) count(ctx context.Context, key string, most int32) error {
 	limit, err := db.New(s.pool).CountUse(ctx, db.CountUseParams{Key: s.keyed("limit", key), Period: settings.SignInMailPeriod})
 	if err != nil || limit.Used <= most {
@@ -87,6 +89,8 @@ func (s *Service) newKnown(email string) string {
 	return id + "." + base64.RawURLEncoding.EncodeToString(s.keyed("browser", id+" "+email))
 }
 
+// knownBrowser reports whether known was made by newKnown for this address, and which
+// browser it is. A cookie from somebody else, or none at all, is not known.
 func (s *Service) knownBrowser(known, email string) (id string, ok bool) {
 	id, proof, _ := strings.Cut(known, ".")
 	sum, err := base64.RawURLEncoding.DecodeString(proof)

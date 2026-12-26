@@ -60,6 +60,7 @@ func CheckURL(url string) error {
 	return err
 }
 
+// nothingToClose is the closer of the stores that opened nothing themselves.
 type nothingToClose struct{}
 
 func (nothingToClose) Close() error { return nil }

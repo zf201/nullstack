@@ -26,6 +26,8 @@ func RegisterJobs(j *jobs.Client, s *Service, sender mail.Sender, to string) {
 	jobs.Add(j, &createdWorker{service: s, sender: sender, to: to})
 }
 
+// createdWorker does the createdJobs. If Work returns an error, the job is tried again
+// later. nil means that it is done.
 type createdWorker struct {
 	river.WorkerDefaults[createdJob]
 	service *Service

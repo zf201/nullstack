@@ -12,6 +12,8 @@ import (
 	"example.com/app/internal/settings"
 )
 
+// What the operations take and answer. Caller has the cookies and the network of who
+// asks. SetCookie is a list, because one answer may set some cookies and remove others.
 type signUpInput struct {
 	httpx.Caller
 	Body NewUser
@@ -146,6 +148,8 @@ func NewAuthenticator(pool *pgxpool.Pool, secure bool) httpx.Authenticator {
 	return authenticator{&Service{pool: pool}, cookies{secure}}
 }
 
+// authenticator asks for the user at each request, so that a session that was ended
+// elsewhere stops working at once.
 type authenticator struct {
 	service *Service
 	cookies cookies
@@ -169,6 +173,8 @@ const (
 	knownCookie   = "known"   // who has signed in here before, see countMail
 )
 
+// cookies makes the cookies of this module. secure says that the app is at an https
+// address.
 type cookies struct{ secure bool }
 
 // name has the prefix __Host-, with which browsers take a cookie only from this host
@@ -197,10 +203,12 @@ func (c cookies) request(token string) http.Cookie {
 	return c.make(requestCookie, token, 3*settings.SignInCodeTTL)
 }
 
+// remove returns a cookie that is already over, with which the browser deletes its own.
 func (c cookies) remove(kind string) http.Cookie {
 	return c.make(kind, "", -time.Second)
 }
 
+// origin is where a request for a code comes from.
 func (c cookies) origin(caller httpx.Caller) Origin {
 	return Origin{Network: caller.Network(), Known: caller.Cookie(c.name(knownCookie))}
 }

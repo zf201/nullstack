@@ -17,6 +17,7 @@ type Outbox struct {
 	sent []mail.Message
 }
 
+// Send keeps the message, or fails with Err and keeps nothing.
 func (o *Outbox) Send(_ context.Context, m mail.Message) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()

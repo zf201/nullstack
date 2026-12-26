@@ -1,4 +1,8 @@
 // Package customers keeps the people and companies the app's users work for.
+//
+// It is the module to copy patterns from, and null make module writes others like it.
+// This file has the types of the API, service.go the rules, queries.sql the SQL, http.go
+// the operations, and jobs.go what is done later. cmd/app/app.go connects them.
 package customers
 
 import (

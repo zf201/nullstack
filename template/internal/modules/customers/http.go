@@ -9,6 +9,8 @@ import (
 	"example.com/app/internal/platform/httpx"
 )
 
+// What the operations take and answer. Their tags are the rules for a request, which is
+// refused before a function below runs, and the web client is generated from them.
 type listInput struct {
 	CustomerFilter
 	After string `query:"after" doc:"The next value of the page before"`
