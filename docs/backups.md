@@ -158,7 +158,7 @@ The Postgres on your computer must be able to read the backup. If it cannot, `nu
 
 ## The worst day
 
-The database is gone, or its data is wrong. **Take your time: nothing on this list deletes anything**, and `null` says after each step how things are. `shop` stands for the name of your app.
+The database is gone, or its data is wrong. **Take your time: nothing before step 8 deletes data that the app uses**, and `null` says after each step how things are. `shop` stands for the name of your app.
 
 1. **Stop the app,** so that it changes nothing more. Visitors see that it is closed for now.
 
