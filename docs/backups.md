@@ -264,6 +264,8 @@ Jobs that were waiting in the backup are deleted, because most of them were done
    SELECT setval(pg_get_serial_sequence('customers', 'id'), coalesce(max(id), 0) + 1000000) FROM customers;
    ```
 
+   Another column that counts up by itself, such as the number of an invoice, goes back as well. Set it in the same way, to a number that nobody has been given yet.
+
    The foreign keys of other tables that lead to `customers` went with it. This gets all of them, and the indexes:
 
    ```sh
