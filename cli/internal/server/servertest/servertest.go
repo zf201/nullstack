@@ -5,8 +5,10 @@ package servertest
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -145,4 +147,56 @@ func command(t testing.TB, stdin []byte, name string, args ...string) string {
 		t.Fatalf("%s %s: %v\n%s%s", name, strings.Join(args, " "), err, out, stderr.String())
 	}
 	return string(out)
+}
+
+var (
+	apps      sync.Map
+	platforms = sync.OnceValues(func() (string, error) {
+		out, err := exec.Command("docker", "version", "--format", "{{.Server.Arch}}").Output()
+		return strings.TrimSpace(string(out)), err
+	})
+)
+
+// App builds testdata/app, which stands in for the app of a project. broken is one of the
+// ways in which it can fail, or empty.
+func App(t testing.TB, version, broken string) []byte {
+	t.Helper()
+	arch, err := platforms()
+	if err != nil {
+		t.Fatal(err)
+	}
+	build, _ := apps.LoadOrStore(version+" "+broken, sync.OnceValues(func() ([]byte, error) {
+		dir, err := os.MkdirTemp("", "nullstack-stand-in-")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(dir)
+		_, file, _, _ := runtime.Caller(0)
+		app := filepath.Join(dir, "app")
+		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-s -w -X main.version="+version+" -X main.broken="+broken, "-o", app, "./testdata/app")
+		cmd.Dir = filepath.Join(filepath.Dir(file), "..")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("%w\n%s", err, out)
+		}
+		return os.ReadFile(app)
+	}))
+	content, err := build.(func() ([]byte, error))()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return content
+}
+
+// GoLive makes a version of the stand-in the live one, past ssh. base is the folder of the
+// app, which already has the scripts and its .env.
+func (s *Server) GoLive(base, version string) {
+	s.t.Helper()
+	app := App(s.t, version, "")
+	run := func(stdin []byte, asked string) {
+		s.t.Helper()
+		command(s.t, stdin, "docker", "exec", "-i", "-u", User, "-e", "SSH_ORIGINAL_COMMAND="+asked, s.Name, "bash", base+"/remote.sh", "deploy")
+	}
+	run(app, fmt.Sprintf("put %s %x", version, sha256.Sum256(app)))
+	run(nil, "activate "+version)
 }

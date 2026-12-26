@@ -34,10 +34,15 @@ type site struct {
 }
 
 // TestMain limits how many servers run at once. The tests mostly wait, so on a computer
-// with few processors it can be more than Go would allow.
+// with few processors it can be more than Go would allow. go test -parallel 2 sets another
+// limit, for a computer on which others test too.
 func TestMain(m *testing.M) {
 	flag.Parse()
-	flag.Set("test.parallel", "6")
+	given := false
+	flag.Visit(func(f *flag.Flag) { given = given || f.Name == "test.parallel" })
+	if !given {
+		flag.Set("test.parallel", "6")
+	}
 	os.Exit(m.Run())
 }
 
@@ -233,35 +238,9 @@ func (s *site) waitFor(version string) {
 // version makes the nth version, in the order of time.
 func version(n int) string { return fmt.Sprintf("20261224-1200%02d-abcdef%d", n, n%10) }
 
-var (
-	binaries  sync.Map
-	platforms = sync.OnceValues(func() (string, error) {
-		out, err := exec.Command("docker", "version", "--format", "{{.Server.Arch}}").Output()
-		return strings.TrimSpace(string(out)), err
-	})
-)
-
 func binary(t *testing.T, version, broken string) []byte {
 	t.Helper()
-	arch, err := platforms()
-	must(t, err)
-	build, _ := binaries.LoadOrStore(version+" "+broken, sync.OnceValues(func() ([]byte, error) {
-		dir, err := os.MkdirTemp("", "nullstack-stand-in-")
-		if err != nil {
-			return nil, err
-		}
-		defer os.RemoveAll(dir)
-		file := filepath.Join(dir, "app")
-		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-s -w -X main.version="+version+" -X main.broken="+broken, "-o", file, "./testdata/app")
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("%w\n%s", err, out)
-		}
-		return os.ReadFile(file)
-	}))
-	content, err := build.(func() ([]byte, error))()
-	must(t, err)
-	return content
+	return servertest.App(t, version, broken)
 }
 
 // ---- The keys ----

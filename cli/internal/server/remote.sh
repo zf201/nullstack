@@ -366,9 +366,10 @@ switch() {
   mv -Tf app.next app || return 2
   mv -f previous.next previous
   before=$(mains | tr '\n' ' ')
+  # Before the old one ends, because run.sh then starts the new one at once.
+  place=$(place logs/app.log)
   # shellcheck disable=SC2086 # one argument for each process
   stop $before
-  place=$(place logs/app.log)
   errors=$(place logs/stderr.log)
   bash ./run.sh 9>&-
   started "$1" "$before" "$place" "$errors" || return 1

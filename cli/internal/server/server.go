@@ -60,6 +60,10 @@ const (
 	HtaccessEnd   = "# END nullstack"
 )
 
+// HtaccessTemplate returns the part of .htaccess with @PORT@ and @SECRET@ in it. null setup
+// lets the server fill them in, because the secret never leaves it.
+func HtaccessTemplate() string { return htaccess }
+
 // StartPHP returns start.php for the web folder. base is the folder of the app.
 func StartPHP(base string) (string, error) {
 	if err := checkBase(base); err != nil {
@@ -70,7 +74,7 @@ func StartPHP(base string) (string, error) {
 	}
 	// Quoted for the shell and then for PHP. PHP's own escapeshellarg drops letters like
 	// č in some locales.
-	return strings.NewReplacer("@RUN@", php(shellQuote(base+"/run.sh")), "@LOCK@", php(base+"/start.lock")).Replace(startPHP), nil
+	return strings.NewReplacer("@RUN@", php(ShellQuote(base+"/run.sh")), "@LOCK@", php(base+"/start.lock")).Replace(startPHP), nil
 }
 
 // secrets are the characters without a meaning in .htaccess, where $ and % have one that
@@ -97,7 +101,7 @@ func Crontab(base string) (string, error) {
 		return "", err
 	}
 	// cron ends a command at a %, also inside quotes.
-	run := "bash " + strings.ReplaceAll(shellQuote(base+"/run.sh"), "%", `\%`) + " > /dev/null 2>&1"
+	run := "bash " + strings.ReplaceAll(ShellQuote(base+"/run.sh"), "%", `\%`) + " > /dev/null 2>&1"
 	return "@reboot " + run + "\n*/30 * * * * " + run + "\n", nil
 }
 
@@ -122,7 +126,7 @@ func AuthorizedKey(base string, mode Mode, publicKey string) (string, error) {
 	if _, err := base64.StdEncoding.DecodeString(parts[1]); err != nil {
 		return "", errors.New("this is not a valid public key")
 	}
-	command := strings.ReplaceAll(shellQuote(base+"/remote.sh")+" "+string(mode), `"`, `\"`)
+	command := strings.ReplaceAll(ShellQuote(base+"/remote.sh")+" "+string(mode), `"`, `\"`)
 	// restrict: no terminal, no forwarding of ports, agent or X11, no ~/.ssh/rc.
 	return `restrict,command="bash ` + command + `" ` + publicKey + "\n", nil
 }
@@ -143,6 +147,16 @@ func oneLine(s string) bool {
 	return utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
-func shellQuote(s string) string {
+// StartPHPCall returns the text in start.php that starts the app in the folder base, by which
+// null setup knows the file as its own.
+func StartPHPCall(base string) (string, error) {
+	page, err := StartPHP(base)
+	_, call, _ := strings.Cut(page, "exec('bash ' . ")
+	call, _, _ = strings.Cut(call, " . ' > /dev/null")
+	return call, err
+}
+
+// ShellQuote makes one word for a shell.
+func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
