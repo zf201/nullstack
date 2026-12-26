@@ -1,6 +1,6 @@
 # Add a field
 
-This page adds a field to a module that is there: a phone number for each customer. It goes through every layer, from the table to the screen. [Structure](structure.md) explains why they are apart. For a whole new module, use [`null make module`](commands.md#null-make-module).
+This page adds a field to a module that is there: a phone number for each customer. It goes through every layer, from the table to the screen. [Structure](structure.md) explains why they are apart. For a whole new module, use [`null make module`](commands.md#null-make-module). To take a field away or change it, see [below](#remove-or-change-a-field).
 
 Leave `null dev` running, and use a second terminal in the folder of your project.
 
@@ -207,6 +207,60 @@ This can take a minute. If something is wrong, it says what, and often which com
 ```sh
 git add .
 git commit -m "Add a phone number to customers"
+```
+
+## Remove or change a field
+
+A deploy first applies the migrations, and then starts the new version. In between, and while it finishes its last requests, the old version works with the new tables. Adding a field does not disturb it. If you remove or rename a column, or change its type, every request that uses it fails until the new version has taken over. And if you have to go back to the old version, it no longer works at all.
+
+So this takes two deploys: first a version that does without the column, then the migration. `null check` [refuses](commands.md#unsafe-migrations) such a migration until you say that the first part is done.
+
+### Remove a field
+
+Say the notes of a customer go.
+
+**First deploy: the app no longer uses the column.**
+
+1. If the column is `NOT NULL` and has no default, give it one in a migration, or new rows are refused: `ALTER TABLE customers ALTER COLUMN notes SET DEFAULT '';`
+2. Take the field out of the pages, the types, the service and the queries.
+3. **In `queries.sql`, replace each `*` of this table with the names of the columns that stay**, also after `RETURNING`. `null gen` writes all columns that the table has now in place of a `*`, so the app would still ask for the old one.
+4. `null gen` now makes a type for the row of each query, such as `GetCustomerRow`, in place of `db.Customer`. With the same columns in the same order they are alike, so let `fromRow` take one of them, and convert the others: `fromRow(db.GetCustomerRow(row))`. The compiler names each place.
+5. `null check`, commit, deploy.
+
+**Second deploy: the column goes.** When the first version is live, and you do not want to go back to an older one:
+
+```sql
+-- +goose Up
+-- safe: the version that is live no longer uses it
+ALTER TABLE customers DROP COLUMN notes;
+```
+
+Now you can write `*` again. Whoever goes back from here gets the version of the first deploy, which works without the column. The data in the column is gone: only a [backup](backups.md) still has it.
+
+A whole table goes the same way: first deploy the app without the module, then `DROP TABLE`.
+
+### Rename a field, or change its type
+
+A new name is often not worth it. You can leave the column as it is, and call the field something else in Go, in the API and on the page.
+
+Otherwise add a new column and remove the old one. That takes four deploys, so that no change is lost while two versions run:
+
+1. **Add the new column**, with a default. The app writes both, and still reads the old one.
+2. **Copy what is older** in a migration, such as `UPDATE customers SET remarks = notes WHERE remarks <> notes;`. The app reads the new column, and still writes both.
+3. **The app no longer uses the old column**, as in the first deploy above.
+4. **Drop the old column.**
+
+Some types can change at once, because the old version does not notice, such as from `varchar(50)` to `text`. Then say so after `-- safe:`. Postgres may have to write the whole table again for a new type, and nobody can use it meanwhile.
+
+### Make a field required
+
+First deploy a version that always fills it in. Then:
+
+```sql
+-- +goose Up
+UPDATE customers SET phone = '' WHERE phone IS NULL;
+-- safe: the version that is live always fills it in
+ALTER TABLE customers ALTER COLUMN phone SET NOT NULL;
 ```
 
 ## A number that the app gives

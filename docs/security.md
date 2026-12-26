@@ -17,8 +17,9 @@ This page says what a new project protects, how, and what is still missing.
 - **Other sites cannot change data for your user.** When a page of another site sends a request that can change data (POST, PUT, PATCH, DELETE), it is refused, unless [`AllowedOrigins`](settings.md#allowed-origins) lists that site. So you need no CSRF tokens, as long as you follow one rule: **never change data in a GET operation**. A GET from another site does run, although that site cannot read the answer.
 - **The browser loads only from your own app.** A Content Security Policy blocks other addresses and all inline scripts and styles. Other sites cannot show your app in a frame. This holds for the built app: under `null dev` the pages come from Vite, without this policy, so try the built app before you rely on something from another address. To allow an address, see [Settings](settings.md#constants-in-settingsgo).
 - **HTTPS.** In production, `BASE_URL` must be `https://`, and browsers are told to use only HTTPS for a year. The app itself listens on `127.0.0.1`, so a web server with a certificate goes in front of it.
+- **Only that web server can use the app.** It sends a secret with each request, [`PROXY_SECRET`](settings.md#proxy_secret), and production refuses everything else with 403, before it looks at anything else in the request. So on a shared server other customers cannot call the app and pretend to be any visitor. [What they still could do](sign-in.md#what-the-web-server-has-to-send) is in the page about sign-in.
 - **Errors do not tell secrets.** The answer only says "Internal Server Error", and the reason is [in the log](logs.md). Messages about wrong settings never show a password.
-- **Backups are encrypted** before they leave the server, with a key that cannot open them again. They leave out the rows that nobody needs after a restore. See [Backups](backups.md).
+- **Backups are encrypted** before they leave the server, with a key that cannot open them again. They leave out the rows that nobody needs after a restore. See [Backups](backups.md). Those that a deploy makes before it changes the tables also stay on the server, where only the user of the app can read them. They are not encrypted.
 - **Search engines** are asked to leave the API alone, by `web/public/robots.txt`. That is a request, not a protection.
 
 ## Packages
@@ -49,7 +50,7 @@ Pinned actions do not update themselves. Dependabot can propose newer ones: add 
 
 ## Secrets
 
-Secrets, such as [`APP_KEY`](settings.md#app_key), are in the environment, and on your computer in `.env`, which git ignores. The password in `compose.yaml` is committed on purpose. It is only for the database on your computer, which nobody else can reach.
+Secrets, such as [`APP_KEY`](settings.md#app_key) and [`PROXY_SECRET`](settings.md#proxy_secret), are in the environment, and on your computer in `.env`, which git ignores. The password in `compose.yaml` is committed on purpose. It is only for the database on your computer, which nobody else can reach.
 
 ## Report a problem
 

@@ -103,7 +103,7 @@ If it was killed, the app and the web server may go on and keep the ports. The n
 
 ### `null check`
 
-Builds the Go code, compares the generated files with their sources, then runs the linters and all tests, and tries to build the web app. It changes no file, so the build that `web/dist` holds stays as it is. The database must run.
+Builds the Go code, compares the generated files with their sources, looks for [migrations that would break the running app](#unsafe-migrations), then runs the linters and all tests, and tries to build the web app. It changes no file, so the build that `web/dist` holds stays as it is. The database must run.
 
 | Flag | Meaning |
 |---|---|
@@ -125,6 +125,24 @@ If the Go code does not build, the checks that need it do not run, because they 
 If a check fails, you see the first failures with their file and line and the end of the output, at most about 60 lines, and a command that repairs them if there is one. The last line of a shortened output names a temporary file with all of it. The next failure of the same check replaces that file.
 
 If `web/package-lock.json` is not the one of the main branch, it also checks [the age of the packages](security.md#packages).
+
+#### Unsafe migrations
+
+During a deploy the old version of the app still runs on the new tables. So `null check` refuses a migration that has `DROP`, `RENAME` or `SET SCHEMA`, changes the type of a column, or makes one `NOT NULL` without a default:
+
+```text
+migrations
+db/migrations/00012_phone.sql:2: DROP COLUMN phone of customers: the old version may still use it
+```
+
+What the same file has made is free. For the rest, [make the change in two deploys](add-a-field.md#remove-or-change-a-field). When no version that still runs can fail, say why in a line of its own above the statement, or above its part:
+
+```sql
+-- safe: version 1.4.0, live since May, no longer reads it
+ALTER TABLE customers DROP COLUMN phone;
+```
+
+It reads all migrations. You may add such a comment to one that was applied: comments are no edit. It does not see what a function does that a migration calls, nor whether a new `UNIQUE` or `CHECK` refuses what the old version writes.
 
 ### `null gen`
 
@@ -377,7 +395,7 @@ go build ./cmd/app
 ./app serve
 ```
 
-It listens on `127.0.0.1` only, at `PORT`. In front of it goes a web server that handles HTTPS.
+It listens on `127.0.0.1` only, at `PORT`. In front of it goes a web server that handles HTTPS and, in production, [proves who it is](sign-in.md#what-the-web-server-has-to-send).
 
 ### `app serve`
 
@@ -386,6 +404,41 @@ Runs the web server and the jobs.
 | Flag | Meaning |
 |---|---|
 | `--no-jobs` | save jobs but do not run them |
+
+In production two processes of the same user can have the same port. So a new version can start before the old one stops, and no request fails. In development and tests the second one says that the port is taken. At a `SIGTERM` the app finishes what it does, for at most 17 seconds. To try another version next to the one that runs, use another port: `PORT=8081 app serve --no-jobs`.
+
+`GET /health` answers `{"ok":true,"version":"…"}` when the app is ready.
+
+### `app check`
+
+Says what would keep `app serve` from starting: wrong settings, a database that does not answer, a log file that cannot be written. It lists all wrong settings at once, without their values, and changes nothing. The exit code is 0 if all is well, and 1 if not. Pending migrations are no problem for it.
+
+### `app status`
+
+For programs that watch over the app:
+
+```sh
+app status --json
+```
+
+```json
+{"version":"v1.4.0","database":"ok","pendingMigrations":[],"failedJobs24h":0,"lastBackup":"2027-01-31T03:00:00Z","backupProblem":""}
+```
+
+| Flag | Meaning |
+|---|---|
+| `--json` | required; there is no other form yet |
+
+| Name | Meaning |
+|---|---|
+| `version` | of this program, which need not be the one that runs |
+| `database` | `ok`, or why it cannot be used. Then the next two say nothing |
+| `pendingMigrations` | their names |
+| `failedJobs24h` | how many jobs failed at their last attempt, in the last 24 hours. Some of them will be tried again |
+| `lastBackup` | when the last good [backup](backups.md) in the storage was made; `null` if there is none, if it cannot be asked, or if the app makes none |
+| `backupProblem` | what is wrong with the backups, such as that the last one is too old; empty if nothing is, or if the app makes none |
+
+The exit code is 0 also if something is wrong. The answer has no values of settings, except the host of `BASE_URL` in the name of a backup.
 
 ### `app migrate`
 
@@ -397,10 +450,11 @@ Applies the migrations that the database does not have yet.
 
 ### `app backup`
 
-Makes a [backup](backups.md) now, into the folder `other/`, and prints its name. It uses the settings of the app, and refuses if `UsesBackups` is `false`.
+Makes a [backup](backups.md) now, into the folder `other/`, and prints its name. It uses the settings of the app, and refuses if `UsesBackups` is `false`, except with `--keep`.
 
 | Flag | Meaning |
 |---|---|
+| `--keep <folder>` | [before a migration](backups.md#before-a-migration): save the database in this folder of the server, not encrypted, leave the newest 7 there, and then upload it. It works also if `UsesBackups` is `false`, without the upload |
 | `--status` | only show the last good backup of this app at this address, and its age; it fails if there is none, or if it is older than 48 hours |
 | `--test-alarm` | only send a test mail to [`AlertEmail`](settings.md#what-production-needs), as a failed backup would |
 

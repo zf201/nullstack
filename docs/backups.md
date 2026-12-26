@@ -2,13 +2,13 @@
 
 This page shows how to back up the database of an app every day, how to find out whether that works, and how to get the data back.
 
-Once a day the app runs `pg_dump`, encrypts what it writes, and uploads it to S3-compatible storage. All three happen at the same time, so nothing readable touches the disk of the server.
+Once a day the app runs `pg_dump`, encrypts what it writes, and uploads it to S3-compatible storage. All three happen at the same time, so nothing readable touches the disk of the server. Only the copies [before a migration](#before-a-migration) do.
 
 | Folder in the bucket | Holds | Kept for |
 |---|---|---|
 | `daily/` | the backup of each day but Sunday | 7 days |
 | `weekly/` | Sunday's, which is that day's daily one too | 10 weeks |
-| `other/` | those that you make by hand with `app backup` | 10 weeks |
+| `other/` | those that you make by hand with `app backup`, and those before a migration | 10 weeks |
 
 A name says which app, the host of its [`BASE_URL`](settings.md#base_url), when in UTC, and which version of the app: `daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age`. The bucket deletes old backups itself, so the app needs no right to delete.
 
@@ -105,6 +105,21 @@ An endpoint is such as `https://s3.eu-1.example.com`, and the name of the bucket
 The app cannot send a mail when it does not run at all, or when its mail does not work. Something outside has to watch for that. `app backup --status` ends with an error if the last backup is too old, so a check of your own can use it.
 
 **`null doctor`** checks on your computer that nobody else can read the file with the private key. If the bucket is set in `.env`, it also checks `pg_dump`.
+
+## Before a migration
+
+A migration can destroy data. So make a backup right before it, on the server:
+
+```sh
+app backup --keep backups
+app migrate
+```
+
+The first command saves the database as a file in the folder `backups`, such as `20270131T030000Z-v1.4.0.dump`, and leaves the newest 7 there (`BackupsKept` in `settings.go`). Then it encrypts that file and uploads it into `other/`. If `UsesBackups` is `false`, there is only the file. If the upload fails, the command fails and says so, but the file stays.
+
+**These files are not encrypted**, so that you can go back quickly, without the private key. Only the user of the app can read them. Keep the folder outside of what the web server shows. They have the data of people who may have deleted their account since: delete the folder when you no longer need it.
+
+To load one, use `pg_restore` as in [the worst day](#the-worst-day), without `age`: give it the file instead of what `age` prints.
 
 ## Test a restore
 

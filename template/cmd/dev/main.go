@@ -47,7 +47,8 @@ At a terminal the app's log is laid out for people. Its own lines are JSON.
 	{group: "Every day", name: "check", summary: "run every check, before each commit", flags: []string{"--fast"}, run: check, help: `
 Builds, compares the generated files, runs the linters and all tests, and
 tries to build the web app. It changes no file. If the Go code does not build,
-the checks that need it do not run.
+the checks that need it do not run. It also refuses migrations with which the
+old version of the app would fail while a new one is deployed.
 
   --fast   only test the Go packages that the changes of your branch can
            affect, and skip the web app if nothing in web/ or api/ changed.
