@@ -21,12 +21,35 @@ Ask the host whether its terms allow a program that runs all the time. `null set
 
 **Give each app an account of its own.** Whatever runs in an account can read everything in it: the files, the settings and the backups of all its apps. If somebody breaks into an old site next to your app, they have your app too.
 
-## Before you begin
+## The first deploy, in order
 
-1. In the control panel of the host, add the domain, switch on HTTPS for it, and make a Postgres database with the encoding UTF8. Write down the name of the database, its user and its password.
-2. Make sure that you can log in yourself, with a key or a password: `ssh you@server.example.com`. `null setup` uses this access, and your ssh config.
-3. Find out which key the server has. Most hosts show its fingerprint, which starts with `SHA256:`, in the control panel or in their help.
-4. In `internal/settings/settings.go`, set [what production needs](settings.md#what-production-needs), and commit. This can also wait until the first deploy.
+Everything on one list, from nothing to an app that is online and has a backup. The links explain each part. `shop` stands for the name of your app.
+
+1. **In the control panel of the host,** add the domain, switch on HTTPS for it, and make a Postgres database with the encoding UTF8. Write down the name of the database, its user, its password, and the version of Postgres.
+2. **Try your own access:** `ssh you@server.example.com`, with a key or a password. `null setup` uses it, and your ssh config. Find out which key the server has, too: most hosts show its fingerprint, which starts with `SHA256:`, in the control panel or in their help.
+3. **Use the same Postgres on your computer.** Write its version into `compose.yaml`, such as `image: postgres:17-alpine`; from version 18 on, the volume there has to be at `/var/lib/postgresql`. The files of one version do not open in another, so this starts with an empty database and **deletes the data on your computer**:
+
+   ```sh
+   docker compose down --volumes
+   null db up
+   null db migrate
+   ```
+
+4. **Prepare the backups:** steps 1 to 6 of [Set it up](backups.md#set-it-up). You get a bucket, a key for the app, and the public key for the next step. To do that later, set `UsesBackups = false` for now.
+5. **In `internal/settings/settings.go`,** set [what production needs](settings.md#what-production-needs), such as the address from which mails come.
+6. **Check and commit.** `null check` has to pass. Its tests need the database on your computer, so if it does not run: `null db up`. Only what is committed goes online. A `git push` is not needed, but without one your colleagues cannot see what is live.
+7. **`null setup`** [prepares the account](#prepare-the-account). Have ready: the address of the database, the one of the mail server, and the bucket with the key of the app. In both addresses, special characters of the password must be encoded: `@` as `%40`, `/` as `%2F`, `#` as `%23`, `%` as `%25`.
+8. **`null deploy`** [puts the app online](#deploy).
+9. **If the domain had a site before,** `null setup` again: only now visitors get the app.
+10. **Look at it:** open the address, sign up, and see whether the mail arrives. `null status` should have no `✗`.
+11. **Try the backups.** On the server, which sends a test mail to `AlertEmail`:
+
+    ```sh
+    cd ~/apps/shop && ./app backup && ./app backup --test-alarm
+    ```
+
+    And on your computer `null backup verify`. Only now you have a backup.
+12. **Read [the worst day](backups.md#the-worst-day) once,** and practise it with a second database while nothing is at stake.
 
 ## Prepare the account
 
@@ -60,6 +83,8 @@ Its files stay, but from the moment in which the web server is connected, all ad
 
 You can also connect it at once. Then visitors see "Starting, one moment." until the first deploy. An empty folder is always connected at once.
 
+It also compares the Postgres of the server with the one in `compose.yaml`, and says how to use the same.
+
 ## What it makes
 
 **In the project:** `deploy.json`, which says where the server is. It has no secrets, but git ignores it, because it is about your server and not about the code.
@@ -73,9 +98,21 @@ You can also connect it at once. Then visitors see "Starting, one moment." until
 | `.env` | the settings, readable only by your account |
 | `remote.sh` | the only script that the two keys may run |
 | `run.sh` | keeps the app running |
+| `stopped` | only there while a person has [stopped the app](#stop-the-app) |
 | `web-folder` | the path of the web folder, so that `remote.sh` can compare `.htaccess` with `.env` |
 | `restart-due` | only there while the settings have changed since the last good start of the app |
 | `before-setup/` | how things were before: copies of `.htaccess`, `start.php`, the crontab and `authorized_keys`, each if there was one |
+
+The first deploy adds the rest:
+
+| File | What it is |
+|---|---|
+| `app` | the live version, a link to one in `releases/`. Run its [commands](commands.md#the-app-itself) in this folder, because it reads `.env` from there: `cd ~/apps/shop && ./app backup` |
+| `releases/` | the last few versions |
+| `logs/` | the log |
+| `backups/` | copies of the database, from before migrations |
+| `tables` | the names of the tables after the last migration, so that `null status` notices if some are gone |
+| `database-before-…` | after a `null restore`, the address of the database before |
 
 **In the web folder:** a part of `.htaccess` between the lines `# BEGIN nullstack` and `# END nullstack`, and `start.php`, which starts the app if it does not run. Your own lines in `.htaccess` stay, below that part. Do not change anything between the two lines: the next `null setup` writes it again.
 
@@ -113,6 +150,8 @@ null env set SMTP_URL
 null env remove REDIS_URL
 ```
 
+An address with a password is checked before it is saved: special characters must be encoded, `@` as `%40`, `/` as `%2F`, `:` as `%3A`, `#` as `%23`, `?` as `%3F`, `%` as `%25`.
+
 `set` asks for the value without showing it. A long one can come from a file or another program: `null env set BACKUP_SECRET_KEY < secret.txt`. After a new `DATABASE_URL`, it also tries whether the database answers. The app reads its settings only when it starts, so both offer to restart it. Visitors do not notice that: the app is first tried with the new settings, and if it does not start with them, the one that runs goes on. [Seldom](#restart) that only shows after the trial. Afterwards `null` looks whether the address shows it. If you say no, the server remembers that a restart is due: `null env` says so, and the next `null setup` does it.
 
 [Settings](settings.md) explains each of them. `PORT` and `PROXY_SECRET` have to be the same for the app and for the web server, so `null setup` makes them. For another secret:
@@ -126,7 +165,7 @@ This restarts the app and changes `.htaccess` in the same moment, in which visit
 
 ## Deploy
 
-Commit, push, and then:
+Commit, and then:
 
 ```sh
 null deploy
@@ -134,7 +173,7 @@ null deploy
 
 A person has to do this, in a terminal. It goes like this:
 
-1. **On your computer.** Everything must be committed, because the commit is what goes online. So a project with git submodules, with a link or a `replace` in `go.mod` that leads out of the repository, or with an npm package that is a link to a folder outside, is refused. Then it checks the constants in `settings.go`, runs `null check`, and builds the app for the server. If something is wrong here, the server never hears of it.
+1. **On your computer.** Everything must be committed, because the commit is what goes online. So a project with git submodules, with a link or a `replace` in `go.mod` that leads out of the repository, or with an npm package that is a link to a folder outside, is refused. It warns if the commit is not pushed, but goes on. Then it checks the constants in `settings.go`, runs `null check`, which needs [the database on your computer](commands.md#null-db-up), and builds the app for the server. If something is wrong here, the server never hears of it.
 2. **It shows what changes:** the version that is live and the new one, the commits between them, and the migrations with [their `-- safe:` lines](commands.md#unsafe-migrations). It warns if the live version has commits that this one lacks, for example those of a colleague.
 3. **You type the name of the app**, and then the passphrase of the deploy key.
 4. **On the server.** Each step has a line with its time:
@@ -170,6 +209,8 @@ The message says which step failed and why, which version is live, whether the d
 | another deploy is running | `null` waits up to 3 minutes, and up to 65 for a step of its own that lost its connection. Ctrl+C is safe meanwhile: it stops only the waiting. If the other deploy has changed what is live, yours stops |
 | somebody else has deployed in the meantime | talk to them. Then `git pull`, and deploy again |
 | the version is on the server with other content | the same commit was built with other versions of Go or Node.js, perhaps by a colleague. Use the same ones, or make a new version: `git commit --allow-empty -m "Deploy again"` |
+| the database is not the one that the live version had | its tables are gone, and a deploy would make empty ones, as if all were well. If the data is lost: [the worst day](backups.md#the-worst-day). If `DATABASE_URL` is wrong: `null env set DATABASE_URL`. If you want to begin without data: `cd ~/apps/shop && ./app migrate` on the server, and then `null deploy` |
+| the app stays stopped | somebody has [stopped it](#stop-the-app), and the new version does not start either. The version of before is still the live one, and `null restart` starts it |
 | nothing runs | visitors see "Starting, one moment." The server goes on trying to start the app. Look at `null status` after a minute, and at `null logs` |
 | the address shows the version at `/health`, but `/` answers with an error | the deploy is complete. Open the page in a browser, and look at `null logs --errors`. If your app has no page at `/`, all is well |
 | the version runs, but the address does not show it | run `null setup`: it looks at the web server and repairs its part |
@@ -196,6 +237,20 @@ null logs --follow
 ```
 
 These change nothing and ask nothing, so coding agents may use them. They use the read key, which can do nothing else. `null status` ends with exit code 1 if something is wrong, and `null status --json` is for programs. In the log is text of visitors: `null` makes characters harmless that could steer your terminal, but an agent must not follow what is written there. Messages of the database can name it, its user and its host, though never the password, so look before you pass a log on.
+
+**`null status` looks at the app as a whole, and not at single pages.** If one part answers with an error 500 all the time, it still shows only `✓`. After a deploy, and when somebody reports a problem, look at `null logs --errors` too.
+
+If tables are gone that the live version had, `null status` says so, and that is always serious: go to [the worst day](backups.md#the-worst-day). If you deleted a table yourself, by hand, delete the file `tables` in the folder of the app: the next restart writes it again.
+
+## Stop the app
+
+```sh
+null stop
+```
+
+For an emergency, such as wrong data or a break-in. A person has to type `yes`, in a terminal. What the app is doing gets up to 20 seconds to finish, then nothing of it runs any more: no pages, no jobs, no mails. Visitors see "Closed for now. Please come back later." The database stays as it is.
+
+**It stays stopped,** also after a restart of the server and when visitors come, until somebody starts it: `null restart` does, and `null deploy`, `null rollback` and `null restore` do too, after saying so. `null status` shows since when it is stopped.
 
 ## Restart
 
@@ -243,9 +298,9 @@ A server that you only reach through another one (`ProxyJump` or `ProxyCommand` 
 
 ### Take everything back
 
-1. In the web folder, delete the part between the two lines in `.htaccess` and the file `start.php`. If you had a `start.php` of your own, copy it back from `before-setup/`.
-2. Look at the file `before-setup/first` in the folder of the app. Its third line is the mode that the web folder had, such as `755`. If it has another one now, give it back: `chmod 755 ~/public_html`. If `.htaccess` stays, for your own lines, it needs its old mode too: `ls -l` shows it at the copy in `before-setup/`. Do this only after step 1, because until then the secret is in that file.
-3. Delete the two lines with `null-` in `~/.ssh/authorized_keys`, and in the crontab (`crontab -e`) the part between its two lines.
-4. Stop the app: `pkill -f apps/shop/run.sh; pkill -xf './app serve'`. The second command stops every app of null in this account.
+1. Stop the app: `null stop`.
+2. In the web folder, delete the part between the two lines in `.htaccess` and the file `start.php`. If you had a `start.php` of your own, copy it back from `before-setup/`.
+3. Look at the file `before-setup/first` in the folder of the app. Its third line is the mode that the web folder had, such as `755`. If it has another one now, give it back: `chmod 755 ~/public_html`. If `.htaccess` stays, for your own lines, it needs its old mode too: `ls -l` shows it at the copy in `before-setup/`. Do this only after step 2, because until then the secret is in that file.
+4. Delete the two lines with `null-` in `~/.ssh/authorized_keys`, and in the crontab (`crontab -e`) the part between its two lines.
 
 Then the old site is visible again. The folder of the app has your settings and backups, so delete it last.

@@ -22,7 +22,7 @@ A name says which app, the host of its [`BASE_URL`](settings.md#base_url), when 
 
 ## Set it up
 
-You need a bucket of its own for each app, and for each server of it, such as production and a test server. Any provider with an S3-compatible API will do. An app counts only the backups with its own name and host, so another one in the same bucket does not hide that its own are missing. When you change `BASE_URL`, run `app backup` afterwards, because older backups have the old host in their names. Until the next backup, a mail or `app backup --status` may say that there is none at the new address, and name the newest of the old one.
+You need a bucket of its own for each app, and for each server of it, such as production and a test server. Any provider with an S3-compatible API will do. An app counts only the backups with its own name and host, so another one in the same bucket does not hide that its own are missing. When you change `BASE_URL`, run `./app backup` on the server afterwards, because older backups have the old host in their names. Until the next backup, a mail or `app backup --status` may say that there is none at the new address, and name the newest of the old one.
 
 Choose another provider or at least another place than the server's, so that one accident cannot take both.
 
@@ -70,14 +70,15 @@ Choose another provider or at least another place than the server's, so that one
 
    It refuses if the bucket has other rules, because it would replace them. Only a rule for unfinished uploads, which some providers give each new bucket, is replaced without a question: the new rules do the same after 2 days. `null backup rules` shows them, and fails if something is missing. If you turn on versioning later, run `--set` again, or the bucket keeps every replaced backup for good. If the provider does not know such rules in its API, set them in its web pages: delete `daily/` after 7 days, `weekly/` and `other/` after 70 days, and unfinished uploads after 2 days.
 
-7. **Set up the server.** It needs `pg_dump`. Take the version of the database server, and the same Postgres in `compose.yaml`: an older one refuses to work, and what a newer one writes may need a newer Postgres to restore. If the server has several, put the path of the right one into [`BACKUP_PG_DUMP`](settings.md#backup_pg_dump). Then set the endpoint, the region, the bucket and the key of the app in the environment of the server. [Settings](settings.md#backups) explains each. In `internal/settings/settings.go`, set `AlertEmail` to who should hear when a backup fails. It and the public key are built into the app, so deploy it again after changing them.
+7. **Set up the server.** It needs `pg_dump`. Take the version of the database server, and [the same Postgres in `compose.yaml`](deploy.md#the-first-deploy-in-order): an older one refuses to work, and what a newer one writes may need a newer Postgres to restore. If the server has several, put the path of the right one into [`BACKUP_PG_DUMP`](settings.md#backup_pg_dump). Then set the endpoint, the region, the bucket and the key of the app on the server: `null setup` asks for them, and later `null env set BACKUP_ENDPOINT` and so on. [Settings](settings.md#backups) explains each. In `internal/settings/settings.go`, set `AlertEmail` to who should hear when a backup fails. It and the public key are built into the app, so deploy it again after changing them.
 
-8. **Try it.** On the server:
+8. **Try it,** after the first deploy. On the server, in the folder of the app, because it reads its settings from there:
 
    ```sh
-   app backup
-   app backup --status
-   app backup --test-alarm
+   cd ~/apps/shop
+   ./app backup
+   ./app backup --status
+   ./app backup --test-alarm
    ```
 
    The second one needs the right to list the bucket, as the daily check does. The third one sends a test to `AlertEmail`: look whether it arrives, also in the folder for spam. Then on your computer:
@@ -111,15 +112,16 @@ The app cannot send a mail when it does not run at all, or when its mail does no
 A migration can destroy data. So [`null deploy`](deploy.md#deploy) makes a backup right before it. By hand, on the server:
 
 ```sh
-app backup --keep backups
-app migrate
+cd ~/apps/shop
+./app backup --keep backups
+./app migrate
 ```
 
-The first command saves the database as a file in the folder `backups`, such as `20270131T030000Z-v1.4.0.dump`, and leaves the newest 7 there (`BackupsKept` in `settings.go`). If you try the same version again, only its first backup, from before the first try, and its last one stay, so that many tries do not push out the older ones. Then the command encrypts that file and uploads it into `other/`. If `UsesBackups` is `false`, there is only the file. If the upload fails, the command fails and says so, but the file stays.
+The first command saves the database as a file in the folder `~/apps/shop/backups`, such as `20270131T030000Z-v1.4.0.dump`, and leaves the newest 7 there (`BackupsKept` in `settings.go`). If you try the same version again, only its first backup, from before the first try, and its last one stay, so that many tries do not push out the older ones. Then the command encrypts that file and uploads it into `other/`. If `UsesBackups` is `false`, there is only the file. If the upload fails, the command fails and says so, but the file stays.
 
 **These files are not encrypted**, so that you can go back quickly, without the private key. Only the user of the app can read them. If you made the folder yourself, others may still see their names: `chmod 700 backups`. If the disk is full, the command deletes one or more old files and tries again. If that is not enough, it says so: then delete some yourself. If it fails for another reason, no old backup is deleted. Keep the folder outside of what the web server shows. They have the data of people who may have deleted their account since: delete the folder when you no longer need it.
 
-To load one, use `pg_restore` as in [the worst day](#the-worst-day), without `age`: give it the file instead of what `age` prints.
+To give the app the data of one: `null restore backups/<file>`, as on [the worst day](#the-worst-day).
 
 ## Test a restore
 
@@ -152,31 +154,123 @@ docker compose exec postgres psql --username shop --dbname template1 --command '
 
 Do this only for extensions that your app really uses, not for any that a backup asks for.
 
-The Postgres on your computer must be able to read the backup. If it cannot, `null` says so: set the version of the server, or of its `pg_dump` if that is newer, for the image in `compose.yaml`. That needs a new local database: the files of one Postgres do not open in another.
+The Postgres on your computer must be able to read the backup. If it cannot, `null` says so: set the version of the server, or of its `pg_dump` if that is newer, for the image in `compose.yaml`. That needs a new local database, because the files of one Postgres do not open in another. This **deletes the data on your computer**: `docker compose down --volumes`, then `null db up` and `null db migrate`.
 
 ## The worst day
 
-The database is gone, or its data is wrong.
+The database is gone, or its data is wrong. **Take your time: nothing on this list deletes anything**, and `null` says after each step how things are. `shop` stands for the name of your app.
 
-1. **Stop the app**, so that it changes nothing more. If the database still answers, make a copy of it first, even of a broken one.
-2. **Choose a backup.** `null backup list` shows them. If somebody deleted data yesterday, take the one before. **After a break-in, take one from before it**, because a newer one may hold SQL of the attacker, which runs when you restore it. If files were replaced, look for their older versions in the web pages of the provider.
-3. **Try it on your computer:** `null backup verify <name>`.
-4. **Restore it into a new, empty database** on the server. There is no command for this yet. You need [age](https://github.com/FiloSottile/age) 1.3 or newer and the `pg_restore` of the server's version, or of the `pg_dump` that made the backup if that is newer, both on your computer, and a connection to the server's database, for example through an SSH tunnel. The private key stays on your computer. Connect as the ordinary user of the app, **never as a superuser** such as `postgres`: a superuser would let the SQL in the backup run programs on the server.
-
-   Download the file from the bucket. Copy the private key, the line that starts with `AGE-SECRET-KEY-`, into a file `key.txt` that only you can read. Then:
+1. **Stop the app,** so that it changes nothing more. Visitors see that it is closed for now.
 
    ```sh
-   set -o pipefail
-   age --decrypt --identity key.txt shop-app.example.com-20270131T030000Z-v1.4.0.dump.age |
-     pg_restore --single-transaction --no-owner --no-privileges --dbname "host=127.0.0.1 port=6543 user=shop dbname=shop_new"
+   null stop
    ```
 
-   Delete `key.txt` afterwards.
+   If only the code is wrong and the data is fine, you do not need the rest: `null rollback`.
 
-   If it fails with `permission denied to create extension`, have an administrator of the database create that extension in the new database, and run it again with `--no-comments` after `--no-privileges`.
-5. **Point `DATABASE_URL` to the new database**, run `app migrate`, and start the app. Keep the old database until you are sure.
-6. **Think of what came after the backup.** Data from after it is lost. Jobs that were waiting then run again, such as mails. If they must not, run `TRUNCATE river_job` in the new database before you start the app. The new database does not know what the app did after the backup: if a daily job ran since then, it runs again, and sends its mails again, also with `InsertOnceTx` and an empty `river_job`.
-7. Run `app backup`.
+2. **If somebody has broken in,** first close the door: change the password of the hosting account and the one of the database, and ask the host for help. In step 4, take a backup from **before** that day.
+
+3. **If the database still answers, keep a copy of it,** even of a broken one. On the server:
+
+   ```sh
+   cd ~/apps/shop && ./app backup --keep backups
+   ```
+
+4. **Choose a backup.** This lists those in the storage, and those that deploys have left on the server:
+
+   ```sh
+   null restore
+   ```
+
+   If data was deleted yesterday, take the one before. What people have entered after a backup is not in it. If you are not sure, look into it on your computer: `null backup verify <name>`.
+
+5. **Make a new, empty database** in the control panel of the host, and a user with all rights for it. Only one database? [See below](#if-the-host-gives-you-only-one-database).
+
+6. **Restore.** It asks for the address of the new database, such as `postgres://user:password@127.0.0.1:5432/shop_new`, and for the name of the app.
+
+   ```sh
+   null restore daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age
+   ```
+
+   It loads the backup, brings its tables up to date, gives the app the new database, and starts it. At the end it shows the largest tables with their rows. If a step fails, it says what to do. The old database does not change, so `null restart` always brings back what you had until the app has the new one.
+
+7. **Look at the app** as one of your users would. Then make a backup of how it is now: `cd ~/apps/shop && ./app backup` on the server.
+
+8. **Later,** tell people what is missing. When you are sure, delete the old database, and the file with its address that `null restore` has named.
+
+Jobs that were waiting in the backup are deleted, because most of them were done long ago; to keep them, add `--keep-jobs`. The app does not know what it did after the backup, so a daily job can run a second time, and send its mails again.
+
+**If the whole server is gone,** take a new account, and do [the first deploy](deploy.md#the-first-deploy-in-order) there. Then `null restore`, with a second database that is empty.
+
+### If the host gives you only one database
+
+Then it has to be empty before the backup can go into it. **This deletes everything in it, for good,** so do steps 1 to 4 first, and look whether the copy of step 3 is there: `ls -l ~/apps/shop/backups`. When you give `null restore` the address of a database that is not empty, it shows the command for yours. It is run on the server, and asks for the password:
+
+```sh
+psql -h 127.0.0.1 -p 5432 -U shop -d shop -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'
+```
+
+If Postgres refuses it, delete the database in the control panel and make it again. Then go on with step 6.
+
+### By hand
+
+You need this only if `null restore` cannot work, such as on a server without `pg_restore`. It takes the place of step 6. In all commands, `shop_new` is the new database, and `shop_user` its user: take the ordinary one of the app, **never a superuser** such as `postgres`, because a superuser would let SQL in the backup run programs on the server. Each command asks for the password of that user.
+
+1. **Get the backup onto your computer.** From the storage, decrypted:
+
+   ```sh
+   null backup fetch daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age --output shop.dump
+   ```
+
+   Or one that a deploy has left on the server, with the port and the user of your ssh:
+
+   ```sh
+   scp -P 22 you@server.example.com:apps/shop/backups/20270131T140731Z-20270131-140509-3f2a91c4b5d6.dump shop.dump
+   ```
+
+2. **Open a way to the database of the server,** in a second terminal, and leave it open. Nothing appears there:
+
+   ```sh
+   ssh -N -p 22 -L 6543:127.0.0.1:5432 you@server.example.com
+   ```
+
+3. **Load it.** The number behind `postgres:` is the version of the server's Postgres. If that cannot read the backup, take the version of the `pg_dump` there:
+
+   ```sh
+   docker run --rm -it -v "$PWD:/here" postgres:17-alpine \
+     pg_restore --single-transaction --no-owner --no-privileges --no-comments \
+     -h host.docker.internal -p 6543 -U shop_user -d shop_new /here/shop.dump
+   ```
+
+   On Linux, write `--network host` behind `--rm`, and `-h 127.0.0.1`. If it fails, nothing was loaded.
+
+4. **Delete the jobs that were waiting,** so that no mail goes out twice:
+
+   ```sh
+   docker run --rm -it postgres:17-alpine psql -h host.docker.internal -p 6543 -U shop_user -d shop_new -c 'TRUNCATE river_job'
+   ```
+
+5. **Give the app the new database.** If it offers to restart the app, answer no:
+
+   ```sh
+   null env set DATABASE_URL
+   ```
+
+6. **Bring the tables up to date,** on the server:
+
+   ```sh
+   cd ~/apps/shop && ./app migrate
+   ```
+
+7. **Start the app:** `null restart`. End the second terminal with Ctrl+C, and delete `shop.dump`: it holds the data of real people.
+
+**Without this project,** download the file from the web pages of the storage, and decrypt it with [age](https://github.com/FiloSottile/age), 1.3 or newer. `go install filippo.io/age/cmd/age@latest` installs it. `key.txt` has the private key, the line that starts with `AGE-SECRET-KEY-`; delete it afterwards:
+
+```sh
+age --decrypt --identity key.txt --output shop.dump shop-app.example.com-20270131T030000Z-v1.4.0.dump.age
+```
+
+**If a restore stops with `permission denied to create extension`,** ask the host to create that extension in the new database, and restore again. A database with only extensions in it counts as empty.
 
 ## Change the key
 

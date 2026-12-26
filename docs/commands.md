@@ -57,9 +57,9 @@ Installs the newest release of `null`. It never changes a project.
 
 ## The server of a project
 
-These are also part of `null` itself, but need a project. [Deploy](deploy.md) explains them step by step. `null setup`, `null env` and `null restart` use your own access with ssh, the others the [two keys](deploy.md#two-keys) that `null setup` has made.
+These are also part of `null` itself, but need a project. [Deploy](deploy.md) explains them step by step. `null setup`, `null env`, `null restart`, `null stop` and `null restore` use your own access with ssh, the others the [two keys](deploy.md#two-keys) that `null setup` has made.
 
-Whatever changes the server needs a person at a terminal. Without one the exit code is 2, and no flag says yes for you. `null status`, `null logs` and the list of `null env` work without, also for coding agents.
+Whatever changes the server needs a person at a terminal. Without one the exit code is 2, and no flag says yes for you. `null status`, `null logs` and the lists of `null env` and `null restore` work without, also for coding agents.
 
 ### `null setup`
 
@@ -80,7 +80,7 @@ null env set SMTP_URL
 null env remove REDIS_URL
 ```
 
-`null env set` asks for the value without showing it, or reads it from a pipe, up to 64 KB. It is never on a command line, neither here nor on the server. It only takes names that are in the project's `.env.example`. `null env remove` asks before it removes one. Both then offer to restart the app, which otherwise goes on with the old settings.
+`null env set` asks for the value without showing it, or reads it from a pipe, up to 64 KB. It is never on a command line, neither here nor on the server. It only takes names that are in the project's `.env.example`, and checks the form of an address with a password, in which [special characters must be encoded](deploy.md#change-settings-on-the-server). `null env remove` asks before it removes one. Both then offer to restart the app, which otherwise goes on with the old settings.
 
 Changing something needs a person at a terminal; without one the exit code is 2. The list works without.
 
@@ -105,11 +105,32 @@ Goes back to the version before, after showing which one that is and which migra
 
 ### `null restart`
 
-Starts the live version again, so that it reads its settings. It asks for `yes`, and uses your own access with ssh. It is tried first, and if it does not start, the one that runs goes on. If it only fails after the trial, [visitors get no app](deploy.md#restart) until the setting is corrected; another version never takes its place.
+Starts the live version again, so that it reads its settings. It asks for `yes`, and uses your own access with ssh. It is tried first, and if it does not start, the one that runs goes on. If it only fails after the trial, [visitors get no app](deploy.md#restart) until the setting is corrected; another version never takes its place. It also starts an app that a person has stopped.
+
+### `null stop`
+
+[Stops the app](deploy.md#stop-the-app), for an emergency. It asks for `yes`. Visitors see that the app is closed for now, jobs wait, and nothing starts it but a person: with `null restart`, or with `null deploy`, `null rollback` or `null restore`.
+
+### `null restore`
+
+Gives the app the data of a backup, as on [the worst day](backups.md#the-worst-day). Without a name it only lists the backups: those in the storage, and those that deploys have left on the server.
+
+```sh
+null restore
+null restore daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age
+```
+
+It asks for the address of a new, empty database, tries it, shows what it is going to do, and asks you to type the name of the app. Then it stops the app, loads the backup into the new database, applies the migrations of the live version, gives the app the new address, and starts it. The database of before does not change, and its address stays on the server, in a file that is named at the end. A backup from the storage is decrypted on your computer and goes through ssh to the server; it is never on a disk without encryption.
+
+If a step fails, it says how the app is, and what to do. A version has to be live, so on a new server `null deploy` comes first.
+
+| Flag | Meaning |
+|---|---|
+| `--keep-jobs` | keep the jobs that were waiting in the backup, such as mails; without it they are deleted, because most of them were done after the backup |
 
 ### `null status`
 
-Shows the live version, how long it runs, whether the address shows it, and what the app says about its database, jobs and backups. The exit code is 1 if something is wrong or no version is live.
+Shows the live version, how long it runs, whether the address shows it, and what the app says about its database, jobs and backups. The exit code is 1 if something is wrong or no version is live. It is 0 if a person has stopped the app, with a warning that says since when. It looks at the app as a whole: that a single page answers with an error is only in [`null logs`](#null-logs).
 
 | Flag | Meaning |
 |---|---|
@@ -122,6 +143,8 @@ Shows the live version, how long it runs, whether the address shows it, and what
 | `live`, `previous`, `releases` | versions: the one that is live, the one of a rollback, and all on the server. Empty if there is none |
 | `running`, `uptimeSeconds`, `memoryBytes` | of the app |
 | `alsoRunning` | versions that run beside it. There are some only during a deploy, or after one that was broken off |
+| `stopped` | since when a person has it stopped, such as `2027-01-31T14:07:31Z`; empty if it is not |
+| `missingTables` | tables that the database had after the last migration, and that are gone; empty if there are none. Then [data is lost](backups.md#the-worst-day), or `DATABASE_URL` leads to another database |
 | `diskBytes` | of the folder of the app, with its versions, logs and backups |
 | `webServerDiffers` | `true` if the web server has another `PORT` or `PROXY_SECRET` than the settings; then [no version can start](deploy.md#if-setup-goes-wrong) until `null setup` has run |
 | `scripts` | a short hash of the scripts on the server. Empty if they are older than this value |
@@ -359,7 +382,7 @@ If the commands of the project cannot be built, `null doctor` cannot run either.
 
 ### `null db up`
 
-Starts the database in Docker, unless one already answers at `DATABASE_URL`. It also removes old test databases, left by tests that were stopped.
+Starts the database in Docker, unless one already answers at `DATABASE_URL`. If `compose.yaml` names another version of Postgres than the one that runs, it says so, and how to get the new one, which deletes the data on your computer. It never does that itself. It also removes old test databases, left by tests that were stopped.
 
 ### `null db migrate`
 
@@ -466,6 +489,20 @@ If anything fails, no database is left. The new one belongs to a user that is no
 |---|---|
 | `--keep-jobs` | keep the jobs that were waiting on the server, such as mails; without it they are deleted, so that an app on this database does not do them again |
 
+### `null backup fetch`
+
+Downloads one backup and decrypts it, for `pg_restore`. [`null restore`](#null-restore) uses it; you need it only to restore [by hand](backups.md#by-hand).
+
+```sh
+null backup fetch daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age --output shop.dump
+```
+
+| Flag | Meaning |
+|---|---|
+| `--output <file>` | write to this file, which only you can read, and which must not exist yet; without it, to standard output, which must not be a terminal |
+
+**The file is not encrypted, and holds the data of real people.** Delete it afterwards.
+
 ### `null backup rules`
 
 Shows after how many days the bucket deletes backups. It fails if that is not what `internal/settings/settings.go` says, or if the bucket keeps versions of its files and no rule removes the old ones.
@@ -514,7 +551,7 @@ app status --json
 ```
 
 ```json
-{"version":"v1.4.0","database":"ok","pendingMigrations":[],"failedJobs24h":0,"lastBackup":"2027-01-31T03:00:00Z","backupProblem":""}
+{"version":"v1.4.0","database":"ok","pendingMigrations":[],"tables":["customers","users"],"failedJobs24h":0,"lastBackup":"2027-01-31T03:00:00Z","backupProblem":""}
 ```
 
 | Flag | Meaning |
@@ -524,8 +561,9 @@ app status --json
 | Name | Meaning |
 |---|---|
 | `version` | of this program, which need not be the one that runs |
-| `database` | `ok`, or why it cannot be used. Then the next two say nothing |
+| `database` | `ok`, or why it cannot be used. Then the next three say nothing |
 | `pendingMigrations` | their names |
+| `tables` | the names of the tables, without the views; `null` if they are not known |
 | `failedJobs24h` | how many jobs failed at their last attempt, in the last 24 hours. Some of them will be tried again |
 | `lastBackup` | when the last good [backup](backups.md) in the storage was made; `null` if there is none, if it cannot be asked, or if the app makes none |
 | `backupProblem` | what is wrong with the backups, such as that the last one is too old; empty if nothing is, or if the app makes none |
