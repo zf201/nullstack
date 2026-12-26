@@ -1,0 +1,184 @@
+// Command app stands in for the app of a project in the tests of the server's scripts. It
+// has the same commands, a file in place of the database, and can be broken in many ways.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Set with -ldflags "-X main.version=... -X main.broken=...".
+var version, broken = "dev", ""
+
+const database = "database.txt" // its lines are the applied migrations
+
+func main() {
+	args := strings.Join(os.Args[1:], " ")
+	switch {
+	case args == "check":
+		if broken == "check" {
+			fail("SMTP_URL is required")
+		}
+		settings()
+	case args == "migrate --status":
+		for _, name := range pending() {
+			fmt.Println(name)
+		}
+	case args == "migrate":
+		if broken == "migrate" {
+			fail("migration 2 failed, nothing of it was applied")
+		}
+		if broken == "slow-migrate" { // writes before and after a test cuts the connection
+			fmt.Println("begin")
+			time.Sleep(3 * time.Second)
+			fmt.Println("end")
+		}
+		if err := os.WriteFile(database, []byte(version+"\n"), 0o600); err != nil {
+			fail(err.Error())
+		}
+		fmt.Println("applied: " + version)
+	case args == "status --json":
+		json.NewEncoder(os.Stdout).Encode(map[string]any{"version": version, "pendingMigrations": pending(),
+			"failedJobs24h": 0, "lastBackup": nil, "backupProblem": "", "database": "ok"})
+	case len(os.Args) == 4 && strings.HasPrefix(args, "backup --keep "):
+		backup(os.Args[3])
+	case args == "serve":
+		serve(true)
+	case args == "serve --no-jobs":
+		serve(false)
+	default:
+		fmt.Fprintln(os.Stderr, "usage: app <command>")
+		os.Exit(2)
+	}
+}
+
+func fail(problem string) {
+	fmt.Fprintln(os.Stderr, problem)
+	os.Exit(1)
+}
+
+func settings() (port, secret string) {
+	values := map[string]string{}
+	content, err := os.ReadFile(".env")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fail(err.Error())
+	}
+	for line := range strings.Lines(string(content)) {
+		if name, value, ok := strings.Cut(line, "="); ok {
+			values[strings.TrimSpace(name)] = strings.Trim(strings.TrimSpace(value), `"'`)
+		}
+	}
+	for _, name := range []string{"PORT", "PROXY_SECRET", "LOG_FILE"} {
+		if v, ok := os.LookupEnv(name); ok {
+			values[name] = v
+		}
+	}
+	if len(values["PROXY_SECRET"]) < 32 {
+		fail("PROXY_SECRET must have at least 32 characters")
+	}
+	// What PHP or a caller leaves in the environment must not reach the app.
+	for _, v := range os.Environ() {
+		if name, _, _ := strings.Cut(v, "="); !slices.Contains([]string{"PATH", "HOME", "LC_ALL", "LOG_FILE", "PORT", "PWD", "SHLVL", "OLDPWD", "_"}, name) {
+			fail("unexpected variable " + name)
+		}
+	}
+	if file := values["LOG_FILE"]; file != "" {
+		log, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			fail(err.Error())
+		}
+		os.Stdout = log
+	}
+	return values["PORT"], values["PROXY_SECRET"]
+}
+
+func pending() []string {
+	if content, _ := os.ReadFile(database); strings.Contains(string(content), version) {
+		return []string{}
+	}
+	return []string{version}
+}
+
+func backup(folder string) {
+	if broken == "backup" {
+		fail("pg_dump failed")
+	}
+	name := filepath.Join(folder, time.Now().UTC().Format("20060102-150405")+"-"+version+".dump")
+	content := strings.Repeat("x", 1<<20)
+	if broken == "empty-backup" {
+		content = ""
+	}
+	if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+		os.Remove(name)
+		fail(err.Error())
+	}
+}
+
+func serve(jobs bool) {
+	port, secret := settings()
+	switch {
+	case broken == "crash":
+		fail("\x1b[31mcannot start")
+	case broken == "crash-later", broken == "crash-jobs" && jobs:
+		time.AfterFunc(3*time.Second, func() { fail("crashed later") })
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		answer := version
+		switch broken {
+		case "unhealthy":
+			http.Error(w, "not healthy", http.StatusServiceUnavailable)
+			return
+		case "wrong-version":
+			answer = "20200101-000000-0000000"
+		}
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "version": answer})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		given := r.Header.Values("X-Proxy-Secret")
+		if len(given) == 0 || given[len(given)-1] != secret {
+			http.Error(w, "not through the web server", http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/slow" {
+			time.Sleep(3 * time.Second)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"version": version, "path": r.URL.Path, "query": r.URL.RawQuery,
+			"forwardedFor": r.Header.Values("X-Forwarded-For"), "secrets": len(given)})
+	})
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) (err error) {
+		if e := c.Control(func(fd uintptr) { err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, 0xf, 1) }); e != nil { // SO_REUSEPORT on Linux
+			return e
+		}
+		return err
+	}}
+	listener, err := lc.Listen(ctx, "tcp", "127.0.0.1:"+port)
+	if err != nil {
+		fail(err.Error())
+	}
+	fmt.Printf(`{"msg":"listening","version":%q,"jobs":%t}`+"\n", version, jobs)
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(listener)
+	<-ctx.Done()
+	end, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	srv.Shutdown(end)
+	if broken == "hang" {
+		select {}
+	}
+}
