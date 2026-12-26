@@ -3,6 +3,7 @@ package setup
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -129,6 +130,49 @@ func TestRestoreSteps(t *testing.T) {
 	}
 	if n := tables("b"); n != "0" || strings.Contains(r.Shell(`cat apps/shop/.env`), at("a")) {
 		t.Error("something was changed")
+	}
+}
+
+// The tables are where the address says, or in a schema with the name of the user.
+func TestRestoreInAnotherSchema(t *testing.T) {
+	r := newRig(t, "/home/site/apps/shop")
+	r.setup()
+	query := r.Postgres("postgres:17-alpine", "5433")
+	query("postgres", "CREATE ROLE ana LOGIN PASSWORD 'secret'")
+	query("postgres", "CREATE ROLE bor LOGIN PASSWORD 'secret'")
+	for _, name := range []string{"shop", "a", "b", "c"} {
+		query("postgres", "CREATE DATABASE "+name+" OWNER ana")
+		query(name, "REVOKE ALL ON SCHEMA public FROM PUBLIC; ALTER SCHEMA public OWNER TO postgres")
+	}
+	query("postgres", "ALTER DATABASE c OWNER TO bor")
+	query("shop", `SET ROLE ana; CREATE SCHEMA "a b"; SET search_path TO "a b"; CREATE TABLE goose_db_version (id int); INSERT INTO goose_db_version VALUES (0), (1);
+		CREATE TABLE river_job AS SELECT 1 AS id; CREATE TABLE customers AS SELECT 7 AS id`)
+	a := &Account{Conn: r.conn, Folder: r.base, Web: r.target.WebFolder}
+	r.GoLive(r.base, "20270101-120000-abcdef1", "")
+	r.Shell(`mkdir -p apps/shop/backups; PGPASSWORD=secret pg_dump -Fc -h 127.0.0.1 -p 5433 -U ana shop > apps/shop/backups/good.dump`)
+	ctx := t.Context()
+	at := func(user, database string) string { return "postgres://" + user + ":secret@127.0.0.1:5433/" + database }
+	const path = "?sslmode=prefer&search_path=%22a%20b%22"
+	if fit, err := a.TryDatabase(ctx, at("ana", "a")+path); err != nil || fit.Problem != "" || fit.Things != 0 {
+		t.Errorf("TryDatabase = %+v, %v; want that it fits", fit, err)
+	}
+	if fit, err := a.TryDatabase(ctx, at("bor", "a")+path); err != nil || !strings.Contains(fit.Problem, "may not make tables") {
+		t.Errorf("TryDatabase of a user without rights = %+v, %v", fit, err)
+	}
+	token, err := a.StopForRestore(ctx)
+	must(t, err)
+	if got, err := a.Load(ctx, token, at("ana", "a")+path, "good.dump", nil, false); err != nil || !slices.Contains(got.Rows, "1 customers") {
+		t.Errorf("Load = %+v, %v", got, err)
+	}
+	if n := query("a", `SELECT count(*) FROM "a b".river_job`); n != "0" {
+		t.Errorf("%s jobs are left", n)
+	}
+	if _, err := a.Load(ctx, token, at("ana", "b"), "good.dump", nil, false); err == nil || !strings.Contains(err.Error(), `it is loaded, but its tables are in the schema "a b", where the app does not look`) || !strings.Contains(err.Error(), "search_path") {
+		t.Errorf("Load without the schema in the address = %v", err)
+	}
+	query("c", "SET ROLE bor; CREATE SCHEMA bor; CREATE TYPE pair AS (a int, b int); CREATE TYPE span AS RANGE (subtype = int)")
+	if fit, err := a.TryDatabase(ctx, at("bor", "c")+"?search_path=app"); err != nil || fit.Things < 2 {
+		t.Errorf("TryDatabase = %+v, %v; want the types", fit, err)
 	}
 }
 

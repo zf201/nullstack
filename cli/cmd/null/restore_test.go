@@ -299,13 +299,16 @@ func TestEmptyDatabase(t *testing.T) {
 		query := s.Postgres(image, port)
 		query("postgres", `CREATE ROLE "an-A" LOGIN PASSWORD 'secret'`)
 		query("postgres", "CREATE DATABASE shop")
-		query("shop", `GRANT ALL ON SCHEMA public TO "an-A"; GRANT CREATE ON DATABASE shop TO "an-A"; CREATE EXTENSION pg_trgm`)
+		query("shop", `GRANT ALL ON SCHEMA public TO "an-A"; GRANT CREATE ON DATABASE shop TO "an-A"; CREATE EXTENSION pg_trgm;
+			CREATE EXTENSION postgres_fdw; CREATE SERVER files FOREIGN DATA WRAPPER postgres_fdw; GRANT USAGE ON FOREIGN SERVER files TO "an-A"`)
 		run := func(sql string) string {
 			return s.Shell(`PGPASSWORD=secret psql -X -A -t -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$1" -U an-A -d shop -c "$2" 2>&1`, port, sql)
 		}
 		fill := `CREATE TYPE state AS ENUM ('a'); CREATE TABLE "Order" (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, s state);
 			CREATE TABLE lines (id serial, o int REFERENCES "Order"); CREATE VIEW v AS SELECT * FROM lines; CREATE MATERIALIZED VIEW m AS SELECT * FROM v;
 			CREATE FUNCTION f(state) RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE SEQUENCE alone; CREATE DOMAIN d AS int; CREATE SCHEMA other; CREATE TABLE other.t (id d);
+			CREATE TYPE pair AS (a int, b state); CREATE TABLE pairs (p pair); CREATE TYPE other.pair AS (a int); CREATE TYPE span AS RANGE (subtype = int);
+			CREATE FOREIGN TABLE far (a text) SERVER files; CREATE FOREIGN TABLE other.far (a pair) SERVER files;
 			CREATE TABLE parts (id int) PARTITION BY RANGE (id); CREATE TABLE part PARTITION OF parts DEFAULT`
 		run(fill)
 		for range 2 { // also if it is empty already

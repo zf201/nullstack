@@ -836,13 +836,21 @@ stop() {
 reach() {
   local form='^postgres(ql)?://([^:@/?]*)(:([^@/?]*))?@(\[[^]]*\]|[^:/?]*)(:([0-9]+))?/([^?]*)(\?(.*))?$'
   [[ $1 =~ $form ]] || return 1
-  local user=${BASH_REMATCH[2]} password=${BASH_REMATCH[4]} host=${BASH_REMATCH[5]} port=${BASH_REMATCH[7]} name=${BASH_REMATCH[8]} query=${BASH_REMATCH[10]} ssl=''
+  local user=${BASH_REMATCH[2]} password=${BASH_REMATCH[4]} host=${BASH_REMATCH[5]} port=${BASH_REMATCH[7]} name=${BASH_REMATCH[8]} query=${BASH_REMATCH[10]} ssl='' path
   [[ "&$query" =~ \&(host|hostaddr|port|user|dbname|database)= ]] && return 1
   [[ "&$query&" =~ \&sslmode=([a-z-]+)\& ]] && ssl=${BASH_REMATCH[1]}
   decode "$user" && user=$REPLY
   decode "$password" && password=$REPLY
   decode "$name" && name=$REPLY
   host=${host#[} host=${host%]}
+  # Where the app looks for its tables. In PGOPTIONS a backslash stands before a space.
+  unset PGOPTIONS
+  if [[ "&$query" =~ \&search_path=([^&]*) ]]; then
+    path=${BASH_REMATCH[1]}
+    decode "$path" && path=$REPLY
+    path=${path//\\/\\\\}
+    export PGOPTIONS="-c search_path=${path// /\\ }"
+  fi
   export PGUSER=$user PGPASSWORD=$password PGHOST=$host PGPORT=${port:-5432} PGDATABASE=$name PGSSLMODE=${ssl:-prefer} PGCONNECT_TIMEOUT=10 PGPASSFILE=/dev/null
 }
 
@@ -903,7 +911,8 @@ version_of() { "$1" --version 2>/dev/null | grep -o '[0-9][0-9.]*' | head -n 1; 
 OBJECTS="(SELECT count(*) FROM (
   SELECT 'pg_class'::regclass AS class, oid, relnamespace AS schema FROM pg_class WHERE relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
   UNION ALL SELECT 'pg_proc'::regclass, oid, pronamespace FROM pg_proc
-  UNION ALL SELECT 'pg_type'::regclass, oid, typnamespace FROM pg_type WHERE typtype IN ('d', 'e')) AS o
+  UNION ALL SELECT 'pg_type'::regclass, oid, typnamespace FROM pg_type
+    WHERE typtype IN ('d', 'e', 'r') OR EXISTS (SELECT FROM pg_class AS c WHERE c.oid = typrelid AND c.relkind = 'c')) AS o
   JOIN pg_namespace AS n ON n.oid = o.schema
   WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
     AND NOT EXISTS (SELECT FROM pg_depend AS d WHERE d.classid = o.class AND d.objid = o.oid AND d.deptype = 'e'))"
@@ -911,14 +920,14 @@ IDENTITY="(SELECT oid FROM pg_database WHERE datname = current_database()) || '-
 
 # try_new <DATABASE_URL>: whether a backup can go there. It tells "fits" with the version of the
 # server, its identity, whether the user is a superuser and may make tables, and the
-# number of things in it.
+# number of things in it. The schema of the address may not be there yet: the backup makes it.
 try_new() {
   local answer old
   tool && tell pg_restore "$(version_of "$RESTORE")"
   has psql || { tell database no_psql; return; }
   (reach "$1") || { tell database unknown; return; }
   answer=$(query "$1" "SELECT current_setting('server_version_num'), $IDENTITY,
-    (SELECT rolsuper FROM pg_roles WHERE rolname = current_user), coalesce(has_schema_privilege(to_regnamespace('public'), 'CREATE'), false), $OBJECTS")
+    (SELECT rolsuper FROM pg_roles WHERE rolname = current_user), coalesce(has_schema_privilege(current_schema(), 'CREATE'), has_database_privilege(current_database(), 'CREATE')), $OBJECTS")
   if kind "$answer"; then tell database "$REPLY"; return; fi
   tell fits "$answer"
   has "$RESTORE" && older "${answer%% *}" && tell older yes
@@ -1029,6 +1038,8 @@ fill() {
     [[ $(query "$url" "SELECT $OBJECTS, ''") != '0 '* ]] || tell empty yes
     fail "$answer"
   fi
+  answer=$(query "$url" "SELECT 1, quote_ident(schemaname) FROM pg_tables WHERE tablename = 'goose_db_version' AND to_regclass('goose_db_version') IS NULL LIMIT 1")
+  [[ $answer != '1 '* ]] || fail "it is loaded, but its tables are in the schema ${answer#1 }, where the app does not look: the address has to end with ?search_path= and this name"
   [[ $(query "$url" "SELECT count(*), '' FROM goose_db_version") == [1-9]* ]] || fail "it is loaded, but has no migrations, so it is no backup of this app"
   [ "$3" = keep ] || answer=$(query "$url" "SET lock_timeout = '10s'; TRUNCATE river_job") && [[ $answer != *ERROR* ]] || fail "it is loaded, but the jobs that were waiting could not be deleted"
   while IFS= read -r answer; do tell rows "$answer"; done < <(reach "$url" && psql -X -w -A -t -q -F ' ' 2>/dev/null << 'END'

@@ -374,7 +374,9 @@ FOR command IN SELECT unnest(array_agg(format($f$DROP %s IF EXISTS %s CASCADE$f$
   UNION ALL SELECT 4, $f$MATERIALIZED VIEW$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$m$f$
   UNION ALL SELECT 5, $f$SEQUENCE$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$S$f$
   UNION ALL SELECT 6, $f$ROUTINE$f$, oid::regprocedure::text, proowner FROM pg_proc
-  UNION ALL SELECT 7, $f$TYPE$f$, oid::regtype::text, typowner FROM pg_type WHERE typtype IN ($f$d$f$, $f$e$f$, $f$r$f$)
+  UNION ALL SELECT 7, $f$FOREIGN TABLE$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$f$f$
+  UNION ALL SELECT 8, $f$TYPE$f$, oid::regtype::text, typowner FROM pg_type WHERE typtype IN ($f$d$f$, $f$e$f$, $f$r$f$)
+  UNION ALL SELECT 8, $f$TYPE$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$c$f$
 ) AS mine WHERE owner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
 LOOP EXECUTE command; END LOOP; END $$`
 

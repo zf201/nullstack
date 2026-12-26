@@ -204,7 +204,7 @@ Jobs that were waiting in the backup are deleted, because most of them were done
 
 ### If the host gives you only one database
 
-Then it has to be empty before the backup can go into it. **This deletes everything in it, for good,** so do steps 1 to 4 first, and look whether the copy of step 3 is there: `ls -l ~/apps/shop/backups`. When you give `null restore` the address of a database that is not empty, it shows this command for yours. Run all of it on the server. It asks for the password, and deletes everything that this user has in the database:
+Then it has to be empty before the backup can go into it. **This deletes everything in it, for good,** so do steps 1 to 4 first, and look whether the copy of step 3 is there: `ls -l ~/apps/shop/backups`. When you give `null restore` the address of a database that is not empty, it shows this command for yours. Run all of it on the server. It asks for the password, and deletes what this user has in the database: schemas, tables, views, sequences, functions and types, with all that depends on them. Extensions stay, and so do rare things such as collations and large objects of your own:
 
 ```sh
 psql -h 127.0.0.1 -p 5432 -U shop -d shop -c 'DO $$ DECLARE command text; BEGIN
@@ -215,7 +215,9 @@ FOR command IN SELECT unnest(array_agg(format($f$DROP %s IF EXISTS %s CASCADE$f$
   UNION ALL SELECT 4, $f$MATERIALIZED VIEW$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$m$f$
   UNION ALL SELECT 5, $f$SEQUENCE$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$S$f$
   UNION ALL SELECT 6, $f$ROUTINE$f$, oid::regprocedure::text, proowner FROM pg_proc
-  UNION ALL SELECT 7, $f$TYPE$f$, oid::regtype::text, typowner FROM pg_type WHERE typtype IN ($f$d$f$, $f$e$f$, $f$r$f$)
+  UNION ALL SELECT 7, $f$FOREIGN TABLE$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$f$f$
+  UNION ALL SELECT 8, $f$TYPE$f$, oid::regtype::text, typowner FROM pg_type WHERE typtype IN ($f$d$f$, $f$e$f$, $f$r$f$)
+  UNION ALL SELECT 8, $f$TYPE$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$c$f$
 ) AS mine WHERE owner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
 LOOP EXECUTE command; END LOOP; END $$'
 ```
@@ -299,6 +301,8 @@ age --decrypt --identity key.txt --output shop.dump shop-app.example.com-2027013
 ```
 
 **If a restore stops with `permission denied to create extension`,** ask the host to create that extension in the new database, and restore again. A database with only extensions in it counts as empty.
+
+**If the tables of the app are not in the schema `public`,** as when `DATABASE_URL` ends with `?search_path=app`, or when the old database had a schema with the name of its user, the new address has to name the schema too: `?search_path=app`. The restore makes the schema itself. If it stops with `schema "app" already exists`, delete the empty one in the new database, `DROP SCHEMA app`, and restore again.
 
 ## Change the key
 
