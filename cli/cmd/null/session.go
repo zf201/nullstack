@@ -208,7 +208,7 @@ func (s *session) patient(busy func() (done func()), call func() error) error {
 	defer func() { mu.Lock(); done(); n = -1; mu.Unlock() }()
 	for {
 		err := call()
-		limit, who := busyFor, "Another deploy is running"
+		limit, who := busyFor, "Another deploy, or a restore, is running"
 		if s.unanswered {
 			limit, who = ownFor, "The server is busy, most likely with what the lost connection had begun"
 		}

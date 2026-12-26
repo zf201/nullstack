@@ -130,6 +130,8 @@ type restoration struct {
 	made     time.Time
 	live     string // the version
 	address  string // of the new database
+	same     bool   // it is the one that the app has already, and it is empty
+	unsafe   bool   // see setup.Look
 	token    string
 }
 
@@ -188,7 +190,8 @@ func (r *restoration) find() error {
 			return fmt.Errorf("there is no backups/%s on the server: null restore lists what there is", file)
 		}
 		r.dump, r.made = file, dumps[i].Made
-		return nil
+		defer during(r.out, "looking at the backup")()
+		return r.readable(nil)
 	}
 	parts := stored.FindStringSubmatch(r.name)
 	if parts == nil {
@@ -200,19 +203,33 @@ func (r *restoration) find() error {
 		return err
 	}
 	defer during(r.out, "looking at the backup")()
-	// Only its first letters. A wrong key or storage shows here.
+	// Only its beginning. A wrong key or storage shows here.
 	ctx, stop := context.WithCancel(r.ctx)
 	defer stop()
 	plain := r.fetch(ctx)
-	_, err = plain.Peek(1)
-	stop()
-	if problem := plain.end(); err != nil {
-		if r.ctx.Err() != nil {
-			return r.ctx.Err()
-		}
+	beginning := make([]byte, setup.LookBytes)
+	n, err := io.ReadFull(plain, beginning)
+	if err == nil {
+		stop() // there is more, which comes later
+	}
+	problem := plain.end()
+	switch {
+	case r.ctx.Err() != nil:
+		return r.ctx.Err()
+	case err != nil && problem != nil, n == 0:
 		return fmt.Errorf("the backup cannot be read, so nothing was changed.\n%w", cmp.Or(problem, err))
 	}
-	return nil
+	return r.readable(beginning[:n])
+}
+
+// readable asks pg_restore on the server about the backup.
+func (r *restoration) readable(beginning []byte) error {
+	look, err := r.account.Look(r.ctx, r.dump, beginning)
+	if err == nil && look.Problem != "" {
+		err = errors.New("nothing was changed: " + look.Problem)
+	}
+	r.unsafe = look.Unsafe
+	return err
 }
 
 // plainBackup is a backup from the storage, which a command of the project decrypts here
@@ -265,7 +282,7 @@ func (r *restoration) show() {
 	line("backup", r.name)
 	line("made", r.made.Local().Format("2006-01-02 15:04")+", "+ago(time.Since(r.made))+" ago")
 	line("app", r.describe(r.live)+", which stays")
-	line("database", "a new one, which you name now. The one that the app has does not change")
+	line("database", "a new one, which you name now. If the one of the app has data, that does not change")
 	if r.keepJobs {
 		line("jobs", "those that were waiting are kept, and run: mails may go out a second time")
 	} else {
@@ -310,8 +327,11 @@ func (r *restoration) askDatabase() error {
 			r.warn(r.notEmpty(value, fit))
 			continue
 		}
+		if fit.Older && r.unsafe {
+			return errors.New("nothing was changed: " + setup.TooOld)
+		}
 		finding{mark: fine, text: "it answers, and is empty"}.brief(r.out)
-		r.address = value
+		r.address, r.same = value, fit.Same
 		return nil
 	}
 }
@@ -337,9 +357,26 @@ func (r *restoration) notEmpty(address string, fit setup.Fit) string {
 		stop = "  null stop\n  ssh in, and make a copy first: cd " + shellWord(r.target.Folder) + " && ./app backup --keep backups\n"
 	}
 	return text + "\nIf the host gives you only this one, you can empty it. That DELETES EVERYTHING in it, for good:\n" + stop +
-		"  on the server: " + psql + " -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'\n" +
-		"It asks for the password. If Postgres refuses it, delete the database in the control panel and make it again."
+		"  on the server, all of this, which asks for the password:\n\n" + psql + " -c '" + emptyDatabase + "'\n\n" +
+		"If Postgres refuses it, delete the database in the control panel and make it again."
 }
+
+// emptyDatabase deletes what the user of a database owns in it. DROP SCHEMA public would be
+// shorter, but before Postgres 15 that belongs to the superuser. DROP OWNED would also take
+// away the rights that the host has given to the user. The commands are all made first,
+// because each of them can delete what a later one is about. It has no single quote, so
+// that a shell can have it in single quotes. docs/backups.md has the same text.
+const emptyDatabase = `DO $$ DECLARE command text; BEGIN
+FOR command IN SELECT unnest(array_agg(format($f$DROP %s IF EXISTS %s CASCADE$f$, kind, name) ORDER BY n)) FROM (
+  SELECT 1 AS n, $f$SCHEMA$f$ AS kind, oid::regnamespace::text AS name, nspowner AS owner FROM pg_namespace WHERE nspname <> $f$public$f$
+  UNION ALL SELECT 2, $f$TABLE$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind IN ($f$r$f$, $f$p$f$)
+  UNION ALL SELECT 3, $f$VIEW$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$v$f$
+  UNION ALL SELECT 4, $f$MATERIALIZED VIEW$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$m$f$
+  UNION ALL SELECT 5, $f$SEQUENCE$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$S$f$
+  UNION ALL SELECT 6, $f$ROUTINE$f$, oid::regprocedure::text, proowner FROM pg_proc
+  UNION ALL SELECT 7, $f$TYPE$f$, oid::regtype::text, typowner FROM pg_type WHERE typtype IN ($f$d$f$, $f$e$f$, $f$r$f$)
+) AS mine WHERE owner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+LOOP EXECUTE command; END LOOP; END $$`
 
 // run does it. Every error says how the app is then, and what to do.
 func (r *restoration) run() error {
@@ -352,19 +389,30 @@ func (r *restoration) run() error {
 	})
 	done()
 	if err != nil {
+		if r.same {
+			return r.failed("Stop", err, "Nothing was loaded. null status shows how the app is")
+		}
 		return r.failed("Stop", err, "Nothing was loaded, and the app has its old database. null status shows whether it runs, and null restart starts it")
 	}
 	finished(r.out, "Stop", "nothing of the app runs", begin).write(r.out)
-	const stays = "The app is stopped, and has its old database, which has not changed. To start it with that: null restart"
+	stays := "The app is stopped, and has its old database, which has not changed. To start it with that: null restart"
+	if r.same { // nobody has the data of before but in a backup
+		stays = "The app is stopped. The database that it has was empty, so null restart cannot bring it back: it needs a backup"
+	}
 
 	begin = time.Now()
-	rows, err := r.load()
+	loaded, err := r.load()
 	if err != nil {
-		state := "The new database is still empty. " + again + r.name
-		if strings.Contains(err.Error(), "it is loaded") || r.ctx.Err() == nil && isLost(err) {
-			state = "The new database may have the backup in it, so take another one, or empty it. " + again + r.name
+		// Only the server knows what is in the database.
+		state := "null does not know whether the new database has something of the backup in it. The server stops the\n" +
+			"loading by itself, within a minute. null restore looks before it begins, and says so if the database\nis not empty: then take another one, or empty it. "
+		switch {
+		case loaded.Empty && r.ctx.Err() == nil:
+			state = "The new database is still empty. "
+		case strings.Contains(err.Error(), "it is loaded"):
+			state = "The new database has the backup in it, so take another one, or empty it. "
 		}
-		return r.failed("Load", err, stays+"\n"+state)
+		return r.failed("Load", err, stays+"\n"+state+again+r.name)
 	}
 	finished(r.out, "Load", "the whole backup, in one piece", begin).write(r.out)
 
@@ -373,7 +421,10 @@ func (r *restoration) run() error {
 	err = r.account.Upgrade(r.ctx, r.token, r.address)
 	done()
 	if err != nil {
-		return r.failed("Migrate", err, stays+"\nThe new database has the backup, but not all migrations of the live version. Take another one, or empty it. "+again+r.name)
+		if !r.answered(err) {
+			stays += ".\nIf the server still applies the migrations, it finishes that alone, and null restart waits for its end"
+		}
+		return r.failed("Migrate", err, stays+"\nThe new database has the backup, but perhaps not all migrations of the live version. Take another one, or empty it. "+again+r.name)
 	}
 	finished(r.out, "Migrate", "as the live version needs it", begin).write(r.out)
 
@@ -394,13 +445,20 @@ func (r *restoration) run() error {
 	done = during(r.out, "starting the app")
 	err = r.account.Restart(r.ctx)
 	done()
+	if err != nil && !r.answered(err) {
+		state := "The server finishes the start alone, and the app then has the new database. null status shows it."
+		if back != "" {
+			state += "\n" + back + " But to go back to it would leave behind what people\nenter from now on, because the new database has that"
+		}
+		return r.failed("Start", err, state)
+	}
 	if err != nil {
 		return r.failed("Start", err, "The app is not running, and has the new database, with the whole backup in it. When the reason is solved: null restart"+undo)
 	}
 	finished(r.out, "Start", r.live, begin).write(r.out)
 	addressErr := r.addressShows(r.live, false)
 
-	if len(rows) > 0 {
+	if rows := loaded.Rows; len(rows) > 0 {
 		fmt.Fprintf(r.out, "\nThe largest tables, and how many rows they have. Is that what you expect?\n")
 		for _, row := range rows {
 			n, table, _ := strings.Cut(row, " ")
@@ -413,7 +471,11 @@ func (r *restoration) run() error {
 	return addressErr
 }
 
-func (r *restoration) load() (rows []string, err error) {
+// answered reports whether the server has said that a step failed. Without that it may still
+// be working on it: a person has not waited, or the connection has broken.
+func (r *restoration) answered(err error) bool { return r.ctx.Err() == nil && isRefusedOrFailed(err) }
+
+func (r *restoration) load() (loaded setup.Loaded, err error) {
 	if r.dump != "" {
 		defer during(r.out, "loading the backup")()
 		return r.account.Load(r.ctx, r.token, r.address, r.dump, nil, r.keepJobs)
@@ -422,7 +484,7 @@ func (r *restoration) load() (rows []string, err error) {
 	defer stop()
 	plain := r.fetch(ctx)
 	defer watch(r.out, func() string { return "loading the backup, " + megabytes(plain.read.Load()) })()
-	rows, err = r.account.Load(r.ctx, r.token, r.address, "", plain, r.keepJobs)
+	loaded, err = r.account.Load(r.ctx, r.token, r.address, "", plain, r.keepJobs)
 	if err != nil {
 		stop() // it may still have much to say
 	} else {
@@ -431,11 +493,11 @@ func (r *restoration) load() (rows []string, err error) {
 	// The reason why the server did not get all of it is here.
 	if fetched := plain.end(); fetched != nil && (err == nil || !errors.Is(fetched, context.Canceled) && plain.said.Len() > 0) {
 		if err == nil {
-			return nil, fmt.Errorf("it is loaded, but %w", fetched)
+			return loaded, fmt.Errorf("it is loaded, but %w", fetched)
 		}
-		return nil, fetched
+		return loaded, fetched
 	}
-	return rows, err
+	return loaded, err
 }
 
 // failed says where it stopped, how the app is, and what to do.

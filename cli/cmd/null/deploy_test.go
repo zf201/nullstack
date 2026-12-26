@@ -640,7 +640,7 @@ func TestSomebodyElseDuringTheWait(t *testing.T) {
 		deploys(test.version, test.before)
 		session := s.terminal(test.command)
 		agree(session)
-		session.Expect("Another deploy is running")
+		session.Expect("Another deploy, or a restore, is running")
 		s.Shell(`rm apps/shop/hold`)
 		s.ends(session, 1, "omebody else has deployed in the meantime: "+test.version+" is live now", "At this moment "+test.version+" is live", "Talk to them")
 		s.doesNotSay(session, "✓ Go", "shows it")
@@ -654,7 +654,7 @@ func TestSomebodyElseDuringTheWait(t *testing.T) {
 	deploys(first, second)
 	session := s.terminal("restart")
 	session.Answer("Restart it now? Type yes:", "yes")
-	session.Expect("Another deploy is running")
+	session.Expect("Another deploy, or a restore, is running")
 	s.Shell(`rm apps/shop/hold`)
 	s.ends(session, 0, "Somebody else has deployed in the meantime: "+first+" is live now, and not "+second, "✓ Restart          "+first, "shows it")
 }

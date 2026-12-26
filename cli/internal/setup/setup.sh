@@ -921,6 +921,7 @@ try_new() {
     (SELECT rolsuper FROM pg_roles WHERE rolname = current_user), coalesce(has_schema_privilege(to_regnamespace('public'), 'CREATE'), false), $OBJECTS")
   if kind "$answer"; then tell database "$REPLY"; return; fi
   tell fits "$answer"
+  has "$RESTORE" && older "${answer%% *}" && tell older yes
   value DATABASE_URL
   old=$REPLY
   if [ "$old" = "$1" ]; then
@@ -943,31 +944,93 @@ held() {
   trap '' HUP INT TERM PIPE
 }
 
-# load <token> <DATABASE_URL> <file in backups, or - for standard input> <keep or drop>: all
-# or nothing. If the connection breaks, the backup is not complete, and nothing stays.
+# load <token> <DATABASE_URL> <file in backups, or - for what null sends> <keep or drop>: all
+# or nothing. It ends when null is gone, because then nobody knows of it and the lock would
+# keep the app from starting. See attend.
 load() {
-  local said code file=$3 url=$2 server answer
+  local pid to code
   held "$1"
   tool || fail "this server has no pg_restore"
-  if [ "$file" != - ]; then
-    exec < "$base/backups/$file" || fail "cannot read backups/$file"
+  [ "$3" = - ] || [ -r "$base/backups/$3" ] || fail "cannot read backups/$3"
+  exec 5>&1
+  set -m # a group of its own, so that all of it can be ended
+  coproc LOADING { exec >&5 5>&-; fill "$2" "$3" "$4"; }
+  set +m
+  pid=$LOADING_PID
+  exec 5>&- 6>&"${LOADING[1]}"
+  to=${LOADING[1]}
+  exec {to}>&-
+  if attend "$pid"; then
+    wait "$pid"
+    code=$?
+    ((code == 0)) || exit "$code"
+    return
   fi
+  # pg_restore and psql end their transaction at this signal. They have not sent COMMIT
+  # then, or everything is in the database.
+  kill -INT -- "-$pid" 2>/dev/null
+  for ((code = 0; code < 50; code++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep .1
+  done
+  kill -KILL -- "-$pid" 2>/dev/null
+  fail "the connection to null has ended, so the loading was stopped"
+}
+
+# attend <pid> passes on what null sends to file descriptor 6, until that process ends. It
+# fails if null is gone: the connection has ended, or there was no sign of life for a minute.
+#
+# A line is a number, and so many bytes of the backup follow; or 0, which is its end; or a
+# dot, which only says that null is still there.
+attend() {
+  local line='' part status silent=0
+  while kill -0 "$1" 2>/dev/null; do
+    part=''
+    IFS= read -r -t 1 part
+    status=$?
+    line+=$part
+    if ((status > 128)); then
+      ((++silent < 60)) || return 1
+      continue
+    fi
+    ((status == 0)) || return 1
+    silent=0
+    if [ "$line" = 0 ]; then
+      exec 6>&-
+    elif [[ $line =~ ^[1-9][0-9]{0,7}$ ]]; then
+      # The second cat takes the rest if nobody wants it any more.
+      timeout 900 head -c "$line" | { cat >&6 || cat > /dev/null; } 2>/dev/null
+    elif [ "$line" != . ]; then
+      return 1
+    fi
+    line=''
+  done
+}
+
+# fill <DATABASE_URL> <file or -> <keep or drop> does what load is for. It tells "empty" if
+# it has failed and has seen that nothing is in the database.
+fill() {
+  local url=$1 file=$2 said code server answer
+  [ "$file" = - ] || exec < "$base/backups/$file" || fail "cannot read backups/$file"
   server=$(query "$url" "SHOW server_version_num")
   [[ $server =~ ^[0-9]+$ ]] || fail "the new database does not answer"
   said=$(mktemp "$base/.htaccess-null-XXXXXX") || fail "cannot write to $base; is the disk full?"
-  if (($(version_of "$RESTORE" | cut -d . -f 1) >= 17 && server < 170000)); then
+  if older "$server"; then
     load_older "$url" > /dev/null 2> "$said"
   else
     # The name of the database comes from the environment too.
-    (reach "$url" && timeout 10800 "$RESTORE" --single-transaction --no-owner --no-privileges --no-comments --no-password --dbname=connect_timeout=10) > /dev/null 2> "$said"
+    (reach "$url" && timeout --foreground 10800 "$RESTORE" --single-transaction --no-owner --no-privileges --no-comments --no-password --dbname=connect_timeout=10) > /dev/null 2> "$said"
   fi
   code=$?
-  answer=$(tail -n 5 "$said" | cut -c 1-300)
+  answer=$(tidy < "$said")
   rm -f "$said"
   ((code != 124)) || answer="it took longer than 3 hours"
-  ((code == 0)) || fail "$answer"
+  if ((code != 0)); then
+    [[ $(query "$url" "SELECT $OBJECTS, ''") != '0 '* ]] || tell empty yes
+    fail "$answer"
+  fi
   [[ $(query "$url" "SELECT count(*), '' FROM goose_db_version") == [1-9]* ]] || fail "it is loaded, but has no migrations, so it is no backup of this app"
-  [ "$4" = keep ] || answer=$(query "$url" "SET lock_timeout = '10s'; TRUNCATE river_job") && [[ $answer != *ERROR* ]] || fail "it is loaded, but the jobs that were waiting could not be deleted"
+  [ "$3" = keep ] || answer=$(query "$url" "SET lock_timeout = '10s'; TRUNCATE river_job") && [[ $answer != *ERROR* ]] || fail "it is loaded, but the jobs that were waiting could not be deleted"
   while IFS= read -r answer; do tell rows "$answer"; done < <(reach "$url" && psql -X -w -A -t -q -F ' ' 2>/dev/null << 'END'
 SET statement_timeout = '60s';
 SELECT format('SELECT count(*), %L FROM %I.%I', relname, nspname, relname)
@@ -976,6 +1039,43 @@ WHERE relkind IN ('r', 'p') AND nspname !~ '^pg_' AND nspname <> 'information_sc
 ORDER BY pg_table_size(pg_class.oid) DESC, relname LIMIT 8 \gexec
 END
   )
+}
+
+# older <version of the server as a number>: it does not know all that this pg_restore says.
+older() { (($(version_of "$RESTORE" | cut -d . -f 1) >= 17 && $1 < 170000)); }
+
+# tidy shortens what pg_restore and psql say to what helps. The rest can have rows of people:
+# DETAIL, CONTEXT, LINE, the command, and values in an error. Names of the user, the
+# database and the host go too.
+tidy() {
+  local text
+  text=$(sed -E -n '
+    /^pg_restore[^ ]*: (from TOC entry|while |detail: )/d
+    /^(pg_restore[^ ]*: |psql[^ ]*: |(ERROR|FATAL|HINT):|this pg_restore is |the backup is )/{
+      s/connection to server .* failed: /connection to server failed: /
+      s/(user|role|database|host|host name) "[^"]*"/\1/g
+      s/for database .*/for the database/
+      s/value "[^"]*"/value/g
+      s/: ".*$//
+      p
+    }' | tail -n 5 | cut -c 1-300)
+  echo "${text:-pg_restore did not say a reason that null can show}"
+}
+
+# readable <file in backups, or - for the beginning of a backup>: whether pg_restore here can
+# read it. It is asked before the app stops, and nothing of the backup gets on a disk. It tells
+# "unreadable" and why, and "unsafe" if load_older would refuse.
+readable() {
+  local said
+  tool || return 0 # try_new says it
+  [ "$1" = - ] || exec < "$base/backups/$1" || fail "cannot read backups/$1"
+  # The beginning is not a whole backup, so another error says nothing.
+  said=$(timeout 60 "$RESTORE" --schema-only --no-owner --no-comments --file=- 2>&1 | head -n 60 | cut -c 1-300)
+  if [[ $said =~ (unsupported version|valid archive|not support compression) ]]; then
+    tell unreadable "$(tidy <<< "$said")"
+  elif [[ $said == *$'\n''SET '* && $said != *$'\n''\restrict '* ]]; then
+    tell unsafe yes
+  fi
 }
 
 # load_older is for a pg_restore from version 17 on and an older server, which does not know
@@ -989,7 +1089,7 @@ load_older() {
     set -o pipefail
     {
       echo 'BEGIN;'
-      if timeout 10800 "$RESTORE" --no-owner --no-privileges --no-comments --file=- | awk '
+      if timeout --foreground 10800 "$RESTORE" --no-owner --no-privileges --no-comments --file=- | awk '
         /^\\restrict / { safe = 1 }
         !safe && !/^(--.*)?$/ { print "this pg_restore is too old to be safe here" > "/dev/stderr"; exit 1 }
         NR < 60 && $0 == "SET transaction_timeout = 0;" { next }
@@ -1045,7 +1145,7 @@ main() {
   begin='# BEGIN nullstack' end='# END nullstack'
   cron_begin="# BEGIN nullstack $base" cron_end="# END nullstack $base"
   case $what in
-    look | folder | settings | try_begin | try_way | try_back | try_end | proven | connect | disconnect | unstart | started | schedule | keys | restart | stop | database | dumps | try_new | token | load | upgrade | save | hello) "$what" "$@" ;;
+    look | folder | settings | try_begin | try_way | try_back | try_end | proven | connect | disconnect | unstart | started | schedule | keys | restart | stop | database | dumps | readable | try_new | token | load | upgrade | save | hello) "$what" "$@" ;;
     list) [ -e "$base/remote.sh" ] || fail "there is no app of null in $base"; tell live "$(live)"
       [ ! -e "$base/restart-due" ] || tell restart_due yes
       [ ! -e "$base/stopped" ] || tell stopped yes

@@ -9,10 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 
 	"github.com/zf201/nullstack/cli/internal/remote"
@@ -53,22 +56,94 @@ func (a *Account) call(ctx context.Context, what string, args ...string) (facts,
 
 // send is call for a function that reads a stream: it comes right behind the script.
 func (a *Account) send(ctx context.Context, stream io.Reader, what string, args ...string) (facts, error) {
-	var input strings.Builder
-	var out remote.Limited
-	// Between { and }, bash runs nothing before it has all of it. So a value that a broken
-	// connection has cut is never saved.
-	input.WriteString(script + "\n{\nmain")
-	for _, arg := range append([]string{a.Folder, a.Web, what}, args...) {
-		input.WriteString(" " + server.ShellQuote(arg))
-	}
-	var stdin io.Reader
 	if stream == nil {
-		input.WriteString(" < /dev/null\nexit\n}\n")
-		stdin = strings.NewReader(input.String())
-	} else {
-		input.WriteString("\nexit\n}\n") // bash reads its own input by the letter, so nothing of the stream is lost
-		stdin = io.MultiReader(strings.NewReader(input.String()), stream)
+		return a.answer(ctx, strings.NewReader(a.order(" < /dev/null", what, args)))
 	}
+	// bash reads its own input by the letter, so nothing of the stream is lost.
+	return a.answer(ctx, io.MultiReader(strings.NewReader(a.order("", what, args)), stream))
+}
+
+// attended is send for a step that must not go on alone when this program ends or the
+// connection breaks. The input stays open until the step ends, and has a sign of life every few
+// seconds. attend in setup.sh reads it. stream may be nil.
+func (a *Account) attended(ctx context.Context, stream io.Reader, what string, args ...string) (facts, error) {
+	// A pipe of its own: exec would wait for the end of any other reader.
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex // of w
+	write := func(parts ...[]byte) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, part := range parts {
+			if _, err := w.Write(part); err != nil {
+				return false
+			}
+		}
+		return true
+	}
+	sent, over := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(sent)
+		if !write([]byte(a.order("", what, args))) || stream == nil {
+			return
+		}
+		for buffer := make([]byte, 256<<10); ; {
+			n, err := stream.Read(buffer)
+			if n > 0 && !write([]byte(strconv.Itoa(n)+"\n"), buffer[:n]) {
+				return
+			}
+			if errors.Is(err, io.EOF) {
+				write([]byte("0\n"))
+				return
+			}
+			if err != nil {
+				w.Close() // as if the connection had ended
+				return
+			}
+		}
+	}()
+	go func() {
+		alive := time.NewTicker(5 * time.Second)
+		defer alive.Stop()
+		for {
+			select {
+			case <-over:
+				return
+			case <-alive.C:
+				// While a part of the stream is on its way, this waits.
+				if !write([]byte(".\n")) {
+					return
+				}
+			}
+		}
+	}()
+	f, err := a.answer(ctx, r)
+	close(over)
+	r.Close() // ends a write that waits
+	if err == nil {
+		<-sent // so that the caller can read the rest of the stream
+	}
+	w.Close()
+	return f, err
+}
+
+// order is the script with one step of it. Between { and }, bash runs nothing before it has
+// all of it. So a value that a broken connection has cut is never saved.
+func (a *Account) order(input, what string, args []string) string {
+	var text strings.Builder
+	text.WriteString(script + "\n{\nmain")
+	for _, arg := range append([]string{a.Folder, a.Web, what}, args...) {
+		text.WriteString(" " + server.ShellQuote(arg))
+	}
+	text.WriteString(input + "\nexit\n}\n")
+	return text.String()
+}
+
+// answer runs what stdin has, and reads what it tells.
+func (a *Account) answer(ctx context.Context, stdin io.Reader) (facts, error) {
+	var out remote.Limited
 	err := a.Conn.Run(ctx, stdin, &out, "bash --noprofile --norc -s")
 	if out.Over() {
 		return nil, remote.ErrTooMuch

@@ -122,7 +122,7 @@ null restore daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age
 
 It asks for the address of a new, empty database, tries it, shows what it is going to do, and asks you to type the name of the app. Then it stops the app, loads the backup into the new database, applies the migrations of the live version, gives the app the new address, and starts it. The database of before does not change, and its address stays on the server, in a file that is named at the end. A backup from the storage is decrypted on your computer and goes through ssh to the server; it is never on a disk without encryption.
 
-If a step fails, it says how the app is, and what to do. A version has to be live, so on a new server `null deploy` comes first.
+If a step fails, it says how the app is, and what to do. If you press Ctrl+C or the connection breaks, the server stops the loading, but finishes the later steps alone. A version has to be live, so on a new server `null deploy` comes first.
 
 | Flag | Meaning |
 |---|---|
@@ -563,7 +563,7 @@ app status --json
 | `version` | of this program, which need not be the one that runs |
 | `database` | `ok`, or why it cannot be used. Then the next three say nothing |
 | `pendingMigrations` | their names |
-| `tables` | the names of the tables, without the views; `null` if they are not known |
+| `tables` | the names of the tables, without the views, as SQL needs them: `customers`, but `"order"` with its quotes; `null` if they are not known |
 | `failedJobs24h` | how many jobs failed at their last attempt, in the last 24 hours. Some of them will be tried again |
 | `lastBackup` | when the last good [backup](backups.md) in the storage was made; `null` if there is none, if it cannot be asked, or if the app makes none |
 | `backupProblem` | what is wrong with the backups, such as that the last one is too old; empty if nothing is, or if the app makes none |

@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/zf201/nullstack/cli/internal/server/servertest"
 )
 
 // fetchDev adds the commands of a real project that null restore calls to the stand-in. The
@@ -21,7 +24,9 @@ const fetchDev = `case "backup":
 			fmt.Fprintln(os.Stderr, "✗ was made for another key than the private key here")
 			os.Exit(1)
 		}
-		if _, err := os.Stat("damaged"); err == nil {
+		if _, err := os.Stat("damaged"); err == nil && os.Rename("damaged", "damaged-next") == nil {
+			// The first look finds nothing.
+		} else if _, err := os.Stat("damaged-next"); err == nil {
 			os.Stdout.Write(plain[:len(plain)/2])
 			fmt.Fprintln(os.Stderr, "✗ the backup is damaged")
 			os.Exit(1)
@@ -39,7 +44,7 @@ func TestRestore(t *testing.T) {
 	const port = "5433"
 	query := s.Postgres("postgres:17-alpine", port)
 	query("postgres", `CREATE ROLE ana LOGIN PASSWORD 's/c@ret'`)
-	for _, name := range []string{"shop", "next", "third", "used", "fourth", "fifth"} {
+	for _, name := range []string{"shop", "next", "third", "used", "fourth", "fifth", "sixth"} {
 		query("postgres", "CREATE DATABASE "+name+" OWNER ana")
 	}
 	asAna := func(database, sql string) { query(database, "SET ROLE ana; "+sql) }
@@ -111,7 +116,7 @@ func TestRestore(t *testing.T) {
 		session.Answer("Address of the new database:", c[0])
 		session.Expect(c[1])
 	}
-	session.Expect("psql -h 127.0.0.1 -p " + port + " -U ana -d shop -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'")
+	session.Expect("psql -h 127.0.0.1 -p " + port + " -U ana -d shop -c 'DO ")
 	session.Answer("Address of the new database:", address(port, "next"))
 	session.Answer("Type shop to ", "yes")
 	s.ends(session, 1, "nothing was changed")
@@ -137,7 +142,7 @@ func TestRestore(t *testing.T) {
 	if code := got.End(); code != 1 || !strings.Contains(got.Output(), "the backup is damaged") || !strings.Contains(got.Output(), "To start it with that: null restart") || !strings.Contains(got.Output(), "still empty") {
 		t.Errorf("exit code %d\n%s", code, got.Output())
 	}
-	os.Remove(filepath.Join(s.root, "damaged"))
+	os.Remove(filepath.Join(s.root, "damaged-next"))
 	if running() != "" || s.Shell(`cat apps/shop/.env`) != env || query("next", "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'") != "0" {
 		t.Error("it runs, or something was changed")
 	}
@@ -201,6 +206,39 @@ func TestRestore(t *testing.T) {
 	if code := got.End(); code != 1 || !strings.Contains(got.Output(), "Migrate: migration 2 failed") || !strings.Contains(got.Output(), "has its old database, which has not changed") || s.Shell(`cat apps/shop/.env`) != env || running() != "" {
 		t.Errorf("exit code %d\n%s", code, got.Output())
 	}
+	env = s.Shell(`cat apps/shop/.env`)
+
+	t.Log("a person who does not wait for the end: the server ends the loading, and null does not say what it does not know")
+	s.Shell(`mkdir -p bin; printf '#!/bin/bash\n[[ "$*" != *single-transaction* ]] || { touch loading; cat > bin/content; sleep 12; pg_restore "$@" < bin/content; exit; }\nexec pg_restore "$@"\n' > bin/pg_restore; chmod 755 bin/pg_restore; echo BACKUP_PG_DUMP=$PWD/bin/pg_dump >> apps/shop/.env`)
+	for _, name := range []string{dump, inStorage} {
+		p := s.terminal("restore", name)
+		p.Answer("Address of the new database:", address(port, "sixth"))
+		p.Answer("Type shop to ", "shop")
+		s.Shell(`until [ -e loading ]; do sleep .1; done; rm loading; sleep 1`)
+		p.Press("\x03")
+		if code := p.End(); code != 130 || strings.Contains(p.Output(), "still empty") || !strings.Contains(p.Output(), "does not know whether") {
+			t.Errorf("%s: exit code %d\n%s", name, code, p.Output())
+		}
+		s.Shell(`flock -w 9 apps/shop/deploy.lock true`) // free before the slow one would have ended
+		if left := s.Shell(`pgrep -af 'pg_restore|sleep 12' | grep -v pgrep || true`); left != "" {
+			t.Errorf("%s: still running: %s", name, left)
+		}
+		time.Sleep(6 * time.Second)
+		if n := query("sixth", "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"); n != "0" {
+			t.Errorf("%s: %s tables were loaded", name, n)
+		}
+	}
+
+	t.Log("a backup that pg_restore cannot read is found before the app stops")
+	s.Shell(`printf '#!/bin/bash\necho "pg_restore: error: unsupported version (1.16) in file header" >&2\nexit 1\n' > bin/pg_restore; bash apps/shop/remote.sh person; rm -f apps/shop/stopped; bash apps/shop/run.sh`)
+	for _, name := range []string{dump, inStorage} {
+		s.ends(s.terminal("restore", name), 1, "unsupported version (1.16)", "othing was changed")
+	}
+	if s.Shell(`ls apps/shop/stopped 2>/dev/null || true`) != "" {
+		t.Error("the app was stopped")
+	}
+	s.Shell(`sed -i /^BACKUP_PG_DUMP/d apps/shop/.env; touch apps/shop/stopped`)
+
 	restart := s.terminal("restart")
 	restart.Answer("Start it now?", "yes")
 	s.ends(restart, 0, "✓ Start")
@@ -210,5 +248,73 @@ func TestRestore(t *testing.T) {
 	got = answer("fifth", dump)
 	if code := got.End(); code != 1 || !strings.Contains(got.Output(), "refuses the password") || !strings.Contains(got.Output(), "has the new database") || !strings.Contains(got.Output(), "database-before-") || running() != "" {
 		t.Errorf("exit code %d\n%s", code, got.Output())
+	}
+
+	t.Log("a person who does not wait for the start")
+	s.Shell(`sed -i /^SMTP_URL/d apps/shop/.env; cat apps/shop/.env > good`)
+	s.GoLive(appFolder, "20270104-120000-abcdef4", "slow-start")
+	p := s.terminal("restore", dump)
+	p.Answer("Address of the new database:", address(port, "sixth"))
+	p.Answer("Type shop to ", "shop")
+	p.Expect("starting the app")
+	time.Sleep(time.Second)
+	p.Press("\x03")
+	if code := p.End(); code != 130 || strings.Contains(p.Output(), "is not running") || !strings.Contains(p.Output(), "The server finishes the start alone") || !strings.Contains(p.Output(), "leave behind") {
+		t.Errorf("exit code %d\n%s", code, p.Output())
+	}
+	s.Shell(`for i in {1..400}; do [ -e apps/shop/stopped ] || ! pgrep -xf './app serve' || exit 0; sleep .1; done; exit 1`)
+
+	t.Log("the only database of the host, emptied: nothing speaks of old data")
+	s.Shell(`flock -w 60 apps/shop/deploy.lock true`)
+	query("sixth", emptySQL("ana")) // as the owner
+	if n := query("sixth", "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"); n != "0" {
+		t.Fatalf("%s tables are left", n)
+	}
+	write(t, s.root, "damaged", "")
+	p = s.terminal("restore", inStorage)
+	p.Answer("Address of the new database:", address(port, "sixth"))
+	p.Answer("Type shop to ", "shop")
+	if code := p.End(); code != 1 || strings.Contains(p.Output(), "old database") || !strings.Contains(p.Output(), "null restart cannot bring it back") || !strings.Contains(p.Output(), "still empty") {
+		t.Errorf("exit code %d\n%s", code, p.Output())
+	}
+}
+
+func emptySQL(user string) string { return "SET ROLE " + user + "; " + emptyDatabase }
+
+// The line for a host that gives only one database, for a user who owns the tables but
+// neither the database nor, before Postgres 15, the schema public.
+func TestEmptyDatabase(t *testing.T) {
+	docs, err := os.ReadFile("../../../docs/backups.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(docs), emptyDatabase) {
+		t.Error("docs/backups.md has another command to empty a database than null")
+	}
+	if strings.Contains(emptyDatabase, "'") {
+		t.Error("it stands in single quotes of a shell")
+	}
+	s := servertest.Start(t)
+	for port, image := range map[string]string{"5433": "postgres:13-alpine", "5434": "postgres:17-alpine"} {
+		query := s.Postgres(image, port)
+		query("postgres", `CREATE ROLE "an-A" LOGIN PASSWORD 'secret'`)
+		query("postgres", "CREATE DATABASE shop")
+		query("shop", `GRANT ALL ON SCHEMA public TO "an-A"; GRANT CREATE ON DATABASE shop TO "an-A"; CREATE EXTENSION pg_trgm`)
+		run := func(sql string) string {
+			return s.Shell(`PGPASSWORD=secret psql -X -A -t -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$1" -U an-A -d shop -c "$2" 2>&1`, port, sql)
+		}
+		fill := `CREATE TYPE state AS ENUM ('a'); CREATE TABLE "Order" (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, s state);
+			CREATE TABLE lines (id serial, o int REFERENCES "Order"); CREATE VIEW v AS SELECT * FROM lines; CREATE MATERIALIZED VIEW m AS SELECT * FROM v;
+			CREATE FUNCTION f(state) RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE SEQUENCE alone; CREATE DOMAIN d AS int; CREATE SCHEMA other; CREATE TABLE other.t (id d);
+			CREATE TABLE parts (id int) PARTITION BY RANGE (id); CREATE TABLE part PARTITION OF parts DEFAULT`
+		run(fill)
+		for range 2 { // also if it is empty already
+			run(emptyDatabase)
+		}
+		if left := query("shop", `SELECT (SELECT count(*) FROM pg_class WHERE relowner = '"an-A"'::regrole) + (SELECT count(*) FROM pg_type WHERE typowner = '"an-A"'::regrole)
+			+ (SELECT count(*) FROM pg_proc WHERE proowner = '"an-A"'::regrole) + (SELECT count(*) FROM pg_namespace WHERE nspowner = '"an-A"'::regrole)`); left != "0" {
+			t.Errorf("%s: %s things are left", image, left)
+		}
+		run(fill) // the rights are still there
 	}
 }

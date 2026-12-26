@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -37,7 +38,7 @@ func TestRestoreSteps(t *testing.T) {
 		return query(database, "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")
 	}
 
-	if fit, err := a.TryDatabase(ctx, at("a")); err != nil || fit != (Fit{}) {
+	if fit, err := a.TryDatabase(ctx, at("a")); err != nil || fit != (Fit{Older: true}) {
 		t.Errorf("TryDatabase = %+v, %v; want that it fits", fit, err)
 	}
 	token, err := a.StopForRestore(ctx)
@@ -47,8 +48,8 @@ func TestRestoreSteps(t *testing.T) {
 
 	t.Log("a connection that breaks in the middle: nothing stays")
 	for _, part := range []string{"", good[:1000], good[:len(good)*2/3]} {
-		if _, err := a.Load(ctx, token, at("a"), "", strings.NewReader(part), false); err == nil || strings.Contains(err.Error(), "it is loaded") {
-			t.Errorf("%d bytes: %v; want an error, and nothing loaded", len(part), err)
+		if got, err := a.Load(ctx, token, at("a"), "", strings.NewReader(part), false); err == nil || strings.Contains(err.Error(), "it is loaded") || !got.Empty {
+			t.Errorf("%d bytes: %+v, %v; want an error, and that it is empty", len(part), got, err)
 		}
 		if n := tables("a"); n != "0" {
 			t.Errorf("%d bytes: %s tables stay", len(part), n)
@@ -60,8 +61,8 @@ func TestRestoreSteps(t *testing.T) {
 		r.Root("pkill -9 -u site sshd-session || pkill -9 -u site sshd")
 		writer.Close()
 	}()
-	if _, err := a.Load(ctx, token, at("a"), "", broken, false); err == nil {
-		t.Error("a broken connection is no error")
+	if got, err := a.Load(ctx, token, at("a"), "", broken, false); err == nil || got.Empty {
+		t.Errorf("a broken connection: %+v, %v", got, err)
 	}
 	r.Shell(`flock -w 20 apps/shop/deploy.lock true`)
 	if n := tables("a"); n != "0" {
@@ -73,10 +74,23 @@ func TestRestoreSteps(t *testing.T) {
 		t.Errorf("an empty backup: %v", err)
 	}
 
+	t.Log("what Postgres says, without the rows of people and without who and where")
+	query("postgres", "CREATE DATABASE c OWNER ana")
+	query("shop", `SET ROLE ana; CREATE DOMAIN age AS int; CREATE TABLE people (name text, age age); INSERT INTO people VALUES ('Zdenka Novak', 7)`)
+	dump("shop", "strict.dump")
+	r.Shell(`cat apps/shop/backups/strict.dump | pg_restore --file=- | sed 's/^Zdenka Novak\t7$/Zdenka Novak\tsecret-age/' > people.sql; mkdir -p bin
+		printf '#!/bin/bash\n[ "$1" != --version ] || exec pg_restore --version\ncat people.sql\n' > bin/pg_restore; chmod 755 bin/pg_restore`)
+	must(t, func() error { _, err := a.Set(ctx, "BACKUP_PG_DUMP", servertest.Home+"/bin/pg_dump"); return err }())
+	if got, err := a.Load(ctx, token, at("c"), "strict.dump", nil, false); err == nil || !got.Empty || !strings.Contains(err.Error(), "invalid input syntax for type integer") || strings.Contains(err.Error(), "Zdenka") || strings.Contains(err.Error(), "secret-age") {
+		t.Errorf("Load = %+v, %v", got, err)
+	}
+	must(t, func() error { _, err := a.Remove(ctx, "BACKUP_PG_DUMP"); return err }())
+	query("shop", "DROP TABLE people; DROP DOMAIN age")
+
 	t.Log("from the server")
-	rows, err := a.Load(ctx, token, at("a"), "good.dump", nil, false)
-	if err != nil || len(rows) != 1 || rows[0] != "50001 customers" {
-		t.Errorf("Load = %q, %v; want the rows", rows, err)
+	loaded, err := a.Load(ctx, token, at("a"), "good.dump", nil, false)
+	if err != nil || len(loaded.Rows) != 1 || loaded.Rows[0] != "50001 customers" {
+		t.Errorf("Load = %+v, %v; want the rows", loaded, err)
 	}
 	if a, b := query("a", "SELECT md5(string_agg(c::text, ',' ORDER BY id)) FROM customers AS c"), query("shop", "SELECT md5(string_agg(c::text, ',' ORDER BY id)) FROM customers AS c"); a != b {
 		t.Error("the rows are not the same")
@@ -91,6 +105,9 @@ func TestRestoreSteps(t *testing.T) {
 	t.Log("a pg_restore that does not protect psql, and one from before Postgres 17")
 	r.Shell(`mkdir -p bin; printf '#!/bin/bash\n[ "$1" = --version ] || exec pg_restore "$@" | grep -v restrict\npg_restore --version\n' > bin/pg_restore; chmod 755 bin/pg_restore`)
 	must(t, func() error { _, err := a.Set(ctx, "BACKUP_PG_DUMP", servertest.Home+"/bin/pg_dump"); return err }())
+	if look, err := a.Look(ctx, "good.dump", nil); err != nil || look.Problem != "" || !look.Unsafe {
+		t.Errorf("Look = %+v, %v; want that it is not safe", look, err)
+	}
 	if _, err := a.Load(ctx, token, at("b"), "good.dump", nil, false); err == nil || !strings.Contains(err.Error(), "too old") {
 		t.Errorf("Load = %v; want that it is too old", err)
 	}
@@ -112,5 +129,60 @@ func TestRestoreSteps(t *testing.T) {
 	}
 	if n := tables("b"); n != "0" || strings.Contains(r.Shell(`cat apps/shop/.env`), at("a")) {
 		t.Error("something was changed")
+	}
+}
+
+func TestTidy(t *testing.T) {
+	r := newRig(t, "/home/site/apps/shop")
+	for said, want := range map[string]string{
+		`pg_restore: error: could not execute query: ERROR:  permission denied to create extension "x"
+DETAIL:  secret
+HINT:  Must be superuser to create this extension.
+Command was: CREATE EXTENSION x;
+INSERT INTO secret`: `pg_restore: error: could not execute query: ERROR:  permission denied to create extension "x"
+HINT:  Must be superuser to create this extension.`,
+		`pg_restore: while PROCESSING TOC:
+pg_restore: from TOC entry 215; 1259 16385 TABLE customers secret
+pg_restore: error: could not execute query: ERROR:  relation "customers" already exists`: `pg_restore: error: could not execute query: ERROR:  relation "customers" already exists`,
+		`psql:<stdin>:45: ERROR:  duplicate key value violates unique constraint "people_pkey"
+DETAIL:  Key (email)=(secret) already exists.
+CONTEXT:  COPY people, line 2`: `psql:<stdin>:45: ERROR:  duplicate key value violates unique constraint "people_pkey"`,
+		`pg_restore: error: COPY failed for table "people": ERROR:  invalid input syntax for type integer: "secret: "secret""
+CONTEXT:  COPY people, line 3, column age: "secret"`: `pg_restore: error: COPY failed for table "people": ERROR:  invalid input syntax for type integer`,
+		`pg_restore: error: connection to server at "secret" (10.0.0.9), port 5433 failed: FATAL:  password authentication failed for user "secret"`: `pg_restore: error: connection to server failed: FATAL:  password authentication failed for user`,
+		`psql:<stdin>:9: ERROR:  value "secret" is out of range for type integer
+LINE 1: INSERT secret`: `psql:<stdin>:9: ERROR:  value is out of range for type integer`,
+		`psql: error: could not translate host name "secret" to address: unknown`:           `psql: error: could not translate host name to address: unknown`,
+		"ERROR:  invalid input syntax for type json\nDETAIL:  Token \"secret\" is invalid.": "ERROR:  invalid input syntax for type json",
+		`secret`: `pg_restore did not say a reason that null can show`,
+	} {
+		got := r.Shell(`source <(sed '/^main /d' <<< "$1"); tidy <<< "$2"`, script, said)
+		if strings.TrimSpace(got) != want {
+			t.Errorf("%s\nbecomes\n%s\nwant\n%s", said, got, want)
+		}
+	}
+}
+
+// A connection that dies without a word does not hold the lock for hours.
+func TestAttend(t *testing.T) {
+	r := newRig(t, "/home/site/apps/shop")
+	quick := strings.Replace(script, "silent < 60", "silent < 3", 1)
+	if quick == script {
+		t.Fatal("the limit has moved")
+	}
+	for name, c := range map[string]struct{ input, want string }{
+		"silence":            {"sleep 9", "1 3"},
+		"the end":            {"true", "1 0"},
+		"signs of life":      {`for i in {1..5}; do echo .; sleep 1; done; sleep 9`, "1 7"},
+		"the work is done":   {`for i in {1..5}; do echo .; sleep 1; done; pkill -xf 'sleep 60'; sleep 9`, "0 5"},
+		"what is no message": {"echo x; sleep 9", "1 0"},
+	} {
+		got := r.Shell(`source <(sed '/^main /d' <<< "$1"); sleep 60 & pid=$!; { `+c.input+`; } | { SECONDS=0; attend "$pid"; echo "$? $SECONDS"; pkill -xf 'sleep 9'; }; kill "$pid" 2>/dev/null; true`, quick)
+		var code, seconds, wantCode, wantSeconds int
+		fmt.Sscan(got, &code, &seconds)
+		fmt.Sscan(c.want, &wantCode, &wantSeconds)
+		if code != wantCode || seconds < wantSeconds || seconds > wantSeconds+2 {
+			t.Errorf("%s: %q, want about %q", name, got, c.want)
+		}
 	}
 }

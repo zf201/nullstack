@@ -204,13 +204,23 @@ Jobs that were waiting in the backup are deleted, because most of them were done
 
 ### If the host gives you only one database
 
-Then it has to be empty before the backup can go into it. **This deletes everything in it, for good,** so do steps 1 to 4 first, and look whether the copy of step 3 is there: `ls -l ~/apps/shop/backups`. When you give `null restore` the address of a database that is not empty, it shows the command for yours. It is run on the server, and asks for the password:
+Then it has to be empty before the backup can go into it. **This deletes everything in it, for good,** so do steps 1 to 4 first, and look whether the copy of step 3 is there: `ls -l ~/apps/shop/backups`. When you give `null restore` the address of a database that is not empty, it shows this command for yours. Run all of it on the server. It asks for the password, and deletes everything that this user has in the database:
 
 ```sh
-psql -h 127.0.0.1 -p 5432 -U shop -d shop -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'
+psql -h 127.0.0.1 -p 5432 -U shop -d shop -c 'DO $$ DECLARE command text; BEGIN
+FOR command IN SELECT unnest(array_agg(format($f$DROP %s IF EXISTS %s CASCADE$f$, kind, name) ORDER BY n)) FROM (
+  SELECT 1 AS n, $f$SCHEMA$f$ AS kind, oid::regnamespace::text AS name, nspowner AS owner FROM pg_namespace WHERE nspname <> $f$public$f$
+  UNION ALL SELECT 2, $f$TABLE$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind IN ($f$r$f$, $f$p$f$)
+  UNION ALL SELECT 3, $f$VIEW$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$v$f$
+  UNION ALL SELECT 4, $f$MATERIALIZED VIEW$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$m$f$
+  UNION ALL SELECT 5, $f$SEQUENCE$f$, oid::regclass::text, relowner FROM pg_class WHERE relkind = $f$S$f$
+  UNION ALL SELECT 6, $f$ROUTINE$f$, oid::regprocedure::text, proowner FROM pg_proc
+  UNION ALL SELECT 7, $f$TYPE$f$, oid::regtype::text, typowner FROM pg_type WHERE typtype IN ($f$d$f$, $f$e$f$, $f$r$f$)
+) AS mine WHERE owner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+LOOP EXECUTE command; END LOOP; END $$'
 ```
 
-If Postgres refuses it, delete the database in the control panel and make it again. Then go on with step 6.
+If Postgres refuses it, delete the database in the control panel and make it again. Then go on with step 6. From now on only a backup brings the app back: `null restart` cannot start it with an empty database.
 
 ### By hand
 
@@ -244,13 +254,31 @@ You need this only if `null restore` cannot work, such as on a server without `p
 
    On Linux, write `--network host` behind `--rm`, and `-h 127.0.0.1`. If it fails, nothing was loaded.
 
+   **If it says `unsupported version` or `unrecognized configuration parameter "transaction_timeout"`,** the backup was made by a `pg_dump` from version 17 on, and the server has an older Postgres. Then take this instead, with the version of that `pg_dump` and not of the server. It takes out the one line that the older server does not know:
+
+   ```sh
+   docker run --rm -it -v "$PWD:/here" postgres:17-alpine sh -c '
+     pg_restore --no-owner --no-privileges --no-comments --file=/tmp/shop.sql /here/shop.dump &&
+     sed -i "1,60{/^SET transaction_timeout/d}" /tmp/shop.sql &&
+     psql -q --single-transaction -v ON_ERROR_STOP=1 \
+       -h host.docker.internal -p 6543 -U shop_user -d shop_new -f /tmp/shop.sql'
+   ```
+
+   The same holds for Linux, and if it fails, nothing was loaded.
+
 4. **Delete the jobs that were waiting,** so that no mail goes out twice:
 
    ```sh
    docker run --rm -it postgres:17-alpine psql -h host.docker.internal -p 6543 -U shop_user -d shop_new -c 'TRUNCATE river_job'
    ```
 
-5. **Give the app the new database.** If it offers to restart the app, answer no:
+5. **Give the app the new database.** First keep the address of the old one, because the next command writes over it. This is for the server. It saves the address in a file that only you can read, and shows nothing:
+
+   ```sh
+   cd ~/apps/shop && (umask 077; set -C; grep '^ *DATABASE_URL' .env > database-before-restore)
+   ```
+
+   Then on your computer. If it offers to restart the app, answer no:
 
    ```sh
    null env set DATABASE_URL
@@ -262,7 +290,7 @@ You need this only if `null restore` cannot work, such as on a server without `p
    cd ~/apps/shop && ./app migrate
    ```
 
-7. **Start the app:** `null restart`. End the second terminal with Ctrl+C, and delete `shop.dump`: it holds the data of real people.
+7. **Start the app:** `null restart`. End the second terminal with Ctrl+C, and delete `shop.dump`: it holds the data of real people. When you are sure that you do not need the old database any more, delete it, and `database-before-restore` too.
 
 **Without this project,** download the file from the web pages of the storage, and decrypt it with [age](https://github.com/FiloSottile/age), 1.3 or newer. `go install filippo.io/age/cmd/age@latest` installs it. `key.txt` has the private key, the line that starts with `AGE-SECRET-KEY-`; delete it afterwards:
 
