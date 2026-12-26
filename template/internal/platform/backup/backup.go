@@ -35,7 +35,7 @@ type Config struct {
 const (
 	Daily  = "daily"
 	Weekly = "weekly"
-	Other  = "other" // made by hand
+	Other  = "other" // made by hand, or before migrations
 )
 
 // Backup is one in the storage.
@@ -84,9 +84,14 @@ func recipient(key string) (age.Recipient, error) {
 // and the upload sends at the same time, so nothing is on the disk, and little in
 // memory. If anything fails, no backup appears.
 func (m *Maker) Make(ctx context.Context, folder string) (Backup, error) {
+	return m.save(ctx, folder, m.now(), m.dump)
+}
+
+// save uploads what dump writes, as a backup made at that time.
+func (m *Maker) save(ctx context.Context, folder string, made time.Time, dump func(context.Context, io.Writer) error) (Backup, error) {
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	b := Backup{Host: m.config.Host, Made: m.now().UTC().Truncate(time.Second), Version: m.version}
+	b := Backup{Host: m.config.Host, Made: made.UTC().Truncate(time.Second), Version: m.version}
 	b.Name = folder + "/" + name(b.Host, b.Made, m.version)
 
 	// Ends pg_dump too, if the upload fails while it says nothing.
@@ -96,7 +101,7 @@ func (m *Maker) Make(ctx context.Context, folder string) (Backup, error) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		w.CloseWithError(m.dump(dumping, w)) // nil is the end of the file, and any error fails the upload
+		w.CloseWithError(dump(dumping, w)) // nil is the end of the file, and any error fails the upload
 	}()
 	size, err := m.storage.Put(ctx, b.Name, r)
 	stop()

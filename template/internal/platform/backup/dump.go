@@ -24,18 +24,16 @@ import (
 // dump writes the encrypted database to w. It returns nil only if pg_dump has ended
 // well and all of its output is written.
 func (m *Maker) dump(ctx context.Context, w io.Writer) error {
-	server, err := db.ServerVersion(ctx, m.databaseURL)
+	cmd, err := dumpCommand(ctx, m.databaseURL, m.config.PGDump)
 	if err != nil {
 		return err
 	}
-	program, _, err := FindPGDump(ctx, m.config.PGDump, server)
-	if err != nil {
-		return err
-	}
-	env, err := db.ToolEnvironment(toolEnvironment(), m.databaseURL)
-	if err != nil {
-		return err
-	}
+	return m.encrypt(w, func(encrypted io.Writer) error { return runDump(ctx, cmd, encrypted) })
+}
+
+// encrypt writes to w what write writes, for the public key. If write fails, what is in w
+// cannot be decrypted to its end.
+func (m *Maker) encrypt(w io.Writer, write func(io.Writer) error) error {
 	to, err := recipient(m.config.PublicKey)
 	if err != nil {
 		return fmt.Errorf("the public key %w", err)
@@ -44,17 +42,43 @@ func (m *Maker) dump(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := write(encrypted); err != nil {
+		return err
+	}
+	return encrypted.Close()
+}
 
+// dumpCommand prepares the pg_dump of the setting, or the one in PATH if that is empty,
+// for the database.
+func dumpCommand(ctx context.Context, databaseURL, setting string) (*exec.Cmd, error) {
+	server, err := db.ServerVersion(ctx, databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	program, _, err := FindPGDump(ctx, setting, server)
+	if err != nil {
+		return nil, err
+	}
+	env, err := db.ToolEnvironment(toolEnvironment(), databaseURL)
+	if err != nil {
+		return nil, err
+	}
 	// The lock is for a migration that runs at this moment.
 	args := []string{"--format=custom", "--no-password", "--lock-wait-timeout=60s"}
 	for _, table := range settings.BackupWithoutRows {
 		args = append(args, `--exclude-table-data="`+table+`"`)
 	}
 	cmd := exec.CommandContext(ctx, program, args...)
-	out, said := &dumpWriter{w: encrypted}, &tail{}
-	cmd.Env, cmd.Stderr = env, said
+	cmd.Env = env
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = time.Second // then it is killed
+	return cmd, nil
+}
+
+// runDump writes what pg_dump says to w. It returns nil only if that is a whole backup.
+func runDump(ctx context.Context, cmd *exec.Cmd, w io.Writer) error {
+	out, said := &dumpWriter{w: w}, &tail{}
+	cmd.Stderr = said
 	// Not cmd.Stdout: from there WaitDelay cuts off what the upload has not yet taken
 	// when pg_dump ends.
 	stdout, err := cmd.StdoutPipe()
@@ -67,16 +91,18 @@ func (m *Maker) dump(ctx context.Context, w io.Writer) error {
 	defer context.AfterFunc(ctx, func() { stdout.Close() })()
 	_, copyErr := io.Copy(out, stdout)
 	stdout.Close()
-	if err := cmd.Wait(); err != nil {
+	err = cmd.Wait()
+	switch {
+	case out.failed != nil:
+		return out.failed // such as a full disk, of which pg_dump only knows that nobody reads on
+	case err != nil:
 		return fmt.Errorf("pg_dump failed: %w: %s", err, cmp.Or(said.String(), "it did not say why"))
-	}
-	if copyErr != nil {
+	case copyErr != nil:
 		return copyErr
-	}
-	if !out.started() {
+	case !out.started():
 		return errors.New("pg_dump ended well, but did not write a backup: is BACKUP_PG_DUMP another program?")
 	}
-	return encrypted.Close()
+	return nil
 }
 
 // toolEnvironment is what a program of Postgres needs of the app's environment, which
@@ -129,17 +155,22 @@ func ProgramVersion(ctx context.Context, path string) (string, error) {
 // magic is how each file starts that pg_dump writes in its custom format.
 const magic = "PGDMP"
 
-// dumpWriter keeps the start of what goes through it.
+// dumpWriter keeps the start of what goes through it, and why it could not go on.
 type dumpWriter struct {
-	w     io.Writer
-	start []byte
+	w      io.Writer
+	start  []byte
+	failed error
 }
 
 func (d *dumpWriter) Write(p []byte) (int, error) {
 	if missing := len(magic) - len(d.start); missing > 0 {
 		d.start = append(d.start, p[:min(missing, len(p))]...)
 	}
-	return d.w.Write(p)
+	n, err := d.w.Write(p)
+	if err != nil {
+		d.failed = err
+	}
+	return n, err
 }
 
 func (d *dumpWriter) started() bool { return string(d.start) == magic }

@@ -7,10 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -80,7 +78,9 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache 
 	inProduction := cfg.Env == "production"
 	var handler http.Handler = mux
 	if inProduction {
-		handler = httpx.WarnUnforwarded(l, mux)
+		// The first is the outer one: only what the web server in front sends has an
+		// X-Forwarded-For that can be believed.
+		handler = httpx.OnlyFromProxy(cfg.ProxySecret, l, httpx.WarnUnforwarded(l, mux))
 	}
 	return httpx.SecurityHeaders(inProduction, handler), jobClient, nil
 }
@@ -115,9 +115,9 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) (err error) {
 	}
 	defer app.close()
 
-	// Before the jobs start, so that a second instance, which finds the port
-	// taken, never runs any.
-	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)))
+	// Before the jobs start, so that an app which finds the port taken never runs any. In
+	// production the old and the new version share the port during a deploy.
+	listener, err := httpx.Listen(ctx, cfg.Port, cfg.Env == "production")
 	if err != nil {
 		return err
 	}
@@ -222,14 +222,17 @@ func warnPending(ctx context.Context, pool *pgxpool.Pool, l *slog.Logger) {
 // openLogFile reports a failure as a problem with the setting, without its value.
 func openLogFile(path string) (io.WriteCloser, error) {
 	file, err := log.OpenFile(path, settings.LogFileSize, settings.LogFiles)
-	var failed *fs.PathError
-	if errors.As(err, &failed) {
-		err = failed.Err
-	}
 	if err != nil {
-		return nil, fmt.Errorf("LOG_FILE cannot be opened: %w", err)
+		return nil, logFileProblem(err)
 	}
 	return file, nil
+}
+
+func logFileProblem(err error) error {
+	if failed, ok := errors.AsType[*fs.PathError](err); ok {
+		err = failed.Err
+	}
+	return fmt.Errorf("LOG_FILE cannot be opened: %w", err)
 }
 
 // closePool waits only a moment for connections in use: a request or job that was

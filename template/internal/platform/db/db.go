@@ -63,6 +63,14 @@ func CheckAddress(address string) error {
 	return nil
 }
 
+// errUnreachable marks that Open could not connect.
+var errUnreachable = errors.New("cannot reach the database")
+
+// Unreachable reports whether the error says that Open could not connect.
+func Unreachable(err error) bool {
+	return errors.Is(err, errUnreachable) || errors.Is(err, errInvalidURL)
+}
+
 // Open returns a pool for the database at url, after checking that it answers. No
 // statement on it may take longer than DatabaseStatementTimeout.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
@@ -98,7 +106,7 @@ func open(ctx context.Context, url, setting string, limit time.Duration) (*pgxpo
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach the database: %w", err)
+		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	return pool, nil
 }
