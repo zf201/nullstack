@@ -9,7 +9,10 @@ umask 077
 export LC_ALL=C PATH=/usr/local/bin:/usr/bin:/bin
 unset HOME
 HOME=~ # of the account, whatever the caller had set
-cd -P -- "$(dirname -- "$0")" || exit 1
+cd -P -- "${0%/*}" || exit 1
+
+# What this needs besides bash. null setup reads this line and the one in remote.sh.
+TOOLS='cat date env flock mkdir setsid sleep stat tail'
 
 errors=logs/stderr.log # crashes, and problems before the log is open
 ERRORS_BYTES=2500000   # of this file, and of the older one beside it: 5 MB together
@@ -26,9 +29,22 @@ limit_errors() {
   done
 }
 
+# complain writes to the file that null logs shows, but not the same again and again: start.php
+# may call this often.
+complain() {
+  [[ $({ cat "$errors"; } 2>/dev/null) == *"$1" ]] || echo "$1" >> "$errors"
+  echo "$1" >&2
+  exit 1
+}
+
 # The whole file is read before anything runs, so replacing it does no harm.
 main() {
-  local fd link begin code i pid='' limiter='' stopping='' pause=1
+  local fd link begin code i pid='' limiter='' stopping='' pause=1 tool missing=''
+
+  for tool in $TOOLS; do
+    command -v "$tool" > /dev/null || missing+=" $tool"
+  done
+  [ -z "$missing" ] || complain "the app was not started, because this server lacks:$missing"
 
   if [ "${1-}" != clean ]; then
     # Without the caller's environment: it wins over .env, and PHP may put headers of a
@@ -45,7 +61,12 @@ main() {
   # The app keeps the lock too: if only this script is killed, nobody starts a second app
   # beside the first.
   exec 9>> run.lock || exit 1
-  flock -n 9 || exit 0
+  flock -n 9
+  case $? in
+    0) ;;
+    1) exit 0 ;; # it already runs
+    *) complain "the app was not started, because this server cannot lock files in its folder" ;;
+  esac
   trap 'stopping=1; [ -z "$pid" ] || kill "$pid"' TERM
   mkdir -p logs
   : >> "$errors" || errors=/dev/null

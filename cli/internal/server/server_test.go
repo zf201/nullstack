@@ -2,6 +2,7 @@ package server
 
 import (
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -31,12 +32,21 @@ func TestFilledIn(t *testing.T) {
 		t.Errorf("AuthorizedKey = %q, %v; want %q", key, err, want)
 	}
 	cron, err := Crontab("/home/site/50%")
-	if want := `*/30 * * * * bash '/home/site/50\%/run.sh' > /dev/null 2>&1` + "\n"; !strings.HasSuffix(cron, "\n"+want) || err != nil {
+	if want := `*/5 * * * * bash '/home/site/50\%/run.sh' > /dev/null 2>&1` + "\n"; !strings.HasSuffix(cron, "\n"+want) || err != nil {
 		t.Errorf("Crontab = %q, %v; want the line %q", cron, err, want)
 	}
 	page, err := StartPHP(oddBase)
 	if err != nil || strings.Contains(page, "@RUN@") {
 		t.Errorf("StartPHP = %v\n%s", err, page)
+	}
+}
+
+func TestTools(t *testing.T) {
+	tools := Tools()
+	for _, want := range []string{"bash", "curl", "flock", "pgrep", "setsid"} {
+		if !slices.Contains(tools, want) {
+			t.Errorf("Tools() = %q, without %s", tools, want)
+		}
 	}
 }
 

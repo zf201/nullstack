@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -33,6 +34,18 @@ var (
 	htaccess string
 )
 
+var toolsLine = regexp.MustCompile(`(?m)^TOOLS='([a-z0-9 ]+)'$`)
+
+// Tools returns the programs that the scripts need on the server, sorted. bash comes on top.
+func Tools() []string {
+	tools := []string{"bash"}
+	for _, script := range []string{RemoteSh, RunSh} {
+		tools = append(tools, strings.Fields(toolsLine.FindStringSubmatch(script)[1])...)
+	}
+	slices.Sort(tools)
+	return slices.Compact(tools)
+}
+
 // Mode is what a key may do.
 type Mode string
 
@@ -52,10 +65,12 @@ func StartPHP(base string) (string, error) {
 	if err := checkBase(base); err != nil {
 		return "", err
 	}
+	php := func(s string) string {
+		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
+	}
 	// Quoted for the shell and then for PHP. PHP's own escapeshellarg drops letters like
 	// č in some locales.
-	run := strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(shellQuote(base + "/run.sh"))
-	return strings.Replace(startPHP, "@RUN@", "'"+run+"'", 1), nil
+	return strings.NewReplacer("@RUN@", php(shellQuote(base+"/run.sh")), "@LOCK@", php(base+"/start.lock")).Replace(startPHP), nil
 }
 
 // secrets are the characters without a meaning in .htaccess, where $ and % have one that
@@ -82,7 +97,7 @@ func Crontab(base string) (string, error) {
 	}
 	// cron ends a command at a %, also inside quotes.
 	run := "bash " + strings.ReplaceAll(shellQuote(base+"/run.sh"), "%", `\%`) + " > /dev/null 2>&1"
-	return "@reboot " + run + "\n*/30 * * * * " + run + "\n", nil
+	return "@reboot " + run + "\n*/5 * * * * " + run + "\n", nil
 }
 
 // keyType is the start of a line with a public key. Options, which could allow more, come

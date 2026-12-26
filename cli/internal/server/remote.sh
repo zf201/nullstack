@@ -15,8 +15,11 @@ umask 077
 export LC_ALL=C PATH=/usr/local/bin:/usr/bin:/bin
 unset HOME
 HOME=~ # of the account, whatever the caller had set
-cd -P -- "$(dirname -- "$0")" || exit 2
+cd -P -- "${0%/*}" || exit 2
 base=$PWD
+
+# What this needs besides bash. null setup reads this line and the one in run.sh.
+TOOLS='awk cat chmod curl cut du env find flock grep head ln mkdir mktemp mv paste pgrep ps readlink rm sed sha256sum sleep sort stat tail timeout touch tr'
 
 VERSION='([0-9]{8}-[0-9]{6}-[0-9a-f]{7,12})'
 MAX_BYTES=200000000 # of an uploaded binary
@@ -61,6 +64,16 @@ helpers() { processes 'releases/[^/ ]+/app serve --no-jobs'; }    # started belo
 
 alive() { kill -0 "$1" 2>/dev/null; }
 
+# version_of prints the version of processes. It is not always the live one: the script may
+# have been killed during a switch.
+version_of() {
+  local pid file
+  for pid in "$@"; do
+    file=$(readlink "/proc/$pid/exe")
+    [[ ${file#"$base/"} =~ ^releases/$VERSION/app ]] && echo "${BASH_REMATCH[1]}"
+  done
+}
+
 # healthy <port> <version>
 healthy() {
   local answer
@@ -68,30 +81,65 @@ healthy() {
   [[ $answer == *'"ok":true'* && $answer == *"\"version\":\"$2\""* ]]
 }
 
-# listens <pid> <port>: during a switch several processes have the port, so an answer
-# does not tell whether this one is ready.
+# answers <port> <version> <times>: so many good answers in a row, each on a new
+# connection. A slow or a wrong one starts the count again, until START_SECONDS are over.
+answers() {
+  local n=0 end=$((SECONDS + START_SECONDS))
+  while ((n < $3)); do
+    if healthy "$1" "$2"; then
+      ((++n))
+    else
+      n=0
+      ((SECONDS < end)) || return 1
+      sleep .1
+    fi
+  done
+}
+
+# sockets lists those that listen on the live port. Some servers hide them.
+sockets() {
+  local port
+  printf -v port ':%04X$' "$PORT"
+  awk -v port="$port" '$4 == "0A" && $2 ~ port { print $10 }' /proc/net/tcp 2>/dev/null
+}
+
+# listens <pid> <log> <place>: this very process has the live port. An answer does not tell,
+# because during a switch several processes have it, often of the same version. If the server
+# hides the sockets, the line that the app writes to its log tells, after a place in it.
 listens() {
-  local socket sockets port
-  printf -v port ':%04X$' "$2"
-  sockets=$(awk -v port="$port" '$4 == "0A" && $2 ~ port { print $10 }' /proc/net/tcp 2>/dev/null)
-  if [ -z "$sockets" ]; then # some servers hide this list
-    (($(ps -o etimes= -p "$1" || echo 0) >= 3))
+  local socket
+  if [ -n "$hidden" ]; then
+    since "$2" "$3" | grep -q '"msg":"listening"'
     return
   fi
-  for socket in $sockets; do
+  for socket in $(sockets); do
     find "/proc/$1/fd" -lname "socket:\[$socket\]" 2>/dev/null | grep -q . && return 0
   done
   return 1
 }
 
-# stays <pid> <port> <version>: it does not end within the first seconds.
+# place and since: what was added to a log, also if the app has begun a new file.
+place() { stat -c '%i %s' "$1" 2>/dev/null || echo '0 0'; }
+since() {
+  local file=${2% *} bytes=${2#* } now
+  now=$(place "$1")
+  if [ "${now% *}" = "$file" ] || [ "$file" = 0 ]; then
+    tail -c "+$((bytes + 1))" "$1" 2>/dev/null
+  else
+    tail -c "+$((bytes + 1))" "$1.1" 2>/dev/null
+    cat "$1" 2>/dev/null
+  fi
+}
+
+# stays <pid> <port> <version> <times>: it does not end within the first seconds, and then
+# still answers.
 stays() {
-  local i
-  for ((i = 0; i < WATCH_SECONDS * 5; i++)); do
+  local end=$((SECONDS + WATCH_SECONDS))
+  while ((SECONDS < end)); do
     alive "$1" || return 1
     sleep .2
   done
-  healthy "$2" "$3"
+  answers "$2" "$3" "$4" && alive "$1"
 }
 
 # ---- Steps ----
@@ -100,7 +148,12 @@ stays() {
 # From here on a lost connection does not end this script, so nothing stops half way.
 lock() {
   exec 9>> deploy.lock || fail "cannot write to the folder of the app; is the disk full?"
-  flock -w "$1" 9 || refuse "another deploy is running, try again when it is done"
+  flock -w "$1" 9
+  case $? in
+    0) ;;
+    1) refuse "another deploy is running, try again when it is done" ;;
+    *) fail "this server cannot lock files in the folder of the app" ;;
+  esac
   trap : PIPE HUP INT TERM
 }
 
@@ -135,51 +188,66 @@ complete() {
     echo "$2  releases/$1/app" | sha256sum -c --status 2>/dev/null
 }
 
+# present <version> <checksum> ends the script if there is nothing to upload.
+present() {
+  local known
+  if complete "$1" "$2"; then
+    echo "uploaded: $1"
+    exit 0
+  fi
+  known=$(cat "releases/$1/app.sha256" 2>/dev/null)
+  if [ -n "$known" ] && complete "$1" "$known"; then
+    refuse "version $1 is already on the server, with other content"
+  fi
+}
+
 put() {
-  local version=$1 sum=$2 folder=releases/$1 known
+  local version=$1 sum=$2 folder=releases/$1 newest
   lock 0
   mkdir -p releases logs backups || fail "cannot make folders; is the disk full?"
-  if complete "$version" "$sum"; then
-    echo "uploaded: $version"
-    return
-  fi
-  known=$(cat "$folder/app.sha256" 2>/dev/null)
-  if [ -n "$known" ] && complete "$version" "$known"; then
-    refuse "version $version is already on the server, with other content"
-  fi
+  present "$version" "$sum"
   # A connection that died without a word must not block others, so the lock is only held
   # before and after.
   flock -u 9
   find releases -maxdepth 1 -name '.put-*' -mmin +60 -delete
   upload=$(mktemp releases/.put-XXXXXX) || fail "cannot save the upload; is the disk full?"
-  trap 'rm -f "$upload"' EXIT
+  trap 'rm -f "$upload" "$upload.sum"' EXIT
   timeout 1800 head -c "$((MAX_BYTES + 1))" > "$upload" || fail "the upload could not be saved; is the disk full, or the connection very slow?"
   (($(stat -c %s "$upload") <= MAX_BYTES)) || refuse "the file is larger than $MAX_BYTES bytes"
   echo "$sum  $upload" | sha256sum -c --status || fail "the upload did not arrive complete, nothing was changed"
   chmod 700 "$upload"
   lock 60
+  present "$version" "$sum" # somebody may have been faster
+  newest=$(releases | head -n 1)
+  [ -z "$newest" ] || newest=$(stat -c %Y "releases/$newest")
   # The checksum first: a release without its binary counts as incomplete.
   if ! { mkdir -p "$folder" && echo "$sum" > "$upload.sum" && mv -f "$upload.sum" "$folder/app.sha256" && mv -f "$upload" "$folder/app"; }; then
-    rm -f "$upload.sum"
     fail "the upload could not be saved; is the disk full?"
   fi
+  # The last upload stays the newest, also if the clock was set back.
+  ((newest < $(stat -c %Y "$folder"))) || touch -d "@$((newest + 1))" "$folder"
   prune
   echo "uploaded: $version"
 }
 
 prune() {
-  local version n=0
+  local version n=0 used
+  # shellcheck disable=SC2046 # one argument for each process
+  used=" $(live) $(previous) $(version_of $(mains) $(helpers) | tr '\n' ' ') "
   for version in $(releases); do
-    ((++n > KEEP)) && [ "$version" != "$(live)" ] && [ "$version" != "$(previous)" ] && rm -rf "releases/$version"
+    ((++n > KEEP)) && [[ $used != *" $version "* ]] && rm -rf "releases/$version"
   done
 }
 
 backup() {
-  local dump
+  local dump before
   mkdir -p backups || fail "cannot make the folder backups; is the disk full?"
+  before=$(find backups -name "*-$1.dump")
   step "the backup" 3700 "$1" backup --keep backups
-  dump=$(find backups -name "*-$1.dump" -size +0 -print -quit)
-  [ -n "$dump" ] || fail "the backup failed: there is no file, or it is empty"
+  while read -r dump; do
+    [[ $'\n'$before$'\n' == *$'\n'"$dump"$'\n'* ]] || return 0
+  done < <(find backups -name "*-$1.dump" -size +0)
+  fail "the backup failed: there is no new file, or it is empty"
 }
 
 # launch <version> <port> <file for its output> [NAME=value]: a copy without jobs, whose
@@ -207,17 +275,17 @@ stop_helpers() { stop $(helpers); }
 
 # try runs a version on a port of its own, where no visitor comes.
 try() {
-  local i port worked=1
+  local i port worked=1 end=$((SECONDS + START_SECONDS))
   for ((i = 0; i < 50; i++)); do
     port=$((20000 + RANDOM % 12000))
     [ "$port" != "$PORT" ] && ! (exec 3<> "/dev/tcp/127.0.0.1/$port") 2>/dev/null && break
   done
   rm -f logs/try.log
   launch "$1" "$port" logs/try.log LOG_FILE=
-  for ((i = 0; i < START_SECONDS * 10; i++)); do
+  while ((SECONDS < end)); do
     alive "$launched" || break
     if healthy "$port" "$1"; then
-      stays "$launched" "$port" "$1" && worked=0
+      stays "$launched" "$port" "$1" 3 && worked=0
       break
     fi
     sleep .1
@@ -229,23 +297,28 @@ try() {
   return 1
 }
 
-# started <version> <pids of before>: waits until run.sh has started it and it stays up.
+# started <version> <pids of before> <place in the log> <place in stderr.log>: waits until
+# run.sh has started it and it stays up.
 started() {
-  local i pid main seen=''
-  for ((i = 0; i < START_SECONDS * 10; i++)); do
+  local pid main seen='' end=$((SECONDS + START_SECONDS))
+  while ((SECONDS < end)); do
     main=''
     for pid in $(mains); do
       [[ " $2 " == *" $pid "* ]] && continue
-      if [ "$(readlink "/proc/$pid/exe")" = "$base/releases/$1/app" ]; then
+      if [ "$(version_of "$pid")" = "$1" ]; then
         main=$pid
       else
         kill "$pid" # it began in the moment before the link changed
       fi
     done
     [ -n "$seen" ] && [ "$main" != "$seen" ] && return 1 # it crashed
+    # Or so fast that it was never seen; this line is from run.sh.
+    since logs/stderr.log "$4" | grep -q '^[-0-9TZ:]* the app ended ' && return 1
     seen=$main
-    if [ -n "$main" ] && listens "$main" "$PORT" && healthy "$PORT" "$1"; then
-      stays "$main" "$PORT" "$1"
+    if [ -n "$main" ] && { [ -n "$alone" ] || listens "$main" logs/app.log "$3"; } && healthy "$PORT" "$1"; then
+      # The helper has the same version. If this one gave wrong answers, ten good ones in a
+      # row would be very unlikely.
+      stays "$main" "$PORT" "$1" 10
       return
     fi
     sleep .1
@@ -253,102 +326,146 @@ started() {
   return 1
 }
 
-# switch makes a version the live one. A helper copy of it answers visitors on the same
-# port while the old one finishes its requests and run.sh starts the new one. If it does
-# not work, the helper stays, so that somebody answers while the old one is put back.
-# Returns 2 if nothing has changed.
-switch() {
-  local i before ready=''
-  if [ -n "$(mains)$(helpers)" ]; then
-    launch "$1" "$PORT" logs/stderr.log
-    for ((i = 0; i < START_SECONDS * 10; i++)); do
-      alive "$launched" || return 2
-      listens "$launched" "$PORT" && ready=1 && break
-      sleep .1
-    done
-    [ -n "$ready" ] || return 2
+# cover starts a helper: a copy of the new version on the live port, which answers visitors
+# while the old one ends and run.sh starts the new one. It succeeds only if the helper has
+# the port and the new version was seen answering there.
+cover() {
+  local strays times=3 log=logs/stderr.log option=LOG_FILE=logs/app.log end=$((SECONDS + START_SECONDS))
+  strays=$(helpers) # of a script that was killed; they may be all that answers now
+  hidden=''
+  if [ -z "$(sockets)" ]; then
+    hidden=1
+    log=logs/helper.log option=LOG_FILE=
+    rm -f "$log"
   fi
+  launch "$1" "$PORT" "$log" "$option"
+  until listens "$launched" "$log" '0 0'; do
+    alive "$launched" && ((SECONDS < end)) || return 1
+    sleep .1
+  done
+  # shellcheck disable=SC2086 # one argument for each process
+  stop $strays
+  # shellcheck disable=SC2046
+  [[ $(version_of $(mains)) == *"$1"* ]] && times=10 # the old one gives the same answer
+  answers "$PORT" "$1" "$times" && alive "$launched"
+}
+
+# switch <version> <previous version> [force] makes a version the live one. If it does not
+# work, its helper stays, so that somebody answers while the old one is put back.
+# Returns 2 if nothing has changed. With force it goes on without a helper.
+switch() {
+  local before place errors
+  alone=1
+  if [ -n "$(mains)$(helpers)" ]; then
+    alone=''
+    cover "$1" || [ -n "${3-}" ] || return 2
+  fi
+  # Both files are written before anything changes, because the disk may be full.
+  { echo "$2" > previous.next && ln -sfn "releases/$1/app" app.next; } || [ -n "${3-}" ] || return 2
   # run.sh notices a new link, also to the same version, and then does not wait.
-  ln -sfn "releases/$1/app" app.next && mv -Tf app.next app || return 2
+  mv -Tf app.next app || return 2
+  mv -f previous.next previous
   before=$(mains | tr '\n' ' ')
   # shellcheck disable=SC2086 # one argument for each process
   stop $before
-  bash run.sh 9>&-
-  started "$1" "$before" || return 1
+  place=$(place logs/app.log)
+  errors=$(place logs/stderr.log)
+  bash ./run.sh 9>&-
+  started "$1" "$before" "$place" "$errors" || return 1
   stop_helpers
-  healthy "$PORT" "$1"
-}
-
-# remember writes the version that rollback goes to. An empty one: there is none.
-remember() {
-  if [ -z "$1" ]; then rm -f previous; else echo "$1" > previous.next && mv -f previous.next previous; fi
+  [ -z "$hidden" ] || { cat logs/helper.log >> logs/app.log && rm -f logs/helper.log; } 2>/dev/null
+  answers "$PORT" "$1" 3
 }
 
 # change <version> <activate or rollback> ends the script.
 change() {
-  local version=$1 old kept back result
+  local version=$1 old kept next back=''
+  hidden='' alone=''
   # As the app reads it: spaces and quotes may be around it, and the last one counts.
   PORT=$(sed -n "s/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*[\"']\{0,1\}\([1-9][0-9]\{0,4\}\)[\"']\{0,1\}[[:space:]]*\$/\1/p" .env 2>/dev/null | tail -n 1)
   [ -n "$PORT" ] || refuse "there is no PORT in .env"
   mkdir -p logs
-  old=$(live)
+  # What runs, which is not the live version if a script was killed in the middle.
+  # shellcheck disable=SC2046 # one argument for each process
+  old=$(version_of $(mains) | head -n 1)
+  [ -n "$old" ] || old=$(live)
   kept=$(previous)
-  back=$old
-  [ "$old" != "$version" ] || back=$kept
-  try "$version" || failed
-  if [ "$2" = activate ] && [ -n "$old" ] && [ "$old" != "$version" ]; then
-    if ! remember "$old"; then
-      say "cannot write to the folder of the app; is the disk full?"
-      failed
-    fi
+  next=$kept
+  if [ -n "$old" ] && [ "$old" != "$version" ]; then
+    back=$old
+    [ "$2" = rollback ] || next=$old
+  elif [ "$kept" != "$version" ]; then
+    back=$kept
   fi
-  switch "$version"
-  result=$?
-  if ((result == 0)); then
-    prune
-    echo "live: $version"
-    exit 0
-  fi
+  try "$version" || failed "$old"
+  switch "$version" "$next"
+  case $? in
+    0)
+      prune
+      echo "live: $version"
+      exit 0
+      ;;
+    2)
+      say "version $version did not get ready beside the one that runs, or the disk is full. The end of its output:"
+      tail -n 5 logs/stderr.log 2>/dev/null | printable >&2
+      failed "$old"
+      ;;
+  esac
   say "version $version did not work when it went live. The end of its output:"
   tail -n 5 logs/stderr.log 2>/dev/null | printable >&2
-  remember "$kept"
-  if ((result == 1)) && [ -n "$back" ] && [ "$back" != "$version" ]; then
-    switch "$back" && say "put back: $back"
+  if [ -n "$back" ]; then
+    switch "$back" "$kept" force && say "put back: $back"
+  else
+    # Without its link run.sh ends. The app holds the lock too, so then nothing runs.
+    rm -f app
+    # shellcheck disable=SC2046 # one argument for each process
+    stop $(mains)
+    flock -w "$STOP_SECONDS" run.lock true
   fi
-  failed
+  failed "$back"
 }
 
-# failed ends the script and says whether the app still runs.
+# failed <version> ends the script and says whether that version still runs.
 failed() {
+  local pid
   stop_helpers
-  [ -n "$(mains)" ] && exit 1
-  say "nothing runs now"
+  if [ -n "$1" ]; then
+    for pid in $(mains); do
+      [ "$(version_of "$pid")" = "$1" ] && answers "$PORT" "$1" 1 && exit 1
+    done
+    say "nothing runs now; version $1 is started again and again until it works"
+  else
+    say "nothing runs now"
+  fi
   exit 3
 }
 
 rollback() {
-  local version main
+  local version
   version=$(previous)
   [ -n "$version" ] || refuse "there is no previous version"
   need "$version"
   # After a rollback the previous version is the live one. So a repeated rollback stays
   # there, and does not go forward again to the version that was left.
-  if [ "$version" = "$(live)" ] && [ -z "$(helpers)" ]; then
-    main=$(mains)
-    if [ -n "$main" ] && [ "$(readlink "/proc/$main/exe")" = "$base/releases/$version/app" ]; then
-      echo "live: $version"
-      return
-    fi
+  # shellcheck disable=SC2046 # one argument for each process
+  if [ "$version" = "$(live)" ] && [ -z "$(helpers)" ] && [ "$(version_of $(mains))" = "$version" ]; then
+    echo "live: $version"
+    return
   fi
   change "$version" rollback
 }
 
 # ---- Only reading ----
 
+# list makes a JSON list of lines.
+list() { echo "[$(sed '/^$/d; s/.*/"&"/' | paste -sd , -)]"; }
 quote() { if [ -n "$1" ]; then echo "\"$1\""; else echo null; fi; }
 
+# status: alsoRunning has the versions of all processes besides the app that run.sh started
+# from the live version. It is empty, except during a deploy or if one was killed: then
+# visitors may get several versions, and repeating the deploy or a rollback ends that.
 status() {
-  local version app=null main running=false uptime=0 memory=0 disk list before
+  local version app=null main='' pid others='' running=false uptime=0 memory=0 disk before
   version=$(live)
   before=$(previous)
   [ "$before" != "$version" ] || before='' # gone back to it already
@@ -356,15 +473,20 @@ status() {
     app=$(app 40 "$version" status --json 2>/dev/null) || app=null
     [[ $app == "{"*"}" ]] || app=null
   fi
-  main=$(mains | head -n 1)
+  for pid in $(mains) $(helpers); do
+    if [ -z "$main" ] && [ "$(version_of "$pid")" = "$version" ] && [[ " $(mains | tr '\n' ' ') " == *" $pid "* ]]; then
+      main=$pid
+    else
+      others+=$(version_of "$pid")$'\n'
+    fi
+  done
   if [ -n "$main" ]; then
     running=true
     read -r uptime memory < <(ps -o etimes=,rss= -p "$main")
   fi
   disk=$(du -sk . 2>/dev/null | cut -f 1)
-  list=$(releases | sed 's/.*/"&"/' | paste -sd , -)
-  printf '{"app": %s, "running": %s, "live": %s, "previous": %s, "releases": [%s], "uptimeSeconds": %d, "memoryBytes": %d, "diskBytes": %d}\n' \
-    "$app" "$running" "$(quote "$version")" "$(quote "$before")" "$list" "${uptime:-0}" "$((${memory:-0} * 1024))" "$((${disk:-0} * 1024))"
+  printf '{"app": %s, "running": %s, "live": %s, "previous": %s, "releases": %s, "alsoRunning": %s, "uptimeSeconds": %d, "memoryBytes": %d, "diskBytes": %d}\n' \
+    "$app" "$running" "$(quote "$version")" "$(quote "$before")" "$(releases | list)" "$(list <<< "$others")" "${uptime:-0}" "$((${memory:-0} * 1024))" "$((${disk:-0} * 1024))"
 }
 
 # logs prints the log, and to standard error what does not get into it: crashes, and
@@ -379,8 +501,12 @@ logs() {
 
 # The whole file is read before anything runs, so replacing it does no harm.
 main() {
-  local asked=${SSH_ORIGINAL_COMMAND-}
+  local asked=${SSH_ORIGINAL_COMMAND-} tool missing=''
   case ${1-} in read | deploy) ;; *) refuse "remote.sh needs read or deploy" ;; esac
+  for tool in $TOOLS; do
+    command -v "$tool" > /dev/null || missing+=" $tool"
+  done
+  [ -z "$missing" ] || refuse "this server lacks what null needs:$missing"
 
   if [[ $asked == status ]]; then
     status
