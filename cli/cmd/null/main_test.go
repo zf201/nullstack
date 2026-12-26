@@ -95,7 +95,7 @@ func main() {
 	switch os.Args[1] {
 	case "fail":
 		os.Exit(3)
-	case "env":
+	case "platform":
 		fmt.Println(os.Getenv("GOOS"), os.Getenv("GOARCH"))
 	case "pid":
 		fmt.Println(os.Getpid())
@@ -475,7 +475,7 @@ func TestRemovesWhatIsOld(t *testing.T) {
 // The commands run on this computer, whatever the caller builds for.
 func TestBuildsForThisComputer(t *testing.T) {
 	root := newProject(t, fakeDev)
-	cmd := null(t, root, "env")
+	cmd := null(t, root, "platform")
 	cmd.Env = append(cmd.Env, "GOOS=plan9", "GOARCH=386")
 	if code, stdout, stderr := finish(t, cmd); code != 0 || stdout != "plan9 386\n" {
 		t.Errorf("null = %d, %q, %q; want the command to run, with the caller's settings", code, stdout, stderr)

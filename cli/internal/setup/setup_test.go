@@ -541,6 +541,18 @@ func TestRestart(t *testing.T) {
 		t.Errorf("processes %q, before %q", after, pid)
 	}
 	r.wantDone()
+
+	// One login with the deploy key is enough for all commands of a deploy.
+	deploy := remote.WithKey(r.target, r.keys, server.Deploy)
+	must(t, deploy.Open(t.Context(), false, time.Minute))
+	defer deploy.Close()
+	for asked, want := range map[string]string{"status": `"live": "` + v + `"`, "check " + v: "", "logs 1": "listening"} {
+		var out strings.Builder
+		if err := deploy.Run(t.Context(), nil, &out, asked); err != nil || !strings.Contains(out.String(), want) {
+			t.Errorf("%s: %v\n%s", asked, err, out.String())
+		}
+	}
+
 	// It cannot work without this, so the one that runs goes on.
 	if _, err := a.Remove(t.Context(), "PROXY_SECRET"); err != nil {
 		t.Fatal(err)
