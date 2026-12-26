@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zf201/nullstack/cli/internal/ptytest"
+	"github.com/zf201/nullstack/cli/internal/remote"
 )
 
 func TestOnlyAPersonMayDeploy(t *testing.T) {
@@ -452,6 +453,40 @@ func TestDeploy(t *testing.T) {
 		s.ends(session, 0, "Live: "+version)
 		s.doesNotSay(session, "The connection broke")
 	})
+
+	step("a setting that is only wrong when it is live", func(t *testing.T) {
+		live := s.live()
+		before := s.Shell(`cat apps/shop/previous`) // another version, which must not come back
+		if before == live+"\n" {
+			t.Fatal("there is no other version before it")
+		}
+		stays := func() {
+			t.Helper()
+			if got := s.live(); got != live || s.Shell(`cat apps/shop/previous`) != before {
+				t.Errorf("live is %s, want %s and the same version before it", got, live)
+			}
+		}
+		set := func(value string) *ptytest.Session {
+			cmd := s.null("env", "set", "SMTP_URL")
+			cmd.Stdin = strings.NewReader(value + "\n")
+			session := ptytest.Start(t, cmd)
+			session.Answer("Restart it now? Type yes:", "yes")
+			return session
+		}
+		problem := []string{"does not start, and nothing runs now", "refuses the password", "Visitors get no app until this is corrected", "same version stays live", "null env set <NAME>, and then null restart"}
+		session := set("smtp://only-on-trial")
+		s.ends(session, 1, append(problem, "he settings are saved, but")...)
+		s.doesNotSay(session, "goes on with", "What runs goes on", "put back")
+		stays()
+		s.ends(s.terminal("env"), 0, "have changed since the last good start")
+		session = s.terminal("restart")
+		session.Answer("Restart it now? Type yes:", "yes")
+		s.ends(session, 1, problem...)
+		stays()
+		s.ends(set("smtp://good"), 0, "✓ Restart", live)
+		stays()
+		s.ends(s.terminal("status"), 0, "shows this version")
+	})
 }
 
 // The tests run null as a program of its own, so its times come from the environment.
@@ -476,7 +511,7 @@ func (s *shop) doesNotSay(session *ptytest.Session, texts ...string) {
 // Only the server knows whether the database has changed. Without its answer null must not
 // say that a migration may be edited: it may be applied a second later.
 func TestLostInAMigration(t *testing.T) {
-	t.Setenv("OWN_FOR", "3s")
+	t.Setenv("OWN_FOR", "9s")
 	s := newShop(t)
 	s.ready()
 	s.commit("First")
@@ -531,8 +566,24 @@ func TestLostInAMigration(t *testing.T) {
 	session = cutInMigration()
 	session.Answer("Enter passphrase", passphrase)
 	session.Expect("what the lost connection had begun")
+	session.Expect("Ctrl+C is safe")
+	logins := s.network.logins.Load()
 	s.ends(session, 1, append(unknown, "another deploy is running")...)
 	s.doesNotSay(session, wrong...)
+	if n := s.network.logins.Load() - logins; n > 2 { // one for the waiting, one for the last look
+		t.Errorf("%d logins while it waited", n)
+	}
+	free()
+
+	// Ctrl+C does not end the migration, so it warns too.
+	s.migration("00003_slow.sql", "")
+	version = s.commit("Slowest")
+	hold()
+	session = cutInMigration()
+	session.Answer("Enter passphrase", passphrase)
+	session.Expect("Ctrl+C is safe")
+	session.Press("\x03")
+	s.ends(session, 130, append(unknown[:2:2], "00003_slow.sql")...)
 	free()
 
 	// What the message promises.
@@ -569,6 +620,37 @@ func TestSomebodyElseDuringTheWait(t *testing.T) {
 		s.doesNotSay(session, "✓ Go", "shows it")
 		if s.live() != test.version {
 			t.Errorf("%s: live is %s, want %s of the other person", test.command, s.live(), test.version)
+		}
+	}
+
+	// A restart is for whatever is live, so it goes on, and names the right version.
+	s.Shell(`cd apps/shop; echo "$2" > previous; ln -sfn "releases/$1/app" app`, second, first) // both are on the server
+	deploys(first, second)
+	session := s.terminal("restart")
+	session.Answer("Restart it now? Type yes:", "yes")
+	session.Expect("Another deploy is running")
+	s.Shell(`rm apps/shop/hold`)
+	s.ends(session, 0, "Somebody else has deployed in the meantime: "+first+" is live now, and not "+second, "✓ Restart          "+first, "shows it")
+}
+
+// restartProblem may say that the settings are wrong, or that the app goes on, only if that is
+// what the server has said.
+func TestRestartProblem(t *testing.T) {
+	const trial = "version v does not work, so it does not go live. The end of its output:\n"
+	for said, c := range map[string]struct {
+		code      int
+		says, not string
+	}{
+		trial + "SMTP_URL is wrong":                                                  {1, "does not work with its settings", "did not work"},
+		trial + "remote.sh: line 1: logs/try.log: No space left on device":           {1, "the restart did not work", "settings"},
+		"version v did not get ready beside the one that runs, or the disk is full.": {1, "the restart did not work. What runs goes on", "settings"},
+		"Killed":                                {1, "null status shows whether", "goes on"},
+		"nothing runs now":                      {3, "Visitors get no app", "What runs goes on"},
+		"refused: there is no PORT in .env":     {2, "What runs goes on", "does not start"},
+		"refused: another deploy is running, x": {2, "When it is done: null restart", "settings"},
+	} {
+		if got := restartProblem(&remote.Failed{Code: c.code, Said: said}).Error(); !strings.Contains(got, c.says) || strings.Contains(got, c.not) {
+			t.Errorf("%s\n%s", said, got)
 		}
 	}
 }
@@ -644,11 +726,12 @@ func TestDeployWithABadConnection(t *testing.T) {
 
 // network stands between null and the server, so that a test can break the connection.
 type network struct {
-	port  string
-	down  atomic.Bool // no connection works
-	mu    sync.Mutex
-	open  map[net.Conn]bool
-	limit int64 // of bytes to the server, or 0
+	port   string
+	down   atomic.Bool // no connection works
+	logins atomic.Int64
+	mu     sync.Mutex
+	open   map[net.Conn]bool
+	limit  int64 // of bytes to the server, or 0
 }
 
 func newNetwork(t *testing.T, to string) *network {
@@ -666,6 +749,7 @@ func newNetwork(t *testing.T, to string) *network {
 			if err != nil {
 				return
 			}
+			n.logins.Add(1)
 			server, err := net.Dial("tcp", "127.0.0.1:"+to)
 			if err != nil || n.down.Load() {
 				client.Close()

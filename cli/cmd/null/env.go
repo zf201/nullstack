@@ -161,7 +161,7 @@ func (c *serverCommand) listSettings() error {
 	}
 	if due {
 		fmt.Fprintln(c.out)
-		finding{mark: warn, text: "The app still runs with settings from before the last change: null restart"}.brief(c.out)
+		finding{mark: warn, text: "The settings have changed since the last good start of the app: null restart"}.brief(c.out)
 	}
 	return nil
 }

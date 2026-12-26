@@ -172,14 +172,14 @@ func (a *Account) Database(ctx context.Context) ([]Note, error) {
 	return databaseNotes(f.one("database"), f.one("pg_dump")), nil
 }
 
-// RestartDue reports whether the live version still runs with settings from before a change.
+// RestartDue reports whether the settings have changed since the last good start of the app.
 func (a *Account) RestartDue(ctx context.Context) (bool, error) {
 	f, err := a.call(ctx, "list")
 	return f.one("live") != "" && f.yes("restart_due"), err
 }
 
 // Restart starts the live version again without a break. If it does not work with its
-// settings, the one that runs goes on, and the error says why. In it is a *remote.Failed with
+// settings on trial, the one that runs goes on, and the error says why. In it is a *remote.Failed with
 // the exit code of remote.sh: 2 is refused, 3 is that nothing runs.
 func (a *Account) Restart(ctx context.Context) error {
 	_, err := a.call(ctx, "restart")

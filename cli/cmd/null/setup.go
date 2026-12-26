@@ -600,7 +600,7 @@ func (c *serverCommand) offerRestart(a *setup.Account, live string) error {
 		}
 		return fmt.Errorf("the settings are saved, but %w", restartProblem(err))
 	}
-	finished(c.out, "Restart", live, begin).write(c.out)
+	finished(c.out, "Restart", c.restarted(a, live), begin).write(c.out)
 	return nil
 }
 

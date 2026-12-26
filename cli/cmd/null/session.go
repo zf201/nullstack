@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zf201/nullstack/cli/internal/deploy"
@@ -160,9 +161,26 @@ func (s *session) sleep(d time.Duration) error {
 
 func (s *session) warn(text string) { finding{mark: warn, text: text}.brief(s.out) }
 
-// patient repeats a call while the server is busy with another deploy, up to a limit.
-func (s *session) patient(call func() error) error {
-	for start, said := time.Now(), false; ; {
+// patient repeats a call while the server is busy with another deploy, up to a limit. busy
+// starts the moving line of a call. While it waits there is one line for all of the waiting,
+// and again that of the call if one works for longer than a refusal takes.
+func (s *session) patient(busy func() (done func()), call func() error) error {
+	start := time.Now()
+	waiting := func() func() {
+		return watch(s.out, func() string { return "waiting for the server" + paint(s.out, faint, "  "+seconds(time.Since(start))) })
+	}
+	var mu sync.Mutex
+	n, done := 0, busy()
+	show := func(try int, line func() func()) {
+		mu.Lock()
+		defer mu.Unlock()
+		if try == n {
+			done()
+			done = line()
+		}
+	}
+	defer func() { mu.Lock(); done(); n = -1; mu.Unlock() }()
+	for {
 		err := call()
 		limit, who := busyFor, "Another deploy is running"
 		if s.unanswered {
@@ -171,16 +189,33 @@ func (s *session) patient(call func() error) error {
 		if !isBusy(err) || time.Since(start) > limit {
 			return err
 		}
-		if !said {
-			said = true
-			s.warn(fmt.Sprintf("%s. Waiting for its end, up to %s.", who, ago(limit)))
+		mu.Lock()
+		n++ // from here on the timer of this call does nothing
+		mu.Unlock()
+		if n == 1 {
+			show(n, func() func() { return func() {} })
+			s.warn(fmt.Sprintf("%s. Waiting for its end, up to %s.\nCtrl+C is safe: it stops only the waiting, and the server finishes what it does.", who, minutes(limit)))
+			start = time.Now()
+			defer s.reader.Close()
 		}
-		done := during(s.out, "waiting for the server")
-		err = s.sleep(pause)
-		done()
-		if err != nil {
+		show(n, waiting)
+		// Longer each time, up to half a minute, with one login for all the questions: some
+		// hosts lock out an address that logs in too often.
+		if err := s.sleep(min(max(pause, time.Since(start)/6), 30*time.Second)); err != nil {
 			return err
 		}
+		s.share()
+		try := n
+		time.AfterFunc(3*time.Second, func() { show(try, busy) })
+	}
+}
+
+// share makes the questions that follow use one login, until reader.Close. If that does not
+// work, each of them logs in for itself.
+func (s *session) share() {
+	if s.agreed != nil && !s.reader.IsOpen() {
+		s.reader.Close()
+		_ = s.reader.Open(s.ctx, false, deployIdle)
 	}
 }
 
@@ -194,8 +229,7 @@ func (s *session) order(busy func() (done func()), command string, stdin func() 
 		if err := s.login(); err != nil {
 			return "", "", err
 		}
-		err = s.patient(func() (err error) {
-			defer busy()()
+		err = s.patient(busy, func() (err error) {
 			if s.agreed != nil {
 				if err := s.agreed(); err != nil {
 					return err
@@ -363,6 +397,14 @@ func ago(d time.Duration) string {
 		return count(int(d.Hours()), "hour")
 	}
 	return count(int(d.Hours()/24), "day")
+}
+
+// minutes is for a limit, which ago would round to hours.
+func minutes(d time.Duration) string {
+	if d < time.Minute {
+		return seconds(d)
+	}
+	return fmt.Sprintf("%.0f minutes", d.Minutes())
 }
 
 func megabytes(n int64) string { return fmt.Sprintf("%.0f MB", float64(n)/1e6) }

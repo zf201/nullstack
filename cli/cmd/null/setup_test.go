@@ -406,7 +406,7 @@ func TestEnv(t *testing.T) {
 	s.Answer("Restart it now? Type yes:", "no")
 	s.End()
 	s = h.terminal("env")
-	s.Expect("settings from before the last change: null restart")
+	s.Expect("settings have changed since the last good start of the app: null restart")
 	s.End()
 	cmd = h.null("env", "set", "SMTP_URL")
 	cmd.Stdin = strings.NewReader("smtp://from-a-pipe\n")

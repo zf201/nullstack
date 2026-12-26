@@ -702,7 +702,7 @@ func (s *Setup) Todo(ctx context.Context) ([]Note, error) {
 		todo = append(todo, Note{Warning, "Settings", text, fix})
 	}
 	if now.one("live") != "" && now.yes("restart_due") {
-		todo = append(todo, Note{Warning, "Restart", "the app still runs with settings from before the last change", "null restart, when no setting is missing"})
+		todo = append(todo, Note{Warning, "Restart", "the settings have changed since the last good start of the app", "null restart, when no setting is missing"})
 	}
 	if names := s.Settings.Constants(); len(names) > 0 {
 		todo = append(todo, Note{Warning, "Code", strings.Join(names, ", ") + " " + plural(len(names), "is", "are") + " not yet set in " + project.SettingsFile, "set " + plural(len(names), "it", "them") + " there, and commit"})

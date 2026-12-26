@@ -532,9 +532,9 @@ func (d *deployment) migrate() error {
 	todo := "Look at null status, and then null deploy again"
 	if d.unanswered {
 		// Not even the list of missing migrations tells: while one runs, it is still missing.
-		d.database = "Whether the database has changed is not known, and the server may still be working on it."
-		todo = "Do not change the files of these migrations: " + strings.Join(few(d.pending, 8), ", ") + ".\n" +
-			"null status shows what is live, but not this. null deploy of the same commit does: it waits until the server has finished, and then sees what is missing"
+		d.database = "Whether the database has changed is not known, and the server may still be working on it.\n" +
+			"Do not change the files of these migrations: " + strings.Join(few(d.pending, 8), ", ") + "."
+		todo = "null status shows what is live, but not this. null deploy of the same commit does: it waits until the server has finished, and then sees what is missing"
 	}
 	// This text comes from the step itself, under the lock, so nothing runs any more. Each
 	// migration is applied completely or not at all, so what is missing says it.
