@@ -321,6 +321,44 @@ stop() {
 # shellcheck disable=SC2046 # one argument for each process
 stop_helpers() { stop $(helpers); }
 
+# The file tables has the names of the tables that the database had after the last migration.
+# So status notices if some are gone, such as after somebody has deleted the database. If
+# they are gone on purpose, delete the file: the next deploy writes it again.
+
+# tables <answer to app status> prints the names, and fails if they are not known.
+tables() {
+  [[ $1 =~ \"tables\":\[([^]]*)\] ]] || return 1
+  tr -d '" ' <<< "${BASH_REMATCH[1]}" | tr , '\n'
+}
+
+# lost <answer to app status> prints those that are gone.
+lost() {
+  local now name
+  now=$(tables "$1") || return 0
+  while read -r name; do
+    [[ $'\n'$now$'\n' == *$'\n'"$name"$'\n'* ]] || echo "$name"
+  done < <(cat tables 2>/dev/null)
+}
+
+# remember <version> [names] writes them down, and also those names.
+remember() {
+  local now
+  now=$(tables "$(app 40 "$1" status --json 2>/dev/null)") && [ -n "$now" ] &&
+    printf '%s\n' "$now" ${2:+"$2"} > tables.next && mv -f tables.next tables
+  return 0
+}
+
+migrate() {
+  local live gone=''
+  live=$(live)
+  [ -z "$live" ] || gone=$(lost "$(app 40 "$live" status --json 2>/dev/null)")
+  # Migrations would make empty tables, and hide that the data is gone.
+  [[ $'\n'$gone$'\n' != *$'\ngoose_db_version\n'* ]] ||
+    refuse "the database has no table of migrations, although version $live was live with it. Is it the right one? null restore brings the data back from a backup"
+  step "the migration" 3600 "$1" migrate
+  remember "$1" "$gone"
+}
+
 # shut <since> stops the app, and keeps run.sh, start.php and cron from starting it. The
 # second line of the file is new each time, so that null restore notices if somebody has
 # started and stopped the app in between.
@@ -500,6 +538,7 @@ change() {
     0)
       [ "$(cat restart-due 2>/dev/null)" != "$due" ] || rm -f restart-due
       prune
+      [ -e tables ] || remember "$version"
       [ -z "$since" ] || say "the app was stopped since $since, and runs again now"
       echo "live: $version"
       exit 0
@@ -593,7 +632,8 @@ quote() { if [ -n "$1" ]; then echo "\"$1\""; else echo null; fi; }
 # status: alsoRunning has the versions of all processes besides the app that run.sh started
 # from the live version. It is empty, except during a deploy or if one was killed: then
 # visitors may get several versions, and repeating the deploy or a rollback ends that.
-# stopped is since when a person has stopped the app, or null.
+# stopped is since when a person has stopped the app, or null. missingTables are gone from the
+# database.
 status() {
   local version app=null main='' pid others='' running=false uptime=0 memory=0 disk before differs=false scripts
   version=$(live)
@@ -617,8 +657,8 @@ status() {
   disk=$(du -sk . 2>/dev/null | cut -f 1)
   if web_differs; then differs=true; fi
   scripts=$(cat remote.sh run.sh | sha256sum | head -c 12) # null compares them with its own
-  printf '{"app": %s, "running": %s, "live": %s, "previous": %s, "releases": %s, "alsoRunning": %s, "uptimeSeconds": %d, "memoryBytes": %d, "diskBytes": %d, "webServerDiffers": %s, "scripts": "%s", "stopped": %s}\n' \
-    "$app" "$running" "$(quote "$version")" "$(quote "$before")" "$(releases | list)" "$(list <<< "$others")" "${uptime:-0}" "$((${memory:-0} * 1024))" "$((${disk:-0} * 1024))" "$differs" "$scripts" "$(quote "$(stopped)")"
+  printf '{"app": %s, "running": %s, "live": %s, "previous": %s, "releases": %s, "alsoRunning": %s, "uptimeSeconds": %d, "memoryBytes": %d, "diskBytes": %d, "webServerDiffers": %s, "scripts": "%s", "stopped": %s, "missingTables": %s}\n' \
+    "$app" "$running" "$(quote "$version")" "$(quote "$before")" "$(releases | list)" "$(list <<< "$others")" "${uptime:-0}" "$((${memory:-0} * 1024))" "$((${disk:-0} * 1024))" "$differs" "$scripts" "$(quote "$(stopped)")" "$(lost "$app" | list)"
 }
 
 # logs prints the log, and to standard error what does not get into it: crashes, and
@@ -664,7 +704,7 @@ main() {
     case ${BASH_REMATCH[1]} in
       check) step "the check" 60 "$version" check ;;
       backup) backup "$version" ;;
-      migrate) step "the migration" 3600 "$version" migrate ;;
+      migrate) migrate "$version" ;;
       activate) change "$version" activate ;;
     esac
   elif [[ $asked =~ ^activate\ $VERSION\ ($VERSION|none)$ ]]; then

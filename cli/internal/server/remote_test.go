@@ -158,6 +158,7 @@ type state struct {
 	Releases, AlsoRunning                 []string
 	UptimeSeconds, MemoryBytes, DiskBytes int
 	Stopped                               string
+	MissingTables                         []string
 }
 
 func (s *site) status() (st state) {

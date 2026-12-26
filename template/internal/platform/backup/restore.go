@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"filippo.io/age"
-	"github.com/jackc/pgx/v5"
 
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/s3"
@@ -149,6 +148,10 @@ func Tables(ctx context.Context, url string) (all []Table, err error) {
 		return nil, err
 	}
 	defer pool.Close()
+	names, err := db.Tables(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -157,14 +160,8 @@ func Tables(ctx context.Context, url string) (all []Table, err error) {
 	if _, err := conn.Exec(ctx, "SET statement_timeout = 0"); err != nil { // a large table takes long to count
 		return nil, err
 	}
-	rows, _ := conn.Query(ctx, `SELECT format('%I.%I', schemaname, tablename) FROM pg_tables
-		WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1`)
-	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
 	for _, name := range names {
-		t := Table{Name: strings.TrimPrefix(name, "public.")}
+		t := Table{Name: name}
 		if err := conn.QueryRow(ctx, "SELECT count(*) FROM "+name).Scan(&t.Rows); err != nil { // the name is quoted by Postgres
 			return nil, err
 		}

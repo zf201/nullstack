@@ -51,8 +51,13 @@ func (c *serverCommand) status(asJSON bool) (well bool, err error) {
 	}
 	st, err := s.state(c.ctx)
 	problem, sight := "", deploy.Shown
+	crash := ""
 	if err == nil && st.Live != "" {
 		sight, problem = s.visit(st.Live, 0)
+		problem = explained(problem, sight, st)
+		if !st.Running && st.Stopped == "" && !asJSON {
+			crash = s.lastError()
+		}
 	}
 	done()
 	if err != nil {
@@ -66,7 +71,7 @@ func (c *serverCommand) status(asJSON bool) (well bool, err error) {
 	if st.Stopped != "" {
 		runs = !st.Running && sight == deploy.Closed
 	}
-	well = st.Live != "" && runs && st.App != nil && st.App.Database == "ok" && st.App.BackupProblem == ""
+	well = st.Live != "" && runs && st.App != nil && st.App.Database == "ok" && st.App.BackupProblem == "" && len(st.MissingTables) == 0
 	if asJSON {
 		return well, json.NewEncoder(c.out).Encode(struct {
 			Error          string `json:"error"` // always empty here
@@ -75,12 +80,12 @@ func (c *serverCommand) status(asJSON bool) (well bool, err error) {
 			deploy.State
 		}{"", s.target.Address, problem, st})
 	}
-	s.table(st, sight, problem)
+	s.table(st, sight, problem, crash)
 	return well, nil
 }
 
 // table shows the state to people.
-func (s *session) table(st deploy.State, sight deploy.Sight, addressProblem string) {
+func (s *session) table(st deploy.State, sight deploy.Sight, addressProblem, crash string) {
 	row := func(m mark, what, text, fix string) { finding{mark: m, what: what, text: text, fix: fix}.write(s.out) }
 	if st.Live == "" {
 		row(unchecked, "Version", "none is live yet", "null deploy")
@@ -94,7 +99,7 @@ func (s *session) table(st deploy.State, sight deploy.Sight, addressProblem stri
 	} else if st.Running {
 		row(fine, "App", "runs for "+ago(time.Duration(st.UptimeSeconds)*time.Second)+", with "+megabytes(st.MemoryBytes)+" of memory", "")
 	} else {
-		row(problem, "App", "does not run", "null logs shows why; null restart starts it")
+		row(problem, "App", "does not run"+crash, "null logs shows more; null restart starts it")
 	}
 	if len(st.AlsoRunning) > 0 {
 		row(warn, "App", "also running: "+strings.Join(st.AlsoRunning, ", ")+". A deploy is under way, or one was broken off", "if it stays: null deploy again, or null rollback")
@@ -104,20 +109,23 @@ func (s *session) table(st deploy.State, sight deploy.Sight, addressProblem stri
 		row(fine, "Address", s.target.Address+" shows this version", "")
 	case sight == deploy.Closed && st.Stopped != "":
 		row(warn, "Address", s.target.Address+" says that it is closed for now", "")
+	case sight == deploy.Starting && !st.Running: // the row above says why
+		row(problem, "Address", s.target.Address+` shows "Starting, one moment.", because the app does not run`, "")
 	default:
 		row(problem, "Address", s.target.Address+" "+addressProblem, "null setup looks at the web server")
 	}
 	if why := needsSetup(st.Scripts, st.WebServerDiffers); why != "" {
 		row(warn, "Server", sentence(why), "")
 	}
-	s.appRows(st.App, row)
+	s.appRows(st, row)
 	if st.Previous != "" {
 		row(unchecked, "Before", s.describe(st.Previous), "")
 	}
 	row(unchecked, "Disk", megabytes(st.DiskBytes)+" in the folder of the app", "")
 }
 
-func (s *session) appRows(a *deploy.App, row func(m mark, what, text, fix string)) {
+func (s *session) appRows(st deploy.State, row func(m mark, what, text, fix string)) {
+	a := st.App
 	switch {
 	case a == nil:
 		row(problem, "Database", "not known, because the app gives no status", "null logs may show why")
@@ -125,7 +133,14 @@ func (s *session) appRows(a *deploy.App, row func(m mark, what, text, fix string
 	case a.Database != "ok":
 		row(problem, "Database", a.Database, "null env shows which settings are missing; else ask the host")
 	default:
-		if n := len(a.PendingMigrations); n > 0 {
+		if len(st.MissingTables) > 0 {
+			// Never null deploy: it would make empty tables.
+			text := "it lacks tables that this version had: "
+			if st.LostDatabase() {
+				text = "it is empty, or not the one that this version had. It lacks the tables "
+			}
+			row(problem, "Database", text+strings.Join(few(st.MissingTables, 8), ", "), "null restore brings them back from a backup. If it is the wrong database: null env set DATABASE_URL")
+		} else if n := len(a.PendingMigrations); n > 0 {
 			row(warn, "Database", fmt.Sprintf("answers, but lacks %d %s of the live version: %s", n, plural(n, "migration", "migrations"), strings.Join(few(a.PendingMigrations, 8), ", ")), "null deploy")
 		} else {
 			row(fine, "Database", "answers, and has all migrations", "")

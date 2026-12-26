@@ -68,7 +68,7 @@ func main() {
 		fmt.Println("applied: " + version)
 	case args == "status --json":
 		json.NewEncoder(os.Stdout).Encode(map[string]any{"version": version, "pendingMigrations": pending(),
-			"failedJobs24h": 0, "lastBackup": nil, "backupProblem": "", "database": "ok"})
+			"failedJobs24h": 0, "tables": tables(), "lastBackup": nil, "backupProblem": "", "database": "ok"})
 	case len(os.Args) == 4 && strings.HasPrefix(args, "backup --keep "):
 		backup(os.Args[3])
 	case args == "serve":
@@ -149,6 +149,15 @@ func pending() []string {
 		return []string{}
 	}
 	return []string{version}
+}
+
+// tables are those that a test has written into a file, or two.
+func tables() []string {
+	content, err := os.ReadFile("tables-of-test")
+	if err != nil {
+		return []string{"customers", "goose_db_version"}
+	}
+	return append([]string{}, strings.Fields(string(content))...)
 }
 
 func backup(folder string) {

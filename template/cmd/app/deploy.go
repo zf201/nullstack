@@ -58,6 +58,9 @@ type status struct {
 	PendingMigrations []string `json:"pendingMigrations"`
 	// FailedJobs24h counts the jobs whose last attempt failed in the last 24 hours.
 	FailedJobs24h int `json:"failedJobs24h"`
+	// Tables are the names of those in the database, without their rows; null if it cannot be
+	// asked. The server remembers them, and notices if some are gone.
+	Tables []string `json:"tables"`
 	// LastBackup is the time of the last good one in the storage. Both are empty if the
 	// app makes no backups.
 	LastBackup    *time.Time `json:"lastBackup"`
@@ -90,7 +93,7 @@ func printStatus(ctx context.Context, stdout io.Writer) error {
 func (s *status) askDatabase(ctx context.Context, url string) {
 	ctx, cancel := context.WithTimeout(ctx, statusWait)
 	defer cancel()
-	failed, pending := 0, []string(nil)
+	failed, pending, tables := 0, []string(nil), []string(nil)
 	pool, err := db.Open(ctx, url)
 	if err == nil {
 		defer pool.Close()
@@ -99,12 +102,16 @@ func (s *status) askDatabase(ctx context.Context, url string) {
 	if err == nil {
 		pending, err = db.Pending(ctx, url)
 	}
+	if err == nil {
+		tables, err = db.Tables(ctx, pool)
+	}
 	if err != nil {
 		s.Database = db.Reason(err)
 		return
 	}
 	s.Database, s.FailedJobs24h = "ok", failed
 	s.PendingMigrations = append(s.PendingMigrations, pending...)
+	s.Tables = append([]string{}, tables...)
 }
 
 func (s *status) askStorage(ctx context.Context, cfg config.Config) {

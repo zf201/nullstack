@@ -77,3 +77,38 @@ func TestStop(t *testing.T) {
 		t.Errorf("status = %d\n%s", code, stdout)
 	}
 }
+
+// The database is gone, or DATABASE_URL leads to another one.
+func TestLostDatabase(t *testing.T) {
+	s := newShop(t)
+	s.ready()
+	s.GoLive(appFolder, "20270101-120000-abcdef1", "")
+	if code, stdout, _ := finish(t, s.null("status")); code != 0 {
+		t.Fatalf("status = %d\n%s", code, stdout)
+	}
+	s.commit("Next")
+
+	s.Shell(`echo goose_db_version > apps/shop/tables-of-test`)
+	code, stdout, _ := finish(t, s.null("status"))
+	if code != 1 || !strings.Contains(stdout, "✗ Database") || !strings.Contains(stdout, "lacks tables that this version had: customers") || !strings.Contains(stdout, "null restore") || strings.Contains(stdout, "null deploy") {
+		t.Errorf("status = %d\n%s", code, stdout)
+	}
+	session := s.terminal("deploy")
+	session.Expect("The database lacks tables that the live version had: customers.")
+	session.Answer("Type shop to ", "no")
+	s.ends(session, 1)
+
+	s.Shell(`: > apps/shop/tables-of-test`)
+	code, stdout, _ = finish(t, s.null("status"))
+	if code != 1 || !strings.Contains(stdout, "is empty, or not the one") || !strings.Contains(stdout, "null restore") || strings.Contains(stdout, "null deploy") {
+		t.Errorf("status = %d\n%s", code, stdout)
+	}
+	s.ends(s.terminal("deploy"), 1, "othing was sent", "null restore", "cd /home/site/apps/shop && ./app migrate", "null env set DATABASE_URL")
+
+	t.Log("an app that does not start: its own words, and no guess about PORT")
+	s.Shell(`cd apps/shop && rm tables-of-test && touch database-is-down && pkill -xf './app serve'; until grep -q 'does not answer' logs/stderr.log; do sleep .1; done`)
+	code, stdout, _ = finish(t, s.null("status"))
+	if code != 1 || !strings.Contains(stdout, "the database does not answer") || strings.Contains(stdout, "PORT") || strings.Contains(stdout, "exit code") {
+		t.Errorf("status = %d\n%s", code, stdout)
+	}
+}

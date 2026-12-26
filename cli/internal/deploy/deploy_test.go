@@ -406,7 +406,7 @@ func TestVisit(t *testing.T) {
 		"a server says 403":  {200, good, "", 403, Odd, "/ answers 403", false, ""},
 		"no first page":      {200, good, "", 404, Odd, "/ answers 404", true, ""},
 		"a broken page":      {200, good, "", 500, Odd, "/ answers 500", true, ""},
-		"the page of null":   {503, "<p>Starting, one moment.</p>", "", 200, Broken, "PORT", false, ""},
+		"the page of null":   {503, "<p>Starting, one moment.</p>", "", 200, Starting, "PORT", false, ""},
 		"an old site":        {404, "not found", "", 200, Elsewhere, "answers 404", false, ""},
 		"a redirect":         {301, "", "https://www.example.com/", 200, Elsewhere, "https://www.example.com/", false, ""},
 	} {

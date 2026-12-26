@@ -133,6 +133,14 @@ func ServerVersion(ctx context.Context, url string) (string, error) {
 	return version, nil
 }
 
+// Tables returns the names of all tables, sorted, as SQL needs them: quoted if they have to be,
+// and with their schema if it is not public.
+func Tables(ctx context.Context, p *pgxpool.Pool) ([]string, error) {
+	rows, _ := p.Query(ctx, `SELECT CASE schemaname WHEN 'public' THEN '' ELSE quote_ident(schemaname) || '.' END || quote_ident(tablename)
+		FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1`)
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // InTx runs fn in one transaction, committed only when fn returns nil.
 func InTx(ctx context.Context, p *pgxpool.Pool, fn func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, p, fn)

@@ -34,6 +34,9 @@ type State struct {
 	Scripts          string `json:"scripts"` // of the server, see server.Scripts; older ones do not say it
 	// Stopped is since when a person has stopped the app, or empty.
 	Stopped string `json:"stopped"`
+	// MissingTables are gone from the database since the last migration. Then its data is
+	// lost, or DATABASE_URL leads to another one.
+	MissingTables []string `json:"missingTables"`
 }
 
 // App is what the live version says about itself.
@@ -59,12 +62,18 @@ func ParseState(answer string) (s State, err error) {
 	}
 	s.Live, s.Previous, s.Scripts = remote.Printable(s.Live), remote.Printable(s.Previous), remote.Printable(s.Scripts)
 	s.Stopped = remote.Printable(s.Stopped)
-	s.Releases, s.AlsoRunning = clean(s.Releases), clean(s.AlsoRunning)
+	s.Releases, s.AlsoRunning, s.MissingTables = clean(s.Releases), clean(s.AlsoRunning), clean(s.MissingTables)
 	if a := s.App; a != nil {
 		a.Version, a.Database, a.BackupProblem = remote.Printable(a.Version), remote.Printable(a.Database), remote.Printable(a.BackupProblem)
 		a.PendingMigrations = clean(a.PendingMigrations)
 	}
 	return s, nil
+}
+
+// LostDatabase reports whether the database is not the one that the live version had: not even
+// its table of migrations is there.
+func (s State) LostDatabase() bool {
+	return s.Live != "" && slices.Contains(s.MissingTables, "goose_db_version")
 }
 
 // Works reports whether exactly this version runs, and nothing beside it.
@@ -102,6 +111,7 @@ const (
 	Odd                    // the version, but its first page is not as it should be
 	Elsewhere              // something that is neither the app nor the page of null: the web server may not be connected
 	Closed                 // the page that a person has stopped the app
+	Starting               // the page that the app starts: the web server does not reach it
 	Broken                 // the web server is connected, but the app does not get through
 )
 
@@ -139,7 +149,7 @@ func Visit(ctx context.Context, client *http.Client, address, version string) (S
 	case res.StatusCode == http.StatusServiceUnavailable && strings.Contains(string(body), ClosedPage):
 		return Closed, `shows "Closed for now", because a person has stopped the app`
 	case res.StatusCode == http.StatusServiceUnavailable && strings.Contains(string(body), "<p>Starting"):
-		return Broken, `shows "Starting, one moment.": the web server does not reach the app. PORT may not be the same in .env and in .htaccess`
+		return Starting, `shows "Starting, one moment.", because the web server does not reach the app`
 	case res.Header.Get("Location") != "":
 		return Elsewhere, "sends visitors on to " + remote.Printable(res.Header.Get("Location"))
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/zf201/nullstack/cli/internal/deploy"
 	"github.com/zf201/nullstack/cli/internal/project"
 	"github.com/zf201/nullstack/cli/internal/remote"
+	"github.com/zf201/nullstack/cli/internal/server"
 )
 
 func deployCommand(args []string, stdout, stderr io.Writer) int {
@@ -68,6 +69,14 @@ func (c *serverCommand) deploy() error {
 	done()
 	if err != nil {
 		return fmt.Errorf("nothing was sent to the server, because it does not say how it is: %w", err)
+	}
+	if d.before.LostDatabase() {
+		return fmt.Errorf("nothing was sent to the server, because the database is not the one that the live version had: it lacks %s.\n"+
+			"A deploy would make empty tables there. What do you want?\n\n"+
+			"  the data of before     null restore, which loads a backup\n"+
+			"  another database       null env set DATABASE_URL, if the address of the database is wrong\n"+
+			"  begin without data     on the server: cd %s && ./app migrate\n\nThen null deploy",
+			strings.Join(few(d.before.MissingTables, 8), ", "), shellWord(d.target.Folder))
 	}
 	if d.before.Works(d.version) {
 		finding{mark: fine, what: "Server", text: "this commit is live already, there is nothing to deploy"}.write(c.out)
@@ -225,6 +234,9 @@ func (d *deployment) show() error {
 	line("from", d.describe(live))
 	line("to", d.describe(d.version))
 	d.warnIfStopped(d.before)
+	if gone := d.before.MissingTables; len(gone) > 0 {
+		d.warn("The database lacks tables that the live version had: " + strings.Join(few(gone, 8), ", ") + ".\nIf nobody deleted them on purpose, answer no, and look at null status.")
+	}
 	if len(d.before.AlsoRunning) > 0 {
 		d.warn("Another version runs beside the live one: somebody deploys now, or a deploy was broken off. This deploy ends that.")
 	}
@@ -511,6 +523,16 @@ func orNone(version string) string {
 		return "none"
 	}
 	return version
+}
+
+// shellWord quotes a path for a command that a person copies, if it has to be.
+func shellWord(path string) string {
+	if strings.ContainsFunc(path, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("/._-", r)
+	}) {
+		return server.ShellQuote(path)
+	}
+	return path
 }
 
 func orNothing(version string) string {

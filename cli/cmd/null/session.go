@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -383,15 +385,42 @@ func (s *session) addressShows(version string, first bool) error {
 	case st.Live != version:
 		return fmt.Errorf("the switch to %s was complete, but %s is live now: somebody else has changed it since", version, orNothing(st.Live))
 	case !st.Running:
-		return fmt.Errorf("the switch to %s was complete, but it does not run at this moment.\nLook at null status and null logs", version)
+		return fmt.Errorf("the switch to %s was complete, but it does not run at this moment%s.\nLook at null status and null logs", version, s.lastError())
 	case first && sight == deploy.Elsewhere:
 		// null setup can leave the site of before in place until there is something to show.
 		finding{mark: warn, what: "Address", text: s.target.Address + " " + why + ".\nVisitors do not get the app yet", fix: "null setup connects the web server to it"}.write(s.out)
 		return nil
 	}
+	why = explained(why, sight, st)
 	fix := "null setup looks at the web server and repairs its part; else ask the host"
 	return fmt.Errorf("version %s runs on the server, but %s %s.\nThe deploy itself is complete, so do not repeat it. %s", version, s.target.Address, why, fix)
 }
+
+// explained adds the reason why the web server does not reach an app that runs, if it is known.
+func explained(why string, sight deploy.Sight, st deploy.State) string {
+	if sight == deploy.Starting && st.WebServerDiffers {
+		why += ". PORT is not the same in .env and in .htaccess"
+	}
+	return why
+}
+
+// lastError is what the app wrote last before it ended, or "". It is what a person needs to
+// know if it does not run.
+func (s *session) lastError() string {
+	_, crashes, err := (&logReader{session: s}).fetch(1)
+	if err != nil {
+		return ""
+	}
+	for _, line := range slices.Backward(crashes) {
+		if !startsAgain.MatchString(line) && strings.TrimSpace(line) != "" {
+			return ". The last line of its errors:\n" + oneLine(line)
+		}
+	}
+	return ""
+}
+
+// startsAgain is a line of run.sh, and not of the app.
+var startsAgain = regexp.MustCompile(`^[-0-9TZ:]+ the app ended with exit code `)
 
 // ---- Words for people ----
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -192,7 +193,7 @@ func statusOf(t *testing.T) (s status) {
 	if err := json.Unmarshal([]byte(stdout), &names); err != nil {
 		t.Fatalf("%s: %v", stdout, err)
 	}
-	for _, name := range []string{"version", "pendingMigrations", "failedJobs24h", "lastBackup", "backupProblem", "database"} {
+	for _, name := range []string{"version", "pendingMigrations", "failedJobs24h", "lastBackup", "backupProblem", "database", "tables"} {
 		if _, ok := names[name]; !ok {
 			t.Errorf("%s has no %s", stdout, name)
 		}
@@ -212,7 +213,7 @@ func statusOf(t *testing.T) (s status) {
 func TestRunStatus(t *testing.T) {
 	url := migratedDatabase(t)
 	setEnv(t, "DATABASE_URL", url)
-	if s := statusOf(t); s.Version != version || s.Database != "ok" || len(s.PendingMigrations) != 0 || s.FailedJobs24h != 0 || s.LastBackup != nil || s.BackupProblem != "" {
+	if s := statusOf(t); s.Version != version || s.Database != "ok" || len(s.PendingMigrations) != 0 || s.FailedJobs24h != 0 || s.LastBackup != nil || s.BackupProblem != "" || !slices.Contains(s.Tables, "goose_db_version") || !slices.Contains(s.Tables, "river_job") {
 		t.Errorf("status = %+v, want nothing wrong", s)
 	}
 	executeSQL(t, url, "DELETE FROM goose_db_version WHERE version_id = 3")
@@ -223,6 +224,13 @@ func TestRunStatus(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://s3cret-user:s3cret@127.0.0.1:1/s3cret-db?sslmode=disable")
 	if s := statusOf(t); !strings.Contains(s.Database, "nothing answers") {
 		t.Errorf("status = %+v, want that the database does not answer", s)
+	}
+	if s := statusOf(t); s.Tables != nil { // else the server would believe that all are gone
+		t.Errorf("status = %+v, want tables that are not known", s)
+	}
+	t.Setenv("DATABASE_URL", testkit.Database(t).Config().ConnString())
+	if s := statusOf(t); s.Database != "ok" || s.Tables == nil {
+		t.Errorf("status of an empty database = %+v, want a list", s)
 	}
 	t.Setenv("BASE_URL", "s3cret")
 	if s := statusOf(t); !strings.Contains(s.Database, "BASE_URL") || !strings.Contains(s.Database, "app check") {
