@@ -20,10 +20,10 @@ If `null` is not installed, `go run ./cmd/dev check` is `null check`, and so on.
 | `null job run <kind>` | to run a job now; without a kind it lists them |
 | `null routes`, `null about --json` | to see the API; versions, which settings are set, pending migrations |
 | `null doctor` | when something does not work here; it says how to repair it |
+| `null status`, `null logs --errors` | to see how the app on the server is. Never run `null deploy`, `rollback`, `restart` or `setup`, or change a setting there: that is for a person |
 
-The linters guard the layers below; each finding says what to do. After cloning:
-`npm ci --prefix web`. One Go test: `go test ./internal/modules/users -run TestName`.
-One web test, by a part of its file name: `npm test --prefix web -- FormDialog`.
+The linters guard the layers below. After cloning: `npm ci --prefix web`. One Go test:
+`go test ./internal/modules/users -run TestName`. One web test: `npm test --prefix web -- FormDialog`.
 
 ## Map
 

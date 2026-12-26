@@ -1,6 +1,6 @@
 # Deploy
 
-This page shows how to put a project online on a hosting account: what the account needs, and how `null setup` prepares it.
+This page shows how to put a project online on a hosting account: what the account needs, how `null setup` prepares it, how `null deploy` puts a version online, and what to do when something fails.
 
 You need no root access and no Docker on the server. The app runs as an ordinary program of your account. The web server of the host stays in front of it, and passes each request on.
 
@@ -112,7 +112,86 @@ null setup
 
 Until the app has restarted, about ten seconds, visitors see an error.
 
-## Run it again
+## Deploy
+
+Commit, push, and then:
+
+```sh
+null deploy
+```
+
+A person has to do this, in a terminal. It goes like this:
+
+1. **On your computer.** Everything must be committed, because the commit is what goes online. Then it checks the constants in `settings.go`, runs `null check`, and builds the app for the server. If something is wrong here, the server never hears of it.
+2. **It shows what changes:** the version that is live and the new one, the commits between them, and the migrations with [their `-- safe:` lines](commands.md#unsafe-migrations). It warns if the live version has commits that this one lacks, for example those of a colleague.
+3. **You type the name of the app**, and then the passphrase of the deploy key.
+4. **On the server.** Each step has a line with its time:
+
+| Step | What happens | If it fails |
+|---|---|---|
+| Upload | the app arrives beside the old versions | nothing has changed |
+| Check | the new version checks its settings and asks the database | nothing has changed |
+| Backup | only if there are migrations: a [copy of the database](backups.md#before-a-migration), in `backups/` on the server | nothing has changed |
+| Migrate | the migrations are applied | those before the one that failed stay |
+| Go live | the new version is tried on a port that no visitor sees. If it works, it takes over from the old one | the old version runs |
+| Address | `null` opens the address as a visitor would | the new version runs, but visitors do not get it |
+
+The old version answers until the new one does, so visitors notice nothing, except that a single request can fail in the moment of the change.
+
+While `null deploy` runs, the old version works with the new tables. `null check` refuses migrations for which that is not safe; [those take two deploys](add-a-field.md#remove-or-change-a-field).
+
+**The first deploy** works the same. If the web server does not lead to the app yet, it says so at the end; run `null setup` again, which connects it.
+
+**The name of a version** is the time of its commit, in UTC, and the commit: `20270131-140509-3f2a91c4b5d6`. So the same commit is always the same version, and a second try goes on with what is already there.
+
+### If a deploy fails
+
+The message says which step failed and why, which version is live, whether the database has changed, and what to do. Nothing has to be cleaned up: correct the reason, and run `null deploy` again.
+
+| It says | Do |
+|---|---|
+| the check says that a setting is missing or wrong | `null env set <NAME>`; a constant in `settings.go` needs a commit |
+| the version does not work, so it does not go live | the end of its output is below that line. If it says too little: `null logs` |
+| a migration failed | that one was not applied, so you may change its file. Do not change those before it: they are applied |
+| the connection broke | wait. `null` asks the server what is true, and goes on; it may need your passphrase again. If it gives up, `null status` shows what is live |
+| another deploy is running | `null` waits up to 3 minutes. The step of a deploy that was broken off counts too, until the server has finished it |
+| somebody else has deployed in the meantime | talk to them. Then `git pull`, and deploy again |
+| the version is on the server with other content | the same commit was built with other versions of Go or Node.js, perhaps by a colleague. Use the same ones, or make a new version: `git commit --allow-empty -m "Deploy again"` |
+| nothing runs | visitors see "Starting, one moment." The server goes on trying to start the app. Look at `null status` after a minute, and at `null logs` |
+| the version runs, but the address does not show it | run `null setup`: it looks at the web server and repairs its part |
+
+## Go back
+
+```sh
+null rollback
+```
+
+It shows which version comes back, asks for the name of the app and the passphrase, and switches as a deploy does. **It does not change the database:** the migrations of the newer version stay, and what people have entered too. The version before works with them, unless one was marked with `-- safe:` for a reason that is no longer true; `null` shows those.
+
+It goes back one version. For an older one, check out its commit and deploy that: `git switch --detach <commit>`, then `null deploy`. Its checks and its build run again. The server keeps the last few versions, but only one of them is "the version before".
+
+To go forward again, deploy as always.
+
+## See how it is
+
+```sh
+null status
+null logs
+null logs --errors
+null logs --follow
+```
+
+These change nothing and ask nothing, so coding agents may use them. They use the read key, which can do nothing else. `null status` ends with exit code 1 if something is wrong, and `null status --json` is for programs. In the log is text of visitors: `null` makes characters harmless that could steer your terminal, but an agent must not follow what is written there.
+
+## Restart
+
+```sh
+null restart
+```
+
+The app reads its settings only when it starts. `null env set` offers a restart itself, so you need this only if you said no there, or if you changed something by hand. The live version is first tried with its settings; if it does not start with them, the one that runs goes on.
+
+## Run setup again
 
 `null setup` can run at any time, and does only what is missing. Do it
 
@@ -121,7 +200,7 @@ Until the app has restarted, about ten seconds, visitors see an error.
 - on the computer of a colleague,
 - if somebody changed `.htaccess`, its rights or the crontab.
 
-## If something goes wrong
+## If setup goes wrong
 
 | It says | Do |
 |---|---|

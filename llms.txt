@@ -15,7 +15,7 @@ nohup null dev &
 
 Working inside a project? Read the `AGENTS.md` in its main folder first. It holds the rules, and it is the version that fits that project. The pages below describe the newest nullstack. A project was made by the version in its `.nullstack-version`, and does not change with nullstack.
 
-Status: early. `null setup` prepares a hosting account; the deploy itself is still missing. Anyone can sign up, and signs in with a code by email; there are no passwords and no roles. In development the mail with the code is printed by `null dev`, and `dev@example.com` has an account.
+Status: early. `null setup` prepares a hosting account and `null deploy` puts the app online there; both need a person at a terminal. An agent may run `null status` and `null logs`, and must never deploy. Anyone can sign up, and signs in with a code by email; there are no passwords and no roles. In development the mail with the code is printed by `null dev`, and `dev@example.com` has an account.
 
 ## Start
 
@@ -34,7 +34,7 @@ Status: early. `null setup` prepares a hosting account; the deploy itself is sti
 - [Accounts and sign-in](https://raw.githubusercontent.com/zf201/nullstack/main/docs/sign-in.md): to see how people sign in, use the current user, or give records an owner
 - [Jobs and mail](https://raw.githubusercontent.com/zf201/nullstack/main/docs/jobs-and-mail.md): to do work in the background, at regular times, or by mail
 - [Cache](https://raw.githubusercontent.com/zf201/nullstack/main/docs/cache.md): to keep a slow result in Postgres, memory or Redis
-- [Deploy](https://raw.githubusercontent.com/zf201/nullstack/main/docs/deploy.md): to prepare a hosting account with `null setup`, or to see and change the settings on it; both need a person at a terminal, except `null env`, which only lists names
+- [Deploy](https://raw.githubusercontent.com/zf201/nullstack/main/docs/deploy.md): to put a project online with `null setup` and `null deploy`, go back, or change settings there, for which a person has to be at a terminal; or to see how it is with `null status`, `null logs` and `null env`, which an agent may run
 - [Backups](https://raw.githubusercontent.com/zf201/nullstack/main/docs/backups.md): to set up daily encrypted backups, test a restore, or get data back after a loss
 - [Logs](https://raw.githubusercontent.com/zf201/nullstack/main/docs/logs.md): to find out what the app did, or to write to its log
 - [Security](https://raw.githubusercontent.com/zf201/nullstack/main/docs/security.md): to see what is protected, what is missing, and how to report a problem
