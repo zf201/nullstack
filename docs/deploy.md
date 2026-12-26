@@ -73,7 +73,7 @@ You can also connect it at once. Then visitors see "Starting, one moment." until
 | `.env` | the settings, readable only by your account |
 | `remote.sh` | the only script that the two keys may run |
 | `run.sh` | keeps the app running |
-| `restart-due` | only there while the app runs with settings from before a change |
+| `restart-due` | only there while the settings have changed since the last good start of the app |
 | `before-setup/` | how things were before: copies of `.htaccess`, `start.php`, the crontab and `authorized_keys`, each if there was one |
 
 **In the web folder:** a part of `.htaccess` between the lines `# BEGIN nullstack` and `# END nullstack`, and `start.php`, which starts the app if it does not run. Your own lines in `.htaccess` stay, below that part. Do not change anything between the two lines: the next `null setup` writes it again.
@@ -112,7 +112,7 @@ null env set SMTP_URL
 null env remove REDIS_URL
 ```
 
-`set` asks for the value without showing it. A long one can come from a file or another program: `null env set BACKUP_SECRET_KEY < secret.txt`. After a new `DATABASE_URL`, it also tries whether the database answers. The app reads its settings only when it starts, so both offer to restart it. Visitors do not notice that: the app is first tried with the new settings, and if it does not start with them, the one that runs goes on. If you say no, the server remembers that a restart is due: `null env` says so, and the next `null setup` does it.
+`set` asks for the value without showing it. A long one can come from a file or another program: `null env set BACKUP_SECRET_KEY < secret.txt`. After a new `DATABASE_URL`, it also tries whether the database answers. The app reads its settings only when it starts, so both offer to restart it. Visitors do not notice that: the app is first tried with the new settings, and if it does not start with them, the one that runs goes on. [Seldom](#restart) that only shows after the trial. If you say no, the server remembers that a restart is due: `null env` says so, and the next `null setup` does it.
 
 [Settings](settings.md) explains each of them. `PORT` and `PROXY_SECRET` have to be the same for the app and for the web server, so `null setup` makes them. For another secret:
 
@@ -133,7 +133,7 @@ null deploy
 
 A person has to do this, in a terminal. It goes like this:
 
-1. **On your computer.** Everything must be committed, because the commit is what goes online. So a project with git submodules, or with a `replace` in `go.mod` that leads out of the repository, is refused. Then it checks the constants in `settings.go`, runs `null check`, and builds the app for the server. If something is wrong here, the server never hears of it.
+1. **On your computer.** Everything must be committed, because the commit is what goes online. So a project with git submodules, with a link or a `replace` in `go.mod` that leads out of the repository, or with an npm package that is a link to a folder outside, is refused. Then it checks the constants in `settings.go`, runs `null check`, and builds the app for the server. If something is wrong here, the server never hears of it.
 2. **It shows what changes:** the version that is live and the new one, the commits between them, and the migrations with [their `-- safe:` lines](commands.md#unsafe-migrations). It warns if the live version has commits that this one lacks, for example those of a colleague.
 3. **You type the name of the app**, and then the passphrase of the deploy key.
 4. **On the server.** Each step has a line with its time:
@@ -166,7 +166,7 @@ The message says which step failed and why, which version is live, whether the d
 | a migration failed | that one was not applied, so you may change its file. Do not change those before it: they are applied |
 | whether the database has changed is not known | the connection broke during a migration, and the server may still be applying it. Do not change the files of these migrations. `null status` does not show it, but `null deploy` of the same commit does: it waits until the server has finished, and says which migrations are still missing |
 | the connection broke | wait. `null` asks the server what is true, and goes on; it may need your passphrase again. If it gives up, `null status` shows what is live |
-| another deploy is running | `null` waits up to 3 minutes, and up to 65 for a step of its own that lost its connection. If the other deploy has changed what is live, yours stops |
+| another deploy is running | `null` waits up to 3 minutes, and up to 65 for a step of its own that lost its connection. Ctrl+C is safe meanwhile: it stops only the waiting. If the other deploy has changed what is live, yours stops |
 | somebody else has deployed in the meantime | talk to them. Then `git pull`, and deploy again |
 | the version is on the server with other content | the same commit was built with other versions of Go or Node.js, perhaps by a colleague. Use the same ones, or make a new version: `git commit --allow-empty -m "Deploy again"` |
 | nothing runs | visitors see "Starting, one moment." The server goes on trying to start the app. Look at `null status` after a minute, and at `null logs` |
@@ -203,6 +203,8 @@ null restart
 ```
 
 The app reads its settings only when it starts. `null env set` offers a restart itself, so you need this only if you said no there, or if you changed something by hand. A person has to type `yes`, in a terminal. The live version is first tried with its settings; if it does not start with them, the one that runs goes on.
+
+The trial has no background jobs, so seldom a version passes it and then does not start. Then **visitors get no app** until the reason is gone: they see "Starting, one moment." `null` says so, and shows the last words of the app. A restart never brings another version back, since old code may not fit your tables. The server goes on trying to start it, so a reason that passes, such as a slow database, needs nothing from you. If a setting is wrong, correct it with `null env set <NAME>` and say yes to the restart.
 
 ## Run setup again
 
