@@ -469,11 +469,22 @@ failed() {
   exit 3
 }
 
+# agreed <expected> <version>: somebody has agreed to replace the version that was live then.
+# It is compared under the lock, so nobody can come in between. The version itself may be
+# live already: then a command is repeated after a lost connection.
+agreed() {
+  local now
+  now=$(live)
+  now=${now:-none}
+  [ "$now" = "$1" ] || [ "$now" = "$2" ] || refuse "version $now is live now, and not $1, so nothing was changed"
+}
+
 rollback() {
   local version
   version=$(previous)
   [ -n "$version" ] || refuse "there is no previous version"
   need "$version"
+  [ -z "$1" ] || agreed "$1" "$version"
   # After a rollback the previous version is the live one. So a repeated rollback stays
   # there, and does not go forward again to the version that was left.
   # shellcheck disable=SC2046 # one argument for each process
@@ -558,11 +569,18 @@ main() {
       migrate) step "the migration" 3600 "$version" migrate ;;
       activate) change "$version" activate ;;
     esac
-  elif [[ $asked == rollback ]]; then
+  elif [[ $asked =~ ^activate\ $VERSION\ ($VERSION|none)$ ]]; then
+    local version=${BASH_REMATCH[1]} expected=${BASH_REMATCH[2]}
+    need "$version"
     lock 0
-    rollback
+    agreed "$expected" "$version"
+    change "$version" activate
+  elif [[ $asked =~ ^rollback(\ $VERSION)?$ ]]; then
+    local expected=${BASH_REMATCH[2]}
+    lock 0
+    rollback "$expected"
   else
-    refuse "this key may: status, logs <1 to 5000>, pending, check, backup, migrate or activate <version>, put <version> <sha256>, rollback"
+    refuse "this key may: status, logs <1 to 5000>, pending, check, backup, migrate or activate <version>, put <version> <sha256>, rollback; activate and rollback also with the version that must be live now"
   fi
 }
 main "$@"

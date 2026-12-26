@@ -312,6 +312,27 @@ func TestCommands(t *testing.T) {
 	s.wantLive(v, "")
 }
 
+// The person has agreed to replace one version, and somebody else was faster.
+func TestOnlyWhatWasAgreed(t *testing.T) {
+	s := newSite(t, "/home/site/app", quick)
+	first, second, third := version(1), version(2), version(3)
+	for _, v := range []string{first, second, third} {
+		s.put(v, "")
+		s.want(0, "", nil, "migrate "+v)
+	}
+	s.want(2, "version none is live now, and not "+second, nil, "activate "+first+" "+second)
+	s.want(0, "live: "+first, nil, "activate "+first+" none")
+	s.want(0, "live: "+first, nil, "activate "+first+" none") // as after a lost connection
+	s.want(2, "version "+first+" is live now, and not none", nil, "activate "+second+" none")
+	s.want(0, "live: "+second, nil, "activate "+second+" "+first)
+	s.want(2, "version "+second+" is live now, and not "+first, nil, "activate "+third+" "+first)
+	s.want(2, "version "+second+" is live now, and not "+third, nil, "rollback "+third)
+	s.wantLive(second, first)
+	s.want(0, "live: "+first, nil, "rollback "+second)
+	s.want(0, "live: "+first, nil, "rollback "+second) // repeated
+	s.wantLive(first, "")
+}
+
 func TestHostileInput(t *testing.T) {
 	s := newSite(t, "/home/site/app", quick)
 	v := version(1)
@@ -324,7 +345,7 @@ func TestHostileInput(t *testing.T) {
 		"pending", "pending ../" + v, "pending " + v + "/../" + v, "pending " + v + " --help", "pending *",
 		"check " + v + "\n", "check  " + v, "check " + strings.ToUpper(v), "check `touch hacked`", "check " + v + "0123456", "check --help",
 		"put", "put " + v, "put " + v + " short", "put ../../x " + sum, "put " + v + " " + sum + " x", "put " + v + " " + strings.ToUpper(sum),
-		"activate", "activate .", "activate " + v + " & touch hacked", "rollback " + v, "rollback;", "restore", "migrate --status", "backup --keep /tmp",
+		"activate", "activate .", "activate " + v + " & touch hacked", "activate " + v + " ", "activate " + v + " some", "activate " + v + " none x", "rollback none", "rollback " + v + " " + v, "rollback;", "restore", "migrate --status", "backup --keep /tmp",
 		"scp -t .", "scp -f .env", "sftp-server", "internal-sftp", "/usr/lib/openssh/sftp-server", "cat .env", "\x1b[2J", strings.Repeat("a", 100_000),
 	} {
 		for _, key := range []string{s.deploy, s.read} {
@@ -334,7 +355,7 @@ func TestHostileInput(t *testing.T) {
 			}
 		}
 	}
-	for _, command := range []string{"put " + v + " " + sum, "check " + v, "backup " + v, "migrate " + v, "activate " + v, "rollback"} {
+	for _, command := range []string{"put " + v + " " + sum, "check " + v, "backup " + v, "migrate " + v, "activate " + v, "activate " + v + " " + v, "rollback", "rollback " + v} {
 		if _, stderr, code := s.ask(s.read, nil, command); code != 2 || !strings.Contains(stderr, "this key may: status") {
 			t.Errorf("the read key gets %s: exit code %d\n%s", command, code, stderr)
 		}
@@ -570,6 +591,9 @@ func TestWebServer(t *testing.T) {
 // a filter for the port in the app, could prevent it, which is not worth it. So asking for
 // none would make the tests fail now and then.
 const resets = 3
+
+// Clients have to read each answer to its end. Docker Desktop has 10,536 ports for its side of
+// the connections, and those that are closed before use them up: then requests end with EOF.
 
 // traffic sends requests all the time until the returned function is called, which
 // reports the failed ones. allowed says how many may fail.

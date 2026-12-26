@@ -50,6 +50,11 @@ func main() {
 			time.Sleep(3 * time.Second)
 			fmt.Println("end")
 		}
+		if broken == "held-migrate" { // works until a test removes the file
+			for _, err := os.Stat("hold"); err == nil; _, err = os.Stat("hold") {
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
 		if migrations != "" {
 			migrateOneByOne()
 			return
