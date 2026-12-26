@@ -250,7 +250,21 @@ Jobs that were waiting in the backup are deleted, because most of them were done
    sed -n '/+goose Up/,/+goose Down/p' db/migrations/00007_customer_phone.sql >> later.sql
    ```
 
-   In `later.sql`, keep only what changes `customers` itself, and views that read it. Other tables have their part already. Delete the word `CONCURRENTLY`, too. The foreign keys of other tables that lead to `customers` went with it. This gets all of them, and the indexes:
+   In `later.sql`, keep only what changes `customers` itself. Other tables have their part already. Delete the word `CONCURRENTLY`, too. Views that read `customers` went with it, also those from older migrations: add the statements of each from `db/migrations`. This names all that went with `customers`. It asks the database on your computer, and changes nothing there:
+
+   ```sh
+   echo 'BEGIN; DROP TABLE customers CASCADE; ROLLBACK;' | null db shell
+   ```
+
+   A `constraint` in that list is a foreign key, and comes below. **If it names anything but views and constraints,** such as a function, a policy, or a column or default value of another table, or if `customers` has partitions, this way does not bring everything back. Then restore the whole backup, with steps 5 and 6 above.
+
+   **If the `id` is a number and not a `uuid`,** add this as the last line of `later.sql`. Else the next new customer gets the number of one who is gone, and with it the orders of that one:
+
+   ```sql
+   SELECT setval(pg_get_serial_sequence('customers', 'id'), coalesce(max(id), 0) + 1000000) FROM customers;
+   ```
+
+   The foreign keys of other tables that lead to `customers` went with it. This gets all of them, and the indexes:
 
    ```sh
    null db shell > links.sql <<'END'
@@ -264,14 +278,22 @@ Jobs that were waiting in the backup are deleted, because most of them were done
    END
    ```
 
-   Then `scp -P 22 later.sql links.sql you@server.example.com:apps/shop/`.
+   Read `links.sql`: delete each line that is not from a migration, such as one about a table that only your computer has. Then `scp -P 22 later.sql links.sql you@server.example.com:apps/shop/`.
+
+   What somebody made on the server by hand is not in it. This shows, on the server, the indexes and foreign keys that the backup has. Add to `links.sql` there what is in neither `links.sql` nor `customers.sql`, unless a newer migration has removed it:
+
+   ```sh
+   pg_restore --section=post-data -f - $copy | grep -B 1 -E '^CREATE .*INDEX .* ON public\."?customers"? |REFERENCES public\."?customers"?\('
+   ```
 
 3. **On the server, rehearse it.** This does everything and takes it back at the end:
 
    ```sh
    { echo 'BEGIN;'; sed '1,60{/^SET transaction_timeout/d}' customers.sql; echo 'SET search_path = public;'
      cat later.sql; echo; cat links.sql; echo '\o table.txt'; echo 'SELECT max(version_id) FROM goose_db_version;'
-     echo '\d customers'; echo '\o'; echo 'SELECT count(*) FROM customers;'; } > repair.sql
+     echo '\d customers'
+     echo "SELECT relname FROM pg_class WHERE relkind IN ('v', 'm') AND relnamespace = 'public'::regnamespace ORDER BY 1;"
+     echo '\o'; echo 'SELECT count(*) FROM customers;'; } > repair.sql
    { cat repair.sql; echo 'ROLLBACK;'; } | psql -h 127.0.0.1 -p 5432 -U shop -d shop -X -q -v ON_ERROR_STOP=1
    ```
 
@@ -291,10 +313,12 @@ Jobs that were waiting in the backup are deleted, because most of them were done
 
    ```sh
    scp -P 22 you@server.example.com:apps/shop/table.txt .
-   { echo 'SELECT max(version_id) FROM goose_db_version;'; echo '\d customers'; } | null db shell | diff table.txt - && echo same
+   { echo 'SELECT max(version_id) FROM goose_db_version;'; echo '\d customers'
+     echo "SELECT relname FROM pg_class WHERE relkind IN ('v', 'm') AND relnamespace = 'public'::regnamespace ORDER BY 1;"
+   } | null db shell | diff table.txt - && echo same
    ```
 
-   `same`, or only a difference in `NOT VALID`, is right. If the number at the top is another one, your computer is not at the live version: step 2 again. A line with `>` is missing on the server: add its statement from `db/migrations` to `later.sql` there, and rehearse again. A line with `<` is only on the server, such as an index that somebody made by hand. Rights, comments and views are not compared.
+   `same`, or only a difference in `NOT VALID`, is right. If the number at the top is another one, your computer is not at the live version: step 2 again. A line with `>` is missing on the server: add its statement from `db/migrations` to `later.sql` there, and rehearse again. A line with `<` is only on the server. Triggers, policies and rules of `customers` come with the backup, and are compared too. Of views only the names are compared, and rights and comments not at all.
 
 5. **On the server, do it.** The same as the rehearsal, with another last word:
 
@@ -311,7 +335,7 @@ Jobs that were waiting in the backup are deleted, because most of them were done
    rm customers.list customers.sql later.sql links.sql repair.sql table.txt
    ```
 
-**A name that SQL has to quote,** such as `order`, gets its quotes everywhere but in step 1: `'"order"'::regclass`, `\d "order"`. **If several tables are gone,** begin with the one that the others lead to, and delete the lines of tables that are still missing from `links.sql`: they come back with those. **If the tables are not in the schema `public`,** write yours in its place; the comparison then differs in the names of the schemas.
+**A name that SQL has to quote,** such as `order`, gets its quotes everywhere but in step 1 and in the last command of step 2: `'"order"'::regclass`, `\d "order"`. **If several tables are gone,** begin with the one that the others lead to, and delete the lines of tables that are still missing from `links.sql`: they come back with those. **If the tables are not in the schema `public`,** write yours in its place; the comparison then differs in the names of the schemas.
 
 #### A table that begins with river_
 
