@@ -88,7 +88,7 @@ You can also connect it at once. Then visitors see "Starting, one moment." until
 | read | show the status and the log | no, so a coding agent can use it |
 | deploy | also deploy and go back | each time |
 
-On the server, both can only run `remote.sh`, which knows a short list of commands. They open no shell and copy no files. The passphrase of the deploy key is what keeps other programs on your computer from deploying, so `null setup` does not accept an empty one. Nobody can recover it: if you lose it, delete the files `deploy` and `deploy.pub` in the folder of the keys, and run `null setup` again.
+On the server, both can only run `remote.sh`, which knows a short list of commands. They open no shell and copy no files. The passphrase of the deploy key keeps other programs on your computer from deploying on their own, so `null setup` does not accept an empty one. It cannot protect you while you deploy: until `null` ends, and up to a minute longer if it is killed, a program that runs as you can use the open connection. So deploy from a computer that you trust, and let no agent work there at that moment that you would not let deploy. Nobody can recover it: if you lose it, delete the files `deploy` and `deploy.pub` in the folder of the keys, and run `null setup` again.
 
 Each person has their own keys. A colleague gets the project, asks you for `deploy.json` or answers the questions again, and runs `null setup` with their own access to the account.
 

@@ -185,7 +185,8 @@ func (s *Setup) connect(ctx context.Context) (text string, err error) {
 	case http.StatusInternalServerError:
 		return "", errors.New("the web server refuses what null needs in .htaccess: ask the host for mod_rewrite, mod_proxy and mod_headers, and for AllowOverride All")
 	}
-	return "", fmt.Errorf("the web server does not follow .htaccess (it answers %d): ask the host whether it is Apache or reads .htaccess like Apache", last.status)
+	// It answers the same if it knows no .htaccess and if it ignores one that it cannot read.
+	return "", fmt.Errorf("the web server does not follow .htaccess (it answers %d). Ask the host whether it is Apache or reads .htaccess like Apache.\nIf it is, it may not read the file with the rights that null tried. Do not open them for everybody: %s", last.status, closedAdvice)
 }
 
 func (s *Setup) wrongFolder(a answer) error {
