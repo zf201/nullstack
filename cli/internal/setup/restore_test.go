@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zf201/nullstack/cli/internal/server/servertest"
 )
@@ -173,6 +174,36 @@ func TestRestoreInAnotherSchema(t *testing.T) {
 	query("c", "SET ROLE bor; CREATE SCHEMA bor; CREATE TYPE pair AS (a int, b int); CREATE TYPE span AS RANGE (subtype = int)")
 	if fit, err := a.TryDatabase(ctx, at("bor", "c")+"?search_path=app"); err != nil || fit.Things < 2 {
 		t.Errorf("TryDatabase = %+v, %v; want the types", fit, err)
+	}
+}
+
+// On a bad day something may hold a lock. Then a person waits a moment, and hears which number
+// is missing.
+func TestPresentDoesNotWaitForLocks(t *testing.T) {
+	r := newRig(t, "/home/site/apps/shop")
+	r.setup()
+	query := r.Postgres("postgres:17-alpine", "5433")
+	query("postgres", "CREATE ROLE ana LOGIN PASSWORD 'secret'")
+	query("postgres", "CREATE DATABASE shop OWNER ana")
+	query("shop", `SET ROLE ana; CREATE TABLE customers AS SELECT generate_series(1, 5000) AS id; CREATE TABLE users AS SELECT 1 AS id; CREATE TABLE empty (id int);
+		CREATE SCHEMA other; CREATE TABLE other.customers AS SELECT generate_series(1, 7) AS id`)
+	a := &Account{Conn: r.conn, Folder: r.base, Web: r.target.WebFolder}
+	const address = "postgres://ana:secret@127.0.0.1:5433/shop"
+	look := func(want ...string) {
+		t.Helper()
+		begin := time.Now()
+		got, err := a.Present(t.Context(), address)
+		slices.Sort(got.Rows)
+		if err != nil || !got.Known || got.Host != "127.0.0.1:5433" || !slices.Equal(got.Rows, want) || time.Since(begin) > 9*time.Second {
+			t.Errorf("Present = %+v, %v after %v; want %q", got, err, time.Since(begin), want)
+		}
+	}
+	look("1 users", "5000 customers", "7 customers")
+	r.Shell(`export PGPASSWORD=secret; setsid psql -h 127.0.0.1 -p 5433 -U ana -d shop -c 'BEGIN; LOCK TABLE public.customers; SELECT pg_sleep(60)' > /dev/null 2>&1 < /dev/null &
+		until [ "$(PGPASSWORD=secret psql -h 127.0.0.1 -p 5433 -U ana -d shop -A -t -c "SELECT count(*) FROM pg_locks WHERE mode = 'AccessExclusiveLock' AND relation = 'public.customers'::regclass")" = 1 ]; do sleep .1; done`)
+	look("1 users", "7 customers", "? customers")
+	if got, err := a.Present(t.Context(), "postgres://ana:wrong@127.0.0.1:5433/shop"); err != nil || got.Known || len(got.Rows) > 0 {
+		t.Errorf("Present = %+v, %v; want that it is not known", got, err)
 	}
 }
 

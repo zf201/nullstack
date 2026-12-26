@@ -50,12 +50,17 @@ func (a *Account) Contents(ctx context.Context, dump string) (rows []string, cou
 	return ofPeople(f["rows"]), f.yes("counted"), err
 }
 
-// Present returns the same for the largest tables of a database, and the host and port of
-// its address. An empty address is the database that the app has. If that does not answer,
-// there are no rows.
-func (a *Account) Present(ctx context.Context, address string) (host string, rows []string, err error) {
+// Present is what a database has now.
+type Present struct {
+	Host  string   // and port of its address, or ""
+	Known bool     // it has answered; without that, no rows say nothing
+	Rows  []string // as Contents has them, of the largest tables, but with ? for a number that would take too long
+}
+
+// Present asks the database at an address, or the one that the app has if that is empty.
+func (a *Account) Present(ctx context.Context, address string) (Present, error) {
 	f, err := a.call(ctx, "present", address)
-	return f.one("host"), ofPeople(f["rows"]), err
+	return Present{f.one("host"), f.yes("known"), ofPeople(f["rows"])}, err
 }
 
 // ofPeople leaves out empty tables, and those that the app fills by itself.
@@ -158,7 +163,7 @@ func (a *Account) StopForRestore(ctx context.Context) (token string, err error) 
 
 // Loaded is what Load leaves in the database.
 type Loaded struct {
-	Rows  []string // the largest tables, each with the number of its rows in front
+	Rows  []string // the largest tables, each with the number of its rows in front, or ?
 	Empty bool     // the server has looked after a failure: nothing is in it
 }
 

@@ -1042,30 +1042,50 @@ fill() {
   [[ $answer != '1 '* ]] || fail "it is loaded, but its tables are in the schema ${answer#1 }, where the app does not look: the address has to end with ?search_path= and this name"
   [[ $(query "$url" "SELECT count(*), '' FROM goose_db_version") == [1-9]* ]] || fail "it is loaded, but has no migrations, so it is no backup of this app"
   [ "$3" = keep ] || answer=$(query "$url" "SET lock_timeout = '10s'; TRUNCATE river_job") && [[ $answer != *ERROR* ]] || fail "it is loaded, but the jobs that were waiting could not be deleted"
-  rows "$url"
+  rows "$url" 60 480
 }
 
-# rows <DATABASE_URL> tells the largest tables of people, each with its number of rows in front.
+# rows <DATABASE_URL> <seconds for each table> <seconds for all> tells the largest tables of
+# people, each with its number of rows in front, or with ? if that took too long or something
+# holds a lock. It tells "known" if it has the names, so that no table is missing silently.
 rows() {
-  local line
-  while IFS= read -r line; do tell rows "$line"; done < <(reach "$1" && psql -X -w -A -t -q -F ' ' 2>/dev/null << 'END'
-SET statement_timeout = '60s';
-SELECT format('SELECT count(*), %L FROM %I.%I', relname, nspname, relname)
-FROM pg_class JOIN pg_namespace AS n ON n.oid = relnamespace
-WHERE relkind IN ('r', 'p') AND nspname !~ '^pg_' AND nspname <> 'information_schema' AND relname !~ '^(goose_|river_)'
-ORDER BY pg_table_size(pg_class.oid) DESC, relname LIMIT 8 \gexec
+  local line i names=() counts=()
+  while IFS= read -r line; do
+    case $line in
+      known) tell known yes ;;
+      '- '*) names+=("${line#- }") ;;
+      *) counts[${line%% *}]=${line#* } ;;
+    esac
+  done < <(reach "$1" && timeout "$3" psql -X -w -A -t -q -v seconds="$2s" 2>/dev/null << 'END'
+SET statement_timeout = :'seconds';
+SET lock_timeout = '2s';
+-- The size of a table waits for its lock too, so a locked one counts as the largest.
+WITH people AS (
+  SELECT row_number() OVER (ORDER BY size DESC, relname) - 1 AS i, translate(relname, E'\r\n', '  ') AS name, format('%I.%I', nspname, relname) AS full_name
+  FROM (SELECT relname, nspname, CASE WHEN EXISTS (SELECT FROM pg_locks WHERE relation = c.oid AND mode = 'AccessExclusiveLock')
+      THEN 9e18 ELSE pg_table_size(c.oid) END AS size
+    FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = relnamespace
+    WHERE relkind IN ('r', 'p') AND nspname !~ '^pg_' AND nspname <> 'information_schema' AND relname !~ '^(goose_|river_)') AS sized
+  ORDER BY 1 LIMIT 8)
+SELECT command FROM (
+  SELECT 0 AS step, 0 AS i, $$SELECT 'known'$$ AS command
+  UNION ALL SELECT 1, i, format('SELECT %L', '- ' || name) FROM people
+  UNION ALL SELECT 2, i, format($$SELECT '%s ' || count(*) FROM %s$$, i, full_name) FROM people) AS steps
+ORDER BY step, i \gexec
 END
   )
+  for i in "${!names[@]}"; do tell rows "${counts[i]:-?} ${names[i]}"; done
 }
 
 # present [DATABASE_URL]: what is in that database now, or in the one of the app, and where
-# that is. Without an answer it says nothing: a restore may be needed just because of that.
+# that is. Without an answer it does not tell "known": a restore may be needed just because
+# of that. A person waits for this, so it does not take long.
 present() {
   local url=${1-}
   [ -n "$url" ] || { value DATABASE_URL; url=$REPLY; }
   [ -n "$url" ] && has psql && (reach "$url") || return 0
   (reach "$url"; [[ $PGHOST != *:* ]] || PGHOST="[$PGHOST]"; tell host "$PGHOST:$PGPORT")
-  rows "$url"
+  rows "$url" 10 30
 }
 
 # contents <file in backups> tells each table in it with its number of rows, and "counted" if
@@ -1076,7 +1096,7 @@ contents() {
   tool || return 0
   all=$(
     set -o pipefail
-    timeout 120 "$RESTORE" --data-only --file=- < "$base/backups/$1" 2>/dev/null | LC_ALL=C awk '
+    timeout 60 "$RESTORE" --data-only --file=- < "$base/backups/$1" 2>/dev/null | LC_ALL=C awk '
       inside && $0 == "\\." { inside = 0; print n, name; next }
       inside { n++; next }
       /^COPY .* FROM stdin;$/ {

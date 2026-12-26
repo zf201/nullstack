@@ -445,8 +445,6 @@ func (c *counted) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// firstLine takes what the server says as the text of a step, or another text if it says
-// nothing.
 // backupLine also says if old ones of deploys were deleted for this one.
 func backupLine(out string) string {
 	text := firstLine("on the server, in backups/")(out)
@@ -456,6 +454,8 @@ func backupLine(out string) string {
 	return text
 }
 
+// firstLine takes what the server says as the text of a step, or another text if it says
+// nothing.
 func firstLine(otherwise string) func(string) string {
 	return func(out string) string {
 		if lines := deploy.Lines(out); len(lines) > 0 {

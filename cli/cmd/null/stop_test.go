@@ -173,3 +173,9 @@ func TestBackupLine(t *testing.T) {
 		}
 	}
 }
+
+func TestTablesInALine(t *testing.T) {
+	if got := tables([]string{"? customers", "2 users"}); got != "customers (not counted), 2 users" {
+		t.Errorf("tables = %q", got)
+	}
+}
