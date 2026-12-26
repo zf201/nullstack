@@ -19,7 +19,7 @@ null new shop --module github.com/you/shop
 ```
 
 ```text
-✓ Template         nullstack 0.3.0
+✓ Template         nullstack 0.3.1
 ✓ Names            app Shop, Go module github.com/you/shop
 ✓ Database         its own, on port 23592, password in .env
 ✓ Git              first commit 35e28ee

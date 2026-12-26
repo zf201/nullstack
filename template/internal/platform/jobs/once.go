@@ -8,12 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
-)
 
-// keyRetention is how long the key of InsertOnceTx is remembered. More than a year,
-// so that a key for each year works too. It must not be shorter than the time in which
-// a caller may ask with the same key again.
-const keyRetention = 400 * 24 * time.Hour
+	"example.com/app/internal/settings"
+)
 
 // InsertOnceTx saves a job in tx, unless one of its kind was already saved with this
 // key, such as "<user ID>:2026-12-24" for a daily mail. Then it does nothing, also if
@@ -21,7 +18,7 @@ const keyRetention = 400 * 24 * time.Hour
 // a key at the same time, the second waits for the end of the first, and saves its job
 // only if the first is undone.
 //
-// The key is kept for keyRetention and is in the backups, so it holds IDs and days, no
+// The key is kept for settings.JobKeyRetention and is in the backups, so it holds IDs and days, no
 // names or addresses. Whoever saves several jobs in one transaction should go through
 // them in a fixed order, or two such transactions may wait for each other, and
 // Postgres ends one of them with an error.
@@ -50,7 +47,7 @@ type removeKeysWorker struct {
 }
 
 func (w *removeKeysWorker) Work(ctx context.Context, _ *river.Job[removeKeysArgs]) error {
-	_, err := w.pool.Exec(ctx, "DELETE FROM job_keys WHERE created_at < now() - make_interval(secs => $1)", keyRetention.Seconds())
+	_, err := w.pool.Exec(ctx, "DELETE FROM job_keys WHERE created_at < now() - make_interval(secs => $1)", settings.JobKeyRetention.Seconds())
 	return err
 }
 

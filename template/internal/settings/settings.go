@@ -67,6 +67,9 @@ const (
 	// JobRetention is how long finished jobs are kept. By them the app knows which
 	// regular jobs it has run, so it has to be longer than the time between two runs.
 	JobRetention = 8 * 24 * time.Hour
+	// JobKeyRetention is how long jobs.InsertOnceTx remembers a key. More than a year, so
+	// that a key for each year works too.
+	JobKeyRetention = 400 * 24 * time.Hour
 	// JobShutdownTimeout is how long running jobs may take to finish when the app
 	// stops. After it they are interrupted, to run again later.
 	JobShutdownTimeout = 5 * time.Second

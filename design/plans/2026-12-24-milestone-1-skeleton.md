@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go, Huma, pgx, sqlc, goose, River, go-mail, Preact, TypeScript, Vite, Tailwind, preact-iso, TanStack Query, Hey API, Vitest, ESLint.
 
-**Spec:** `docs/superpowers/specs/2026-12-24-nullstack-design.md` (sections 3 to 7, 10, 13; milestone 1 in section 14)
+**Spec:** `design/specs/2026-12-24-nullstack-design.md` (sections 3 to 7, 10, 13; milestone 1 in section 14)
 
 ## Global Constraints
 
