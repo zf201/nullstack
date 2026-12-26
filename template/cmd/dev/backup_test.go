@@ -159,6 +159,39 @@ func TestBackupCommands(t *testing.T) {
 	}
 }
 
+// On a server the tables can be in a schema with the name of the user there, whom the
+// computer of a developer does not have.
+func TestBackupOfAnotherSchema(t *testing.T) {
+	r := newBackupRig(t)
+	testkit.Exec(t, r.server, `ALTER SCHEMA public RENAME TO "an-A"`)
+	testkit.Exec(t, r.server, "CREATE SCHEMA public")
+	name, project := r.backup(t), t.TempDir()
+	code, stdout, stderr := runIn(t, project, "backup", "verify")
+	if code != 0 || !regexp.MustCompile(`(?m)^ *42 +"an-A"\.test_invoices$`).MatchString(stdout) || !regexp.MustCompile(`(?m)^ *0 +"an-A"\.cache_entries$`).MatchString(stdout) {
+		t.Errorf("verify = %d, %q, %q; want the tables and their rows", code, stdout, stderr)
+	}
+	code, stdout, stderr = runIn(t, project, "backup", "restore", name)
+	made := regexp.MustCompile(`is in the new database (\w+)`).FindStringSubmatch(stdout)
+	if code != 0 || made == nil {
+		t.Fatalf("restore = %d, %q, %q", code, stdout, stderr)
+	}
+	u, err := url.Parse(r.database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + made[1]
+	// The app has to find its tables, or it would start with new ones that are empty.
+	if pending, err := db.Pending(t.Context(), u.String()); err != nil || len(pending) > 0 {
+		t.Errorf("pending = %q, %v; want none", pending, err)
+	}
+	if tables, err := backup.Tables(t.Context(), u.String()); err != nil || !slices.Contains(tables, backup.Table{Name: `"an-A".river_job`}) {
+		t.Errorf("tables = %v, %v; want no jobs", tables, err)
+	}
+	if err := db.Drop(t.Context(), r.database, made[1]); err != nil {
+		t.Error(err)
+	}
+}
+
 // databaseOf describes the tables of a database.
 func databaseOf(t *testing.T, url string) string {
 	t.Helper()
@@ -262,6 +295,9 @@ func TestVerifyNoticesWhatIsOdd(t *testing.T) {
 	}
 	if odd := oddTables([]backup.Table{{Name: "goose_db_version", Rows: 3}, {Name: "cache_entries"}}); odd != nil {
 		t.Errorf("oddTables = %v, want none", odd)
+	}
+	if odd := oddTables([]backup.Table{{Name: `"an-A".goose_db_version`}, {Name: `"x.goose_db_version"`, Rows: 3}, {Name: "ana.cache_entries", Rows: 2}}); len(odd) != 2 {
+		t.Errorf("oddTables = %v, want the same in another schema", odd)
 	}
 
 	r := newBackupRig(t)

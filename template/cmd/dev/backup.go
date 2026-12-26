@@ -288,7 +288,7 @@ func compareSize(all []backup.Backup, name string) finding {
 func oddTables(tables []backup.Table) (odd []error) {
 	rows := map[string]int64{}
 	for _, table := range tables {
-		rows[table.Name] = table.Rows
+		rows[table.Name[strings.LastIndex(table.Name, ".")+1:]] += table.Rows // without the schema
 	}
 	if rows["goose_db_version"] == 0 {
 		odd = append(odd, errors.New("it has no migrations, so it is no database of this app"))
@@ -332,6 +332,9 @@ func restoreNew(ctx context.Context, out io.Writer, storage *s3.Client, keys []a
 			err = backup.Restore(ctx, storage, name, keys, command)
 			done()
 		}
+	}
+	if err == nil {
+		err = backup.FindTables(ctx, r.address)
 	}
 	if err != nil {
 		return r, errors.Join(err, db.Drop(context.WithoutCancel(ctx), address, newName))

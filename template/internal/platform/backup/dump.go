@@ -66,7 +66,7 @@ func dumpCommand(ctx context.Context, databaseURL, setting string) (*exec.Cmd, e
 	// The lock is for a migration that runs at this moment.
 	args := []string{"--format=custom", "--no-password", "--lock-wait-timeout=60s"}
 	for _, table := range settings.BackupWithoutRows {
-		args = append(args, `--exclude-table-data="`+table+`"`)
+		args = append(args, `--exclude-table-data=*."`+table+`"`) // in any schema
 	}
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Env = env

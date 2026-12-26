@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/jackc/pgx/v5"
 
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/s3"
@@ -147,6 +148,27 @@ func (f *failingReader) Read(p []byte) (int, error) {
 		f.err = err
 	}
 	return n, err
+}
+
+// FindTables lets who uses the restored database at url find the tables of the app. On the
+// server they can be in a schema with the name of the user there, or in one that the address
+// there names. Postgres does not look into that here, and the app would make new ones.
+func FindTables(ctx context.Context, url string) error {
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	const elsewhere = `SELECT format('ALTER DATABASE %I SET search_path TO %I, public', current_database(), schemaname)
+		FROM pg_tables WHERE tablename = 'goose_db_version' AND to_regclass('goose_db_version') IS NULL ORDER BY schemaname LIMIT 1`
+	var command string
+	if err := pool.QueryRow(ctx, elsewhere).Scan(&command); errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, command)
+	return err
 }
 
 // DropJobs deletes the jobs in the restored database at url: those that were waiting when
