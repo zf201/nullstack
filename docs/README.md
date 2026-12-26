@@ -24,7 +24,7 @@ Inside a project, `AGENTS.md` holds the rules for changing code. Here it is [tem
 
 ## Work on nullstack itself
 
-This repository has two parts. `template/` is a complete project, and `null new` copies it. `cli/` is the `null` command.
+This repository has two parts. `template/` is a complete project, and `null new` copies it. `cli/` is the `null` command. `design/` holds the first design and its plan: they say why things began as they did, and the code has moved on since.
 
 Get a copy, and install `null` from it:
 
