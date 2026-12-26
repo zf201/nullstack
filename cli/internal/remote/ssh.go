@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -58,6 +59,8 @@ var knowsHostsCommand = sync.OnceValue(func() bool {
 // harm, so writing then fails, which ends ssh.
 type Limited struct {
 	text strings.Builder
+	most int    // another limit; 0 is 1 MB
+	stop func() // called at the limit: ssh goes on if only its standard error is closed
 	over bool
 }
 
@@ -65,8 +68,11 @@ type Limited struct {
 var ErrTooMuch = errors.New("the server sends far more than null has asked for, so null has stopped listening")
 
 func (l *Limited) Write(p []byte) (int, error) {
-	if l.text.Len()+len(p) > 1<<20 {
+	if l.text.Len()+len(p) > cmp.Or(l.most, 1<<20) {
 		l.over = true
+		if l.stop != nil {
+			l.stop()
+		}
 		return 0, ErrTooMuch
 	}
 	return l.text.Write(p)
@@ -228,8 +234,11 @@ func (c *Connection) Run(ctx context.Context, stdin io.Reader, stdout io.Writer,
 // Ask is Run for a command that says something also if it succeeds: said is its standard
 // error, printable. out is as the server sent it.
 func (c *Connection) Ask(ctx context.Context, stdin io.Reader, command string) (out, said string, err error) {
-	var stdout strings.Builder
+	stdout := Limited{most: 32 << 20} // 5000 lines of a log can be long
 	said, err = c.run(ctx, stdin, &stdout, command)
+	if stdout.Over() {
+		err = ErrTooMuch
+	}
 	return stdout.String(), said, err
 }
 
@@ -241,8 +250,10 @@ func (c *Connection) run(ctx context.Context, stdin io.Reader, stdout io.Writer,
 		args = append(args, "-S", "none")
 	}
 	args = append(append(append(args, c.options...), c.dest...), command)
-	cmd := exec.CommandContext(ctx, "ssh", args...)
-	var stderr Limited
+	limited, stop := context.WithCancel(ctx)
+	defer stop()
+	cmd := exec.CommandContext(limited, "ssh", args...)
+	stderr := Limited{stop: stop}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
 	cmd.WaitDelay = 5 * time.Second
 	err = cmd.Run()
@@ -296,13 +307,19 @@ func (e *Lost) Error() string {
 func (c *Connection) Unlimited(ctx context.Context) (bool, error) {
 	const said = "null-got-past-the-script"
 	args := []string{"-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-S", "none", "-o", "ControlMaster=no", "-o", "SendEnv=BASH_ENV SHLVL"}
-	cmd := exec.CommandContext(ctx, "ssh", append(append(append(args, c.options...), c.dest...), "status")...)
+	limited, stop := context.WithCancel(ctx)
+	defer stop()
+	cmd := exec.CommandContext(limited, "ssh", append(append(append(args, c.options...), c.dest...), "status")...)
 	cmd.Env = append(os.Environ(), "BASH_ENV=$(echo "+said+" >&2)", "SHLVL=5")
-	var out Limited
+	cmd.WaitDelay = 5 * time.Second
+	out := Limited{stop: stop}
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		return false, ctx.Err()
+	}
+	if out.Over() {
+		return false, ErrTooMuch
 	}
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 255 {
 		return false, &Lost{Said: strings.TrimSpace(Printable(out.String()))}
@@ -317,13 +334,18 @@ func (c *Connection) Unlimited(ctx context.Context) (bool, error) {
 func Accepted(ctx context.Context, t Target, keys Keys) (accepted map[server.Mode]bool, status string, err error) {
 	c := WithKey(t, keys, server.Read)
 	args := []string{"-o", "LogLevel=DEBUG1", "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-S", "none", "-o", "ControlMaster=no", "-i", keys.File(server.Deploy)}
-	cmd := exec.CommandContext(ctx, "ssh", append(append(append(args, c.options...), c.dest...), "status")...)
-	var out, log Limited
+	limited, stop := context.WithCancel(ctx)
+	defer stop()
+	cmd := exec.CommandContext(limited, "ssh", append(append(append(args, c.options...), c.dest...), "status")...)
+	out, log := Limited{stop: stop}, Limited{stop: stop}
 	cmd.Stdout, cmd.Stderr = &out, &log
 	cmd.WaitDelay = 5 * time.Second
 	err = cmd.Run()
 	if ctx.Err() != nil {
 		return nil, "", ctx.Err()
+	}
+	if out.Over() || log.Over() {
+		return nil, "", ErrTooMuch
 	}
 	accepted = map[server.Mode]bool{}
 	var offered server.Mode
