@@ -8,10 +8,10 @@ import "time"
 type Kind int
 
 const (
-	KindNotFound Kind = iota + 1
-	KindConflict
-	KindInvalid
-	KindTooMany
+	KindNotFound Kind = iota + 1 // httpx answers with 404
+	KindConflict                 // 409
+	KindInvalid                  // 422
+	KindTooMany                  // 429
 )
 
 // Error is safe to show to the caller, all of it.

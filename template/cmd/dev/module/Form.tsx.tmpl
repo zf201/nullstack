@@ -46,6 +46,8 @@ type Values = Omit<[[.Type]]Edit, [[.ConvertedNames]]> & {
 [[- end]]
 };
 [[end]]
+// What the form holds. The version is the one that the reader has seen: with it, the
+// API refuses an edit of what somebody else has changed since. A new [[.One]] has none.
 const blank: [[.Values]] = { [[with .Parent]][[.JSON]]: null, [[end]][[range .Fields]][[.JSON]]: [[.Blank]], [[end]]version: 0 };
 const editOf = ({ [[with .Parent]][[.JSON]], [[.NameJSON]], [[end]][[range .Fields]][[.JSON]], [[end]]version }: [[.Type]]): [[.Values]] => ([[if not .Converts]]{ [[range .Fields]][[.JSON]], [[end]]version }[[else]]{
 [[- with .Parent]]

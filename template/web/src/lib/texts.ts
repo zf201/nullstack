@@ -4,6 +4,7 @@
 /** Decides how dates and numbers are written. */
 export const locale = "en-GB";
 
+/** By where they are shown. A text with something in it is a function, because the order of the words differs between languages. */
 export const texts = {
   account: {
     title: "Profile",

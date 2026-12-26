@@ -168,6 +168,26 @@ func TestShownInTheList(t *testing.T) {
 	}
 }
 
+// On a phone the line below the name says what somebody chooses a record by.
+func TestShownOnAPhone(t *testing.T) {
+	for fields, want := range map[string]string{
+		"name:string":                                                           "it.machineName",
+		"name:string email:email notes:text":                                    "it.machineName, it.email",
+		"name:string state:on|off due:date? paid:bool":                          "<StateBadge state={it.state} />, it.due !== null && <Time value={it.due} />, it.paid && \"Paid\"",
+		"name:string total:money discount:money due:date":                       "<Time value={it.due} />, formatMoney(it.total), it.machineName", // a day that has no column
+		"name:string total:money? issuedOn:date dueOn:date state:on|off b:bool": "<StateBadge state={it.state} />, <Time value={it.issuedOn} />, it.total !== null && formatMoney(it.total)",
+	} {
+		m, err := newModule("sprockets", "", fields, &parent{JSON: "machineId", NameJSON: "machineName"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Var = "it"
+		if got := strings.Join(m.Secondary(), ", "); got != want {
+			t.Errorf("%s shows %s, want %s", fields, got, want)
+		}
+	}
+}
+
 // machines is a module as somebody has changed it: the app gives the number.
 func machines(t *testing.T, root, get string) {
 	t.Helper()

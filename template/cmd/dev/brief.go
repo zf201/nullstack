@@ -10,6 +10,9 @@ import (
 	"strings"
 )
 
+// A check that fails can print thousands of lines. A person scrolls past the cause, and
+// an agent has to read them all, so this file finds the lines that help.
+
 const (
 	briefLines  = 60  // of the output of one program that failed
 	briefEnd    = 10  // of them for its last lines, where many programs say why
@@ -84,6 +87,8 @@ func keepOutput(root, name, text string) (path string, err error) {
 	return path, os.Rename(file.Name(), path)
 }
 
+// withoutForeignFrames leaves out the parts of a stack in code of others. The mistake is
+// hardly ever there.
 func withoutForeignFrames(lines []string) (kept []string) {
 	root, _ := os.Getwd()
 	for i := 0; i < len(lines); i++ {

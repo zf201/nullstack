@@ -1,9 +1,14 @@
 package [[.Package]]_test
 
 import (
+[[- if .Counts "fmt"]]
+	"fmt"
+[[- end]]
 	"testing"
-[[- if .Parent]]
-
+[[- if .Counts "time"]]
+	"time"
+[[- end]]
+[[if .Parent]]
 	"github.com/google/uuid"
 [[- end]]
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,6 +28,9 @@ type rig struct {
 [[- end]]
 [[- if .OfUser]]
 	user *httpx.User // to whom all [[.Plural]] of the rig belong
+[[- end]]
+[[- if .Counted]]
+	count int // of the calls of input and edit
 [[- end]]
 }
 
@@ -48,26 +56,33 @@ func (r *rig) api(t *testing.T) *testkit.APIClient {
 	return testkit.API(t, func(a *httpx.API) { [[.Package]].RegisterHTTP(a, r.Service) })[[if .OfUser]].As(r.user)[[end]]
 }
 
-// input returns [[a .One]] that can be created.
+// input returns [[a .One]] that can be created.[[if .Counted]] No two calls return the same values, as
+// far as there are enough, so that a field may be UNIQUE.[[end]]
 func (r *rig) input([[.LabelLocal]] string) [[.Package]].New[[.Type]] {
+[[- if .Counted]]
+	r.count++
+[[- end]]
 	return [[.Package]].New[[.Type]]{
 [[- with .Parent]]
 		[[.Go]]: r.[[.JSONGo]],
 [[- end]]
 [[- range .Fields]]
-		[[.Go]]: [[if eq .JSON $.Label.JSON]][[$.LabelLocal]][[else]][[.One]][[end]],
+		[[.Go]]: [[if eq .JSON $.Label.JSON]][[$.LabelLocal]][[else]][[.Input]][[end]],
 [[- end]]
 	}
 }
 
 // edit returns a change of everything in a new [[.One]].
 func (r *rig) edit([[.LabelLocal]] string) [[.Package]].[[.Type]]Edit {
+[[- if .Counted]]
+	r.count++
+[[- end]]
 	return [[.Package]].[[.Type]]Edit{
 [[- with .Parent]]
 		[[.Go]]: r.[[.JSONGo]],
 [[- end]]
 [[- range .Fields]]
-		[[.Go]]: [[if eq .JSON $.Label.JSON]][[$.LabelLocal]][[else]][[.Other]][[end]],
+		[[.Go]]: [[if eq .JSON $.Label.JSON]][[$.LabelLocal]][[else]][[.Edited]][[end]],
 [[- end]]
 		Version: 1,
 	}

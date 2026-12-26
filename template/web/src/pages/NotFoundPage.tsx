@@ -3,6 +3,7 @@ import { texts } from "../lib/texts";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 
+/** For an address without a Route. A record that does not exist is for DetailPage. */
 export function NotFoundPage() {
   return (
     <div class="grid gap-4">

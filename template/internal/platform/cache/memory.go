@@ -19,18 +19,24 @@ type memoryStore struct {
 	bytes   int
 }
 
+// memoryEntry has its key too, so that remove can find it in the map from its place in
+// the list.
 type memoryEntry struct {
 	key     string
 	value   []byte
 	expires time.Time
 }
 
+// size counts the texts alone. What Go needs for the entry itself comes on top, so the
+// process uses somewhat more than settings.CacheMemoryBytes.
 func (e *memoryEntry) size() int { return len(e.key) + len(e.value) }
 
 func newMemory() *memoryStore {
 	return &memoryStore{entries: map[string]*list.Element{}, used: list.New()}
 }
 
+// Get and Set copy the value, so that nobody changes what is stored by changing what
+// they passed or got.
 func (m *memoryStore) Get(_ context.Context, key string) ([]byte, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -47,6 +53,8 @@ func (m *memoryStore) Get(_ context.Context, key string) ([]byte, bool, error) {
 	return bytes.Clone(entry.value), true, nil
 }
 
+// Set makes room by dropping the entries that were not used for longest. A value that is
+// larger than the whole store is not kept, which is no error: a cache may forget.
 func (m *memoryStore) Set(_ context.Context, key string, value []byte, ttl time.Duration) error {
 	if ttl <= 0 {
 		return errTTL

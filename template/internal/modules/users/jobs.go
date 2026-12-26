@@ -37,6 +37,8 @@ func (j codeJob) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{Priority: 1}
 }
 
+// removeExpiredJob removes sessions, requests and limits that are over. They have no
+// effect by then, and only take up room.
 type removeExpiredJob struct{}
 
 func (removeExpiredJob) Kind() string { return "users.remove_expired" }
@@ -48,6 +50,7 @@ func RegisterJobs(j *jobs.Client, s *Service, sender mail.Sender, baseURL string
 	jobs.Every(j, settings.SignInCleanInterval, &removeExpiredWorker{service: s})
 }
 
+// planWorker does the planJobs, each for all requests that wait. See planMails.
 type planWorker struct {
 	river.WorkerDefaults[planJob]
 	service *Service
@@ -62,6 +65,7 @@ func (w *planWorker) Work(ctx context.Context, _ *river.Job[planJob]) error {
 	return err
 }
 
+// codeWorker does the codeJobs. If a mail fails, the job is tried again with a new code.
 type codeWorker struct {
 	river.WorkerDefaults[codeJob]
 	service *Service

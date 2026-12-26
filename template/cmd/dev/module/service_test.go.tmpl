@@ -24,7 +24,8 @@ import (
 
 func TestCreate(t *testing.T) {
 	r := newRig(t)
-	created, err := r.Create(t.Context(), [[$userID]]r.input(" One "))
+	in := r.input(" One ")
+	created, err := r.Create(t.Context(), [[$userID]]in)
 	want := [[.Package]].[[.Type]]{
 		ID: created.ID,
 [[- with .Parent]]
@@ -32,7 +33,7 @@ func TestCreate(t *testing.T) {
 		[[.NameGo]]: "[[.Sample]]",
 [[- end]]
 [[- range .Fields]]
-		[[.Go]]: [[if eq .JSON $.Label.JSON]]"One"[[else]][[.One]][[end]],
+		[[.Go]]: [[if eq .JSON $.Label.JSON]]"One"[[else]]in.[[.Go]][[end]],
 [[- end]]
 		Version: 1,
 		CreatedAt: created.CreatedAt,
@@ -63,7 +64,7 @@ func TestInputIsChecked(t *testing.T) {
 		change(&in)
 		_, err := r.Create(t.Context(), [[$userID]]in)
 		testkit.WantError(t, err, apperr.KindInvalid, "invalid", field)
-		_, err = r.Update(t.Context(), [[$userID]]r.create(t, "One").ID, [[.Package]].[[.Type]]Edit{[[range .Gos]][[.]]: in.[[.]], [[end]]Version: 1})
+		_, err = r.Update(t.Context(), [[$userID]]r.create(t, "One, "+field).ID, [[.Package]].[[.Type]]Edit{[[range .Gos]][[.]]: in.[[.]], [[end]]Version: 1})
 		testkit.WantError(t, err, apperr.KindInvalid, "invalid", field)
 	}
 [[- if .Longest]]
@@ -105,7 +106,7 @@ func TestUnknown[[.Type]](t *testing.T) {
 
 func TestUpdate(t *testing.T) {
 	r := newRig(t)
-	before := r.create(t, "One")
+	before, edit := r.create(t, "One"), r.edit("Two")
 	want := [[.Package]].[[.Type]]{
 		ID: before.ID,
 [[- with .Parent]]
@@ -113,12 +114,12 @@ func TestUpdate(t *testing.T) {
 		[[.NameGo]]: "[[.Sample]]",
 [[- end]]
 [[- range .Fields]]
-		[[.Go]]: [[if eq .JSON $.Label.JSON]]"Two"[[else]][[.Other]][[end]],
+		[[.Go]]: edit.[[.Go]],
 [[- end]]
 		Version: 2,
 		CreatedAt: before.CreatedAt,
 	}
-	if got, err := r.Update(t.Context(), [[$userID]]before.ID, r.edit("Two")); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := r.Update(t.Context(), [[$userID]]before.ID, edit); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("Update = %+v, %v; want %+v", got, err, want)
 	}
 
@@ -131,7 +132,6 @@ func TestUpdate(t *testing.T) {
 [[- if .Emptied]]
 
 	// What may be empty can be emptied again.
-	edit := r.edit("Two")
 	edit.Version = 2
 [[- range .Emptied]]
 	edit.[[.Go]], want.[[.Go]] = [[.Empty]], [[.Empty]]
@@ -231,7 +231,7 @@ func TestList(t *testing.T) {
 		"[[.Wanted]]": func(in *[[$.Package]].New[[$.Type]]) { in.[[.Go]] = "[[.Wanted]]" },
 [[- end]]
 	} {
-		in := r.input("Three")
+		in := r.input(uuid.NewString()) // found by nothing but the change
 		change(&in)
 		if _, err := r.Create(t.Context(), [[$userID]]in); err != nil {
 			t.Fatal(err)

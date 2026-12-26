@@ -19,6 +19,7 @@ const (
 // oldestCompose is the first version with "up --wait", which null db up uses.
 const oldestCompose = "2.1.1"
 
+// nodeNeeded returns the range of web/package.json, in the words of npm.
 func nodeNeeded(project fs.FS) string {
 	content, _ := fs.ReadFile(project, "web/package.json")
 	var manifest struct{ Engines struct{ Node string } }

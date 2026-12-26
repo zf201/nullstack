@@ -20,6 +20,7 @@ import (
 // golangciLint runs the linter of tools/go.mod on the Go code.
 const golangciLint = "go tool -modfile=tools/go.mod golangci-lint run"
 
+// firstTime is what people read while they wait for the linter or the generators.
 const firstTime = "the first time builds the tools, which takes minutes"
 
 // checkSteps are the checks of the code. A new one is one more line. Those with
@@ -49,6 +50,8 @@ func stepsFor(c changes) []Step {
 	})
 }
 
+// check runs every step, also after one has failed, so that one run shows all there is
+// to repair.
 func check(ctx context.Context, t *tool, args []string) error {
 	affected, scope := everything, ""
 	if slices.Contains(args, "--fast") {
@@ -107,6 +110,8 @@ func nodeModules() error {
 	return nil
 }
 
+// testDatabase only looks whether the server answers. Each test makes a database of its
+// own there.
 func testDatabase(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -133,6 +138,7 @@ func webBuild(ctx context.Context, _ io.Writer) error {
 	return err
 }
 
+// gofmt only reports, because a check changes no file.
 func gofmt(_ context.Context, w io.Writer) error {
 	broken := 0
 	fix := "gofmt -w" // not go fmt, which skips testdata

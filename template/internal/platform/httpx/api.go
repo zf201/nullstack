@@ -16,6 +16,7 @@ import (
 	"example.com/app/internal/settings"
 )
 
+// prefix starts the path of every operation. What does not have it is for the web app.
 const prefix = "/api/"
 
 // API is the app's JSON API. Operations are added with Register.

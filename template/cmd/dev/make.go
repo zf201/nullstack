@@ -23,6 +23,7 @@ CREATE TABLE <table> (
 
 var migrationName = regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)*$`)
 
+// makeMigration does not run null gen, because the file is not finished yet.
 func makeMigration(_ context.Context, t *tool, args []string) error {
 	name := strings.NewReplacer(" ", "_", "-", "_").Replace(strings.ToLower(strings.Join(args, "")))
 	if !migrationName.MatchString(name) {

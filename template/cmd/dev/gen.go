@@ -155,6 +155,8 @@ func (d difference) String() string {
 	return d.file + " is out of date"
 }
 
+// compare looks at the files that were generated now, and at those in the project that
+// nothing generates any more, such as the code of a module that is gone.
 func compare(project, fresh string, kind generator) (differences []difference, err error) {
 	wanted, err := kind.files(fresh)
 	if err != nil {
@@ -272,6 +274,8 @@ func markedFiles(root, dir, extension, mark string) (files []string, err error) 
 	return files, err
 }
 
+// makeOpenAPI asks the app, which has no document until it runs. So the app has to build
+// first.
 func makeOpenAPI(ctx context.Context, fresh string) error {
 	document, err := output(ctx, "", "go", "run", "./cmd/app", "openapi")
 	if err != nil {
@@ -280,6 +284,7 @@ func makeOpenAPI(ctx context.Context, fresh string) error {
 	return writeFile(filepath.Join(fresh, "api", "openapi.json"), document)
 }
 
+// makeWebClient reads the document that was just generated, not the one in the project.
 func makeWebClient(ctx context.Context, fresh string) error {
 	client := filepath.Join(fresh, "web", "src", "api")
 	out, err := output(ctx, "web", "node_modules/.bin/openapi-ts",

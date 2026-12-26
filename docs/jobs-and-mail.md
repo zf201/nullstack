@@ -48,6 +48,8 @@ Two rules:
 - **Save IDs only.** The job's data stays in the database and its backups. Read the rest when the job runs, and expect that it may be gone.
 - **A job can run twice**, for example when the app stops at the wrong moment. A second run must do no harm.
 
+If the same job must not be saved twice, such as a mail for each user and day, use `InsertOnceTx` [with a key](#a-mail-for-each-user).
+
 ## When a job fails
 
 Return an error, and the job runs again: after 1 second, then 16, then 81, and so on, up to 25 attempts in about three weeks. Each failure is in the [log](logs.md) as `job failed`.
@@ -87,7 +89,7 @@ if planned.Day() != 1 { // or Weekday() != time.Monday
 }
 ```
 
-Do not use today's date for this: a job that is made up for, or repeated after midnight, runs later than the day it was planned for. If you save what was already sent, save the planned day with it.
+Do not use today's date for this: a job that is made up for, or repeated after midnight, runs later than the day it was planned for. In the key of `InsertOnceTx`, use the planned day too.
 
 Only the last missed time is made up for. So if no app runs from that time on the 1st until the same time on the 2nd, nothing is sent that month. If you run the job by hand, the planned day is today.
 
@@ -95,31 +97,97 @@ For what depends on now, such as what is overdue, use `day.Today()` in `internal
 
 ### A mail for each user
 
-A daily mail such as "your tasks for today" takes two jobs, so that one address that fails does not hold up the others:
+A daily mail such as "your tasks for today" takes two jobs, so that one address that fails does not hold up the others: a daily one that saves a job for each user, and one that sends a mail to one user. Say there is a module `tasks`, made with `--owner user` and the fields `title:string due_on:date? done:bool`.
 
-1. The daily job finds the users who get a mail, and saves a job with the `UserID` and the day for each, with `InsertTx`. Its query is for all users, so it says so: `-- All users: everybody with a task due on this day gets a mail.`
-2. The other job gets the user with `Get` of the module `users`, reads what is due, and sends the mail to `user.Email`. If the user is not found, the account was deleted: return `nil`. Never save the address in the job; a test refuses text there.
+The daily job can run twice on one day: when it is new, or made up for in the morning, and again at its hour. So that nobody gets two mails, it saves the other job with `InsertOnceTx` and a key, here the user and the day. For each kind of job, a key works once, also after the job is done and gone from the queue.
 
-The daily job can run twice on one day: when it is new, or made up for in the morning, and again at its hour. So that nobody gets two mails, note what was planned, in the transaction that saves the jobs:
-
-```sql
-CREATE TABLE task_reminders (
-    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
-    day     date NOT NULL,
-    PRIMARY KEY (user_id, day)
-);
-```
+In `queries.sql`:
 
 ```sql
--- name: PlanReminders :many
--- All users: everybody with a task due on this day gets a mail.
-INSERT INTO task_reminders (user_id, day)
-SELECT DISTINCT user_id, @day::date FROM tasks WHERE due_on = @day AND NOT done
-ON CONFLICT DO NOTHING
-RETURNING user_id;
+-- name: ListUsersWithTasksDue :many
+-- All users: everybody with an open task due on this day gets a mail.
+SELECT DISTINCT user_id FROM tasks WHERE due_on = @day AND NOT done ORDER BY user_id;
+
+-- name: ListTasksDue :many
+SELECT title FROM tasks WHERE user_id = @user_id AND due_on = @day AND NOT done ORDER BY title;
 ```
 
-It returns only the users who have no mail planned for this day yet.
+In `jobs.go`:
+
+```go
+type dueJob struct{}
+
+func (dueJob) Kind() string { return "tasks.due" }
+
+type dueMailJob struct {
+	UserID uuid.UUID `json:"userId"`
+	Day    time.Time `json:"day"`
+}
+
+func (dueMailJob) Kind() string { return "tasks.due_mail" }
+
+// RegisterJobs adds the module's workers. userService knows the addresses.
+func RegisterJobs(j *jobs.Client, s *Service, userService *users.Service, sender mail.Sender) {
+	jobs.Daily(j, "07:00", &dueWorker{service: s, jobs: j})
+	jobs.Add(j, &dueMailWorker{service: s, users: userService, sender: sender})
+}
+
+type dueWorker struct {
+	river.WorkerDefaults[dueJob]
+	service *Service
+	jobs    *jobs.Client
+}
+
+func (w *dueWorker) Work(ctx context.Context, _ *river.Job[dueJob]) error {
+	today := day.Today()
+	return platformdb.InTx(ctx, w.service.pool, func(tx pgx.Tx) error {
+		userIDs, err := db.New(tx).ListUsersWithTasksDue(ctx, &today)
+		if err != nil {
+			return err
+		}
+		for _, userID := range userIDs {
+			key := userID.String() + ":" + today.Format(time.DateOnly)
+			if err := w.jobs.InsertOnceTx(ctx, tx, key, dueMailJob{UserID: userID, Day: today}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+type dueMailWorker struct {
+	river.WorkerDefaults[dueMailJob]
+	service *Service
+	users   *users.Service
+	sender  mail.Sender
+}
+
+func (w *dueMailWorker) Work(ctx context.Context, job *river.Job[dueMailJob]) error {
+	user, err := w.users.Get(ctx, job.Args.UserID)
+	if e, ok := errors.AsType[*apperr.Error](err); ok && e.Kind == apperr.KindNotFound {
+		return nil // the account was deleted in the meantime
+	}
+	if err != nil {
+		return err
+	}
+	titles, err := db.New(w.service.pool).ListTasksDue(ctx, db.ListTasksDueParams{UserID: user.ID, Day: &job.Args.Day})
+	if err != nil || len(titles) == 0 { // none if all were done in the meantime
+		return err
+	}
+	return w.sender.Send(ctx, mail.Message{To: user.Email, Subject: "Your tasks for today", Text: strings.Join(titles, "\n")})
+}
+```
+
+`db` is the package generated for tasks, and `platformdb` is `internal/platform/db`. In `addModules`, add:
+
+```go
+tasks.RegisterJobs(p.jobs, taskService, userService, p.sender)
+```
+
+- **What a key is.** It holds IDs and days, no address: it stays in the table `job_keys` and in the backups for 400 days. After that it works again, so put the day, the month or the year in it.
+- **To send one again** while you develop, delete its key: `echo "DELETE FROM job_keys WHERE kind = 'tasks.due_mail'" | null db shell`.
+- **It is about saving.** The one job that was saved may still [run twice](#add-a-job), and then sends a second mail. That is rare, and better than none.
+- **Test it** with `testkit.RunJob(t, client, "tasks.due")` twice: `testkit.WaitingJobs(t, pool, "tasks.due_mail")` must have one job for each user.
 
 ## Run a job now
 

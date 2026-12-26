@@ -11,6 +11,8 @@ import (
 // have these sent to anybody, and would use them to send texts of their own. The code
 // is not in the subject, because mail servers log subjects.
 
+// codeMail has the code in two halves, alone on a line, where CodeInput of the web app
+// finds it when somebody pastes the whole mail.
 func codeMail(m waitingMail) mail.Message {
 	return mail.Message{
 		To:      m.email,
@@ -26,6 +28,8 @@ If you did not ask for it, you can ignore this mail. Do not give the code to any
 	}
 }
 
+// noAccountMail tells the owner of an address what the page must not say: that it has no
+// account.
 func noAccountMail(email, baseURL string) mail.Message {
 	return mail.Message{
 		To:      email,

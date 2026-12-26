@@ -20,6 +20,7 @@ import { Notice } from "../ui/Notice";
 import { dismissErrors, Toaster } from "../ui/Toast";
 import { GoTo } from "./GoTo";
 
+/** A line of src/nav.ts. It is marked as the current one also on the pages below its address. */
 export type NavItem = {
   href: string;
   label: string;
@@ -266,6 +267,7 @@ const themes = [
   { value: "system", label: texts.shell.themes.system, icon: "monitor" },
 ] as const;
 
+/** full is the line at the end of the sidebar, and avatar only the initials, where there is no room. */
 type AccountMenuProps = Account & { look: "full" | "avatar"; side: "top" | "bottom"; onFollow?: (() => void) | undefined };
 
 function AccountMenu({ user: { name, email }, onSignOut, onFollow, look, side }: AccountMenuProps) {

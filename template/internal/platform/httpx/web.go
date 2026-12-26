@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+// notBuilt is for whoever runs the app from a fresh clone. Under null dev the pages come
+// from Vite, on another port.
 const notBuilt = `The web app is not built. In the folder web/ run:
 
   npm ci

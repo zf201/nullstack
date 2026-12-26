@@ -38,10 +38,8 @@ internal/modules/<name>/ one business area each; users is how people sign in
   service.go               its rules
   http.go                  its API operations
   jobs.go                  its background work
-  queries.sql              its SQL
-  internal/db/             generated from queries.sql
-api/openapi.json         generated from the operations
-web/src/api/             generated from openapi.json
+  queries.sql              its SQL, from which internal/db/ is generated
+api/openapi.json         generated from the operations, and web/src/api/ from it
 web/src/pages/           one per address, listed in App.tsx and nav.ts
 web/src/features/<name>/ the parts of the pages
 web/src/layouts/         whole pages and dialogs: ListPage, DetailPage, FormDialog
@@ -68,6 +66,8 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
 ## Recipes
 
 - **Update:** PUT with the `version` that the user saw and every field, all required.
+- **Change one field**, such as "mark as done": `PUT /api/tasks/{id}/done` with `done` and
+  `version`. As `Update`, but its SQL sets only `done`, and `version = version + 1`.
 - **Delete:** `httpx.ByID` in, `httpx.NoContent` out, `db.UsedBy` if rows refer to it.
 - **A choice:** a string type with constants, `enum:"a,b"` in each tag, a `CHECK` in the
   table. A new value needs all three, with a migration that replaces the `CHECK`.
@@ -108,9 +108,9 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
 - Do not write these again: `text.Line`, `text.Lines` and `text.Email` for what
   people type; `db.OrNotFound`, `db.IsDuplicate`, `db.EscapeLike` for a search,
   `db.After` and `db.Page` for pages, all in `internal/platform`.
-- Save data and its job in one transaction, with `db.InTx` and `InsertTx`. A job
-  holds IDs only, because it stays in the database and its backups. It may run
-  twice, which must do no harm, and its data may be gone by then.
+- Save data and its job in one transaction, with `db.InTx` and `InsertTx`, or `InsertOnceTx`
+  with a key, such as user and day, to save it only once. A job holds only IDs, because it
+  stays in the backups. It may run twice, without harm, and its data may be gone by then.
 
 ## Database
 

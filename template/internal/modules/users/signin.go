@@ -50,6 +50,8 @@ func (s *Service) SignIn(ctx context.Context, address string, from Origin) (toke
 	return s.askForCode(ctx, email, nil, from)
 }
 
+// askForCode saves the request, and a job that decides about its mail. The name is nil
+// when somebody signs in, and has an account already.
 func (s *Service) askForCode(ctx context.Context, email string, name *string, from Origin) (token string, err error) {
 	if err := s.countMail(ctx, email, from); err != nil {
 		return "", err
@@ -117,6 +119,7 @@ func (s *Service) planMails(ctx context.Context) (isUsedUp bool, err error) {
 	return isUsedUp, err
 }
 
+// waitingMail is what codeWorker needs to write a mail.
 type waitingMail struct {
 	email string
 	code  string        // empty if the address has no account to sign in to
@@ -154,6 +157,8 @@ func (s *Service) hashCode(requestID uuid.UUID, code string) []byte {
 	return s.keyed("code", requestID.String()+code)
 }
 
+// errCodeOver is for a code that was used, is too old, was tried too often or never
+// existed. The caller does not learn which. The web app knows it by its code.
 var errCodeOver = apperr.Conflict("code_expired", "this code no longer works; ask for a new one")
 
 // EnterCode signs in whoever has the code of the request to which the token belongs. It
@@ -212,6 +217,7 @@ func account(ctx context.Context, q *db.Queries, request db.SignInRequest) (db.U
 	return q.GetUserByEmail(ctx, request.Email)
 }
 
+// wrongCode is an error of the field, and says how many tries are left.
 func wrongCode(left int32) error {
 	tries := "tries"
 	if left == 1 {

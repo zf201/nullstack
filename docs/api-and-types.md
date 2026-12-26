@@ -126,6 +126,112 @@ This takes a column, a field, and a condition in `UpdateCustomer`. Leave them ou
 
 `DELETE /api/customers/{id}` answers 204, without content. It does not look at the version, so it also deletes a customer that somebody has just changed. If data of another module still belongs to the customer, the answer is 409 with the code `customer_in_use`, and the message names the table that is in the way.
 
+## Change one field
+
+A button such as "Mark as done" changes one field, without a form. Sending the whole record with `PUT /api/tasks/{id}` would work, but then every button has to know every field. Give it an operation of its own, whose address ends with the field. Say there is a module `tasks`, made by `null make module` with `--owner user`, a `title` and the field `done:bool`.
+
+In `queries.sql`, change only this field. The version grows, so that somebody who has the task open in a form does not undo it:
+
+```sql
+-- name: SetTaskDone :one
+-- No row means that there is no such task, or no longer with this version.
+UPDATE tasks SET done = @done, version = version + 1
+WHERE id = @id AND user_id = @user_id AND version = @version
+RETURNING *;
+```
+
+In `tasks.go`, the input says what the field should be, not "change it": a request that is sent twice then does no harm.
+
+```go
+// TaskDone is the input of the button "Mark as done".
+type TaskDone struct {
+	Done    bool  `json:"done"`
+	Version int32 `json:"version"`
+}
+```
+
+In `service.go`. This is also the place for its rules, such as who may do it, or what else has to be done first:
+
+```go
+// SetDone marks a task as done, or as open again, unless it has changed since the user
+// saw it.
+func (s *Service) SetDone(ctx context.Context, userID, id uuid.UUID, change TaskDone) (Task, error) {
+	row, err := db.New(s.pool).SetTaskDone(ctx, db.SetTaskDoneParams{ID: id, UserID: userID, Version: change.Version, Done: change.Done})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := s.Get(ctx, userID, id); err != nil {
+			return Task{}, err
+		}
+		return Task{}, apperr.Conflict("task_changed", "somebody else has changed this task; load it again")
+	}
+	return fromRow(row), err
+}
+```
+
+If your module belongs to another one, end it as `Update` does, with `s.fromRow(ctx, …)`.
+
+In `http.go`:
+
+```go
+type setDoneInput struct {
+	httpx.ByID
+	Body TaskDone
+}
+```
+
+```go
+httpx.Register(a, httpx.SignedIn(), huma.Operation{
+	OperationID: "set-task-done",
+	Method:      http.MethodPut,
+	Path:        "/api/tasks/{id}/done",
+	Summary:     "Mark a task as done or open",
+}, func(ctx context.Context, in *setDoneInput) (*taskOutput, error) {
+	task, err := s.SetDone(ctx, httpx.CurrentUser(ctx).ID, in.ID, in.Body)
+	return &taskOutput{task}, err
+})
+```
+
+After `null gen`, the page and the list share a hook, `web/src/features/tasks/useSetTaskDone.ts`:
+
+```ts
+/** Marks a task as done, or as open again. For the page of the task and for the lists. */
+export function useSetTaskDone() {
+  const queryClient = useQueryClient();
+  const { mutate, isPending } = useMutation({
+    ...setTaskDoneMutation(),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(getTaskQueryKey({ path: { id: saved.id } }), saved);
+      saveRow(queryClient, listTasksInfiniteQueryKey(), saved);
+      toast(saved.done ? `${saved.title} is done` : `${saved.title} is open again`);
+    },
+    onError: (error, { path }) => {
+      toast(messageFor(error), { tone: "error" });
+      // Shows what somebody else has changed, so that the next click has the right version.
+      void queryClient.invalidateQueries({ queryKey: getTaskQueryKey({ path }) });
+      void queryClient.invalidateQueries({ queryKey: listTasksInfiniteQueryKey() });
+    },
+  });
+  return { setDone: ({ id, version }: Task, done: boolean) => mutate({ path: { id }, body: { done, version } }), isSaving: isPending };
+}
+```
+
+In `TaskDetails.tsx`, among the `actions`, with `const { setDone, isSaving } = useSetTaskDone()` above:
+
+```tsx
+<Button icon="check" busy={isSaving} onClick={() => setDone(task, !task.done)}>
+  {task.done ? "Open again" : "Mark as done"}
+</Button>
+```
+
+And in `TaskList.tsx`, among the `rowActions`:
+
+```tsx
+{ label: task.done ? "Open again" : "Mark as done", icon: "check", onSelect: () => setDone(task, !task.done) },
+```
+
+Test the service: once with the right version, once with the old one, which is a `task_changed`, and once as another user, for whom the task is not found.
+
+If the last click may win, whatever else has changed, leave the version out of the input and of the `WHERE`. The query must still raise it.
+
 ## Errors
 
 Every failed call has the same form, `Problem`:

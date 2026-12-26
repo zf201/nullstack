@@ -27,8 +27,8 @@ func TestHTTP(t *testing.T) {
 		t.Errorf("empty list = %s", got)
 	}
 
-	created := map[string]any{}
-	api.Post("/api/[[.Path]]", r.input("One")).Want(201).JSON(&created)
+	in, created := r.input("One"), map[string]any{}
+	api.Post("/api/[[.Path]]", in).Want(201).JSON(&created)
 	// All fields, so that nobody publishes one without noticing.
 	want := map[string]any{
 		"id": created["id"],
@@ -37,7 +37,7 @@ func TestHTTP(t *testing.T) {
 		"[[.NameJSON]]": "[[.Sample]]",
 [[- end]]
 [[- range .Fields]]
-		"[[.JSON]]": [[.JSONOne]],
+		"[[.JSON]]": [[.FromInput]],
 [[- end]]
 		"version": 1.0,
 		"createdAt": created["createdAt"],
@@ -100,7 +100,7 @@ func TestEvery[[.Go]]CanBeSaved(t *testing.T) {
 	r := newRig(t)
 	field, _ := reflect.TypeFor[ [[$.Package]].[[$.Type]]Edit]().FieldByName("[[.Go]]")
 	for value := range strings.SplitSeq(field.Tag.Get("enum"), ",") {
-		in := r.input("One")
+		in := r.input("One, " + value)
 		in.[[.Go]] = [[$.Package]].[[.Go]](value)
 		r.api(t).Post("/api/[[$.Path]]", in).Want(201)
 		r.api(t).Get("/api/[[$.Path]]?[[.JSON]]=" + value).Want(200)

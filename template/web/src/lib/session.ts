@@ -34,6 +34,7 @@ export const useSession = () => useQuery(session);
 
 /** Why nobody is signed in any more, for the sign-in to say, if it is not what they asked for. */
 type Farewell = "ended" | "deleted" | null;
+/** Read by SignIn, and set by setSession and endSession. */
 export const farewell = createStore<Farewell>(null);
 
 /** Asks the API again who is signed in. */

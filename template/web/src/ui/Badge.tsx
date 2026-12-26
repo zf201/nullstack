@@ -1,5 +1,9 @@
 import { cx } from "../lib/cx";
 
+/**
+ * What the colour says: neutral for something that is over or needs nobody, accent for
+ * something new, and the others for good, soon a problem, and a problem.
+ */
 export type Tone = "neutral" | "accent" | "success" | "warning" | "danger";
 
 const tones: Record<Tone, string> = {

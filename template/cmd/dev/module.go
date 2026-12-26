@@ -26,6 +26,7 @@ import (
 //go:embed module
 var moduleTemplates embed.FS
 
+// moduleExample is in the help, and in the errors about how to call it.
 const moduleExample = `null make module projects --owner everyone --belongs-to customers \
     --fields "title:string status:open|done due:date? total:money"`
 
@@ -180,6 +181,8 @@ func quoted(args []string) string {
 
 var moduleName = regexp.MustCompile(`^[a-z][a-z0-9]*([_-][a-z0-9]+)*$`)
 
+// newModule makes every spelling of the name, and refuses what would not compile or what
+// Postgres would not take. To say so here is clearer than the errors that would follow.
 func newModule(name, singular, fields string, above *parent) (*module, error) {
 	if !moduleName.MatchString(name) || len(name) > 40 {
 		return nil, fmt.Errorf("the name %q does not work: use lower-case letters, digits and single -, such as projects or order-lines", name)
@@ -237,6 +240,7 @@ func newModule(name, singular, fields string, above *parent) (*module, error) {
 	return m, nil
 }
 
+// maxNameInPostgres is in bytes. Postgres cuts off the rest without an error.
 const maxNameInPostgres = 63
 
 // takenTypes are those that the code of a module declares or imports.
@@ -247,6 +251,8 @@ var takenTypes = strings.Fields(`Badge Button Checkbox Confirmer Date Details De
 var takenPackages = strings.Fields(`apperr cmp context data db day errors http httpx huma id jobs list pgx pgxpool
 	platformdb search settings text time uuid values`)
 
+// irregular has "" for words that are the same for one and for many. They need
+// --singular.
 var irregular = map[string]string{"people": "person", "children": "child", "men": "man", "women": "woman", "statuses": "status", "movies": "movie", "news": "", "series": "",
 	"shelves": "shelf", "knives": "knife", "leaves": "leaf", "halves": "half", "potatoes": "potato", "heroes": "hero"}
 
@@ -287,6 +293,7 @@ func pluralOf(word string) string {
 
 const iconFile = "web/src/ui/icons.tsx"
 
+// checkIcon reads the names from the code, so that it can list those there are.
 func checkIcon(name string) error {
 	code, err := os.ReadFile(iconFile)
 	if err != nil {
@@ -358,6 +365,8 @@ func (m *module) newPaths(files []newFile) []string {
 	return paths
 }
 
+// render fills in the template. Its marks are [[ ]], because {{ }} is common in the code
+// of the web app.
 func (f newFile) render() ([]byte, error) {
 	name := f.template + ".tmpl"
 	functions := template.FuncMap{"join": strings.Join, "newID": uuid.NewString, "a": func(word string) string { return article(word) + " " + word }}
@@ -583,6 +592,9 @@ func only(fields []field, pass func(field) bool) (found []field) {
 
 func isChoice(f field) bool { return f.Choices != nil }
 
+// The next ones are the fields of which something is special: they are a choice, their
+// input is checked, the API refuses some values by itself, or the form holds them as
+// another type than the API.
 func (m *module) ChoiceFields() []field { return only(m.Fields, isChoice) }
 func (m *module) Cleaned() []field {
 	return only(m.Fields, func(f field) bool { return f.clean != "" })
@@ -673,6 +685,8 @@ func (m *module) LabelSample(n int) string { return "'" + ordinals[n] + " " + m.
 
 func (m *module) LabelLocal() string { return m.Label.Local() }
 
+// TestImports are the modules that the tests need: this one, and those that its parent
+// is made of.
 func (m *module) TestImports() []string {
 	packages := []string{m.Package}
 	if m.Parent != nil {
@@ -682,6 +696,18 @@ func (m *module) TestImports() []string {
 	return slices.Compact(packages)
 }
 
+// Counted are the fields of which the tests make another value for each record. The
+// label is not among them, because each test chooses it.
+func (m *module) Counted() []field {
+	return only(m.Fields, func(f field) bool { return f.each != "" && f.JSON != m.Label.JSON })
+}
+
+// Counts reports whether one of Counted needs this package.
+func (m *module) Counts(with string) bool {
+	return slices.ContainsFunc(m.Counted(), func(f field) bool { return strings.Contains(f.each, with+".") })
+}
+
+// RequiredColumns are those without which the tests cannot save a row in SQL.
 func (m *module) RequiredColumns() (columns []string) {
 	if m.Parent != nil {
 		columns = append(columns, m.Parent.Column)
@@ -695,13 +721,14 @@ func (m *module) RequiredColumns() (columns []string) {
 	return columns
 }
 
+// RequiredSQL are the values of RequiredColumns for the row n.
 func (m *module) RequiredSQL() string {
 	var values []string
 	if m.Parent != nil {
 		values = append(values, "$2")
 	}
 	for _, f := range only(m.Fields, field.IsRequired) {
-		values = append(values, f.sqlOne)
+		values = append(values, or(f.sqlEach, f.sqlOne))
 	}
 	if m.OfUser && m.Parent != nil {
 		values = append(values, "$3")
@@ -738,27 +765,49 @@ func (m *module) Shown() []field {
 
 func (m *module) ShowsDays() bool { return uses(m.Details(), "date") }
 
-func (m *module) InList(kind string) bool { return uses(m.Shown(), kind) }
+// ListsMoney reports whether the list shows an amount, in a column or on a phone.
+func (m *module) ListsMoney() bool {
+	return uses(m.Shown(), "money") || strings.Contains(strings.Join(m.Secondary(), " "), "formatMoney")
+}
 
-// Secondary is what a phone shows below the label: the first amount or day of the
-// list, or else what the record belongs to, or another text.
-func (m *module) Secondary() string {
-	for _, kind := range []string{"money", "date"} {
-		for _, f := range m.Shown() {
-			if f.Kind == kind {
-				return f.Show(m.Var)
+// maxSecondary is how many facts fit below the name on a phone, on one line or two.
+const maxSecondary = 3
+
+// Secondary is what a phone shows below the label, where there is no room for columns:
+// the first choice, day, amount and yes or no, then what the record belongs to, and
+// another text. They need not be among the columns.
+func (m *module) Secondary() (parts []string) {
+	add := func(part string) {
+		if len(parts) < maxSecondary {
+			parts = append(parts, part)
+		}
+	}
+	first := func(show func(f field) string, kinds ...string) {
+		for _, f := range m.Fields {
+			if f.JSON != m.Label.JSON && slices.Contains(kinds, strings.TrimSuffix(f.Kind, "?")) {
+				add(show(f))
+				return
 			}
 		}
 	}
-	if m.Parent != nil {
-		return m.Var + "." + m.Parent.NameJSON
+	if choices := m.ChoiceFields(); len(choices) > 0 {
+		add(choices[0].Cell(m.Var))
 	}
-	for _, f := range m.Shown() {
-		if f.Kind == "email" || f.Kind == "string" {
-			return m.Var + "." + f.JSON
+	// Without a heading, "–" would say nothing, and neither would "No".
+	filled := func(f field) string {
+		if !f.IsOptional() {
+			return f.Cell(m.Var)
 		}
+		return m.Var + "." + f.JSON + " !== null && " + f.Cell(m.Var)
 	}
-	return ""
+	first(filled, "date")
+	first(filled, "money")
+	first(func(f field) string { return fmt.Sprintf("%s.%s && %q", m.Var, f.JSON, f.Label) }, "bool")
+	if m.Parent != nil {
+		add(m.Var + "." + m.Parent.NameJSON)
+	}
+	first(func(f field) string { return f.Cell(m.Var) }, "email", "string")
+	return parts
 }
 
 // Note is the choice shown next to the title, and Details are the fields below it.
@@ -783,6 +832,8 @@ func (m *module) Removed() string {
 	return fmt.Sprintf("{ id: %s.id, name: %s.%s }", m.Var, m.Var, m.Label.JSON)
 }
 
+// Values is the type of what the form holds: that of the API, or one of its own if a
+// control holds something else.
 func (m *module) Values() string {
 	if m.Converts() {
 		return "Values"

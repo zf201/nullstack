@@ -63,6 +63,7 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache 
 	if err != nil {
 		return nil, nil, err
 	}
+	jobs.RegisterJobs(jobClient)
 	cache.RegisterJobs(jobClient, appCache)
 	if cfg.Backup != nil {
 		backup.RegisterJobs(jobClient, backup.New(*cfg.Backup, cfg.DatabaseURL, version), sender, l)
@@ -260,6 +261,8 @@ func migrate(ctx context.Context, stdout, stderr io.Writer) error {
 	return err
 }
 
+// migrationStatus prints the names of the pending migrations, one on each line, and
+// nothing if there are none, for scripts that deploy.
 func migrationStatus(ctx context.Context, stdout io.Writer) error {
 	cfg, err := loadConfig()
 	if err != nil {

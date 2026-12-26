@@ -12,11 +12,13 @@ import { CodeInput, lettersOf } from "../../ui/CodeInput";
 import { Field } from "../../ui/Field";
 import { Notice } from "../../ui/Notice";
 
+// The API has limits of its own: SignInMails… in internal/settings/settings.go.
 const pause = 30; // seconds until a code can be sent again
 
 type CodeStepProps = {
   email: string;
   note: string | undefined;
+  /** When the newest code was sent, in milliseconds. */
   sentAt: number;
   onSendAgain: () => Promise<void>;
   onOtherAddress: () => void;
@@ -97,6 +99,7 @@ function CodeForm({ hint, onUsedUp, onSignedIn }: CodeFormProps) {
   );
 }
 
+/** Counts down to a moment, and draws the component again each second. */
 function useSecondsUntil(time: number): number {
   const [now, setNow] = useState(Date.now);
   const seconds = Math.max(0, Math.min(pause, Math.ceil((time - now) / 1000)));

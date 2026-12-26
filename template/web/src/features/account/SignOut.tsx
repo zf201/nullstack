@@ -2,6 +2,7 @@ import { texts } from "../../lib/texts";
 import { Button } from "../../ui/Button";
 import { useSignOut } from "./useSignOut";
 
+/** Signs out here, or in every browser: for whoever has lost a phone. */
 export function SignOut() {
   const here = useSignOut();
   const everywhere = useSignOut({ everywhere: true });

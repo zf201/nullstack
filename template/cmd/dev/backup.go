@@ -50,6 +50,8 @@ BACKUP_SECRET_KEY=
 # A replaced key stays behind the new one, for the backups that were made for it.
 ` + privateKeySetting + "=\n"
 
+// backupFile returns where the private key is: outside the project, so that it gets
+// neither into git nor to the server.
 func backupFile() (string, error) {
 	dir := os.Getenv("XDG_CONFIG_HOME")
 	if !filepath.IsAbs(dir) {
@@ -157,6 +159,7 @@ project.
 	return nil
 }
 
+// backupList fails if the newest backup is too old, after it has listed them.
 func backupList(ctx context.Context, t *tool, _ []string) error {
 	storage, _, err := backupAccess()
 	if err != nil {
@@ -183,6 +186,8 @@ func size(bytes int64) string {
 	return fmt.Sprintf("%.1f MB", float64(bytes)/(1<<20))
 }
 
+// backupVerify restores a backup, and looks for what is odd. Without a name it takes the
+// newest, which then must not be too old either. Its database is dropped in any case.
 func backupVerify(ctx context.Context, t *tool, args []string) error {
 	cfg, _, err := localDatabase(t.out)
 	if err != nil {
@@ -333,6 +338,8 @@ func restoreNew(ctx context.Context, out io.Writer, storage *s3.Client, keys []a
 	return r, nil
 }
 
+// backupRestore leaves the app's own database and .env alone: whoever runs it decides
+// when to use the other one.
 func backupRestore(ctx context.Context, t *tool, args []string) error {
 	const keepJobs = "--keep-jobs"
 	names := slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == keepJobs })
@@ -390,6 +397,8 @@ func wantedRules(versions bool) (rules []s3.Rule) {
 	return rules
 }
 
+// backupRules shows the rules as the storage has them, after setting them if asked to,
+// and fails if they do not keep the backups as long as settings.go says.
 func backupRules(ctx context.Context, t *tool, args []string) error {
 	storage, _, err := backupAccess()
 	if err != nil {
@@ -440,6 +449,8 @@ func backupRules(ctx context.Context, t *tool, args []string) error {
 	return checkRules(rules, versions)
 }
 
+// checkRules looks at all rules that hold for a folder, also those for the whole bucket,
+// because the one with the fewest days wins.
 func checkRules(rules []s3.Rule, versions bool) error {
 	const set = "to set the rules: null backup rules --set"
 	for _, want := range wantedRules(versions) {

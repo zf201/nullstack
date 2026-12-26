@@ -23,6 +23,7 @@ func newCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// signalGroup also reaches the programs that this one has started.
 func signalGroup(cmd *exec.Cmd, s syscall.Signal) error {
 	return syscall.Kill(-cmd.Process.Pid, s)
 }
@@ -67,6 +68,7 @@ func start(out io.Writer, args ...string) (*process, error) {
 	return startIn("", out, args...)
 }
 
+// startIn takes no context: null dev stops its programs itself, one after the other.
 func startIn(dir string, out io.Writer, args ...string) (*process, error) {
 	cmd := newCommand(context.Background(), dir, args...)
 	cmd.Stdout, cmd.Stderr = out, out

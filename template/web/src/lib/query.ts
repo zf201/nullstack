@@ -37,6 +37,10 @@ client.interceptors.request.use((request) => {
   return request;
 });
 
+/**
+ * Makes the client of the whole app. A page that asks for data gets it from here first,
+ * and it is loaded again whenever a component shows it anew.
+ */
 export function createQueryClient(): QueryClient {
   // The session may end at any time, also in another tab. Every request notices it here.
   // But a form with something unsaved stays, and says what to do.

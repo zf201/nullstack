@@ -21,6 +21,7 @@ type changes struct {
 	since    string // what was compared, for people
 }
 
+// everything is what null check looks at without --fast.
 var everything = changes{packages: []string{"./..."}, web: true}
 
 func (c changes) String() string {
@@ -169,12 +170,16 @@ func (p goPackage) dir() string {
 	return strings.TrimPrefix(strings.TrimPrefix(p.ImportPath, p.Module.Path), "/")
 }
 
+// embeds reports whether go:embed puts the file into the package or its tests. Then a
+// change of the file is a change of the package.
 func (p goPackage) embeds(file string) bool {
 	return slices.ContainsFunc(slices.Concat(p.EmbedFiles, p.TestEmbedFiles, p.XTestEmbedFiles), func(name string) bool {
 		return path.Join(p.dir(), name) == file
 	})
 }
 
+// listPackages also lists packages that do not build (-e). To say so is up to the step
+// go build.
 func listPackages(ctx context.Context) ([]goPackage, error) {
 	out, err := output(ctx, "", "go", "list", "-e",
 		"-json=ImportPath,Module,EmbedFiles,TestEmbedFiles,XTestEmbedFiles,Imports,TestImports,XTestImports", "./...")

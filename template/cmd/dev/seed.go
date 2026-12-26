@@ -17,6 +17,7 @@ import (
 // seedFile holds sample data, so that a new project has something to look at.
 const seedFile = "db/seed.sql"
 
+// dbSeed can run again and again, if each INSERT of the file has ON CONFLICT DO NOTHING.
 func dbSeed(ctx context.Context, t *tool, _ []string) error {
 	cfg, _, err := localDatabase(t.out)
 	if err != nil {

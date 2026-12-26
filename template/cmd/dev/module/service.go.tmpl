@@ -183,6 +183,8 @@ func clean(in New[[.Type]]) ([[if .IsSingle]]string[[else]]db.Create[[.Type]]Par
 [[- end]]
 }
 [[if .Parent]]
+// fromRow makes what the API shows of a row. A new column shows up only once it is in
+// fromRows.
 func (s *Service) fromRow(ctx context.Context, [[$ofParentUser]]row db.[[.Row]]) ([[.Type]], error) {
 	items, err := s.fromRows(ctx, [[$ofParent]][]db.[[.Row]]{row})
 	if err != nil {
@@ -208,6 +210,7 @@ func (s *Service) fromRows(ctx context.Context, [[$ofParentUser]]rows []db.[[.Ro
 	return items, nil
 }
 [[else]]
+// fromRow makes what the API shows of a row. A new column shows up only once it is here.
 func fromRow(row db.[[.Row]]) [[.Type]] {
 	return [[template "row" .]]
 }

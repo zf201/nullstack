@@ -14,8 +14,11 @@ import (
 	"example.com/app/internal/settings"
 )
 
+// redisStore keeps entries in a Redis, for all instances of the app. Redis removes
+// expired ones itself.
 type redisStore struct{ client *redis.Client }
 
+// redisOptions reads the address. No error shows it, because it may hold a password.
 func redisOptions(url string) (*redis.Options, error) {
 	if !strings.HasPrefix(url, "redis://") && !strings.HasPrefix(url, "rediss://") {
 		return nil, errURL

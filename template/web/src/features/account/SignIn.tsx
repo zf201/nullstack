@@ -41,6 +41,8 @@ export function SignIn({ isNew = false }: { isNew?: boolean }) {
     rememberInTab(storedAs, next && JSON.stringify(next));
     setSent(next);
   };
+  // Used by the button "Send again" too. The API answers the same whether the address
+  // has an account or not, so the page cannot tell, and must not guess.
   const send = async ({ name, email }: Person) => {
     if (isNew) await signUp.mutateAsync({ body: { name, email } });
     else await signIn.mutateAsync({ body: { email } });
@@ -63,6 +65,7 @@ export function SignIn({ isNew = false }: { isNew?: boolean }) {
   return <AskForCode isNew={isNew} initial={person} send={send} />;
 }
 
+/** The first step. Why somebody has to sign in again is said above the form, if there is a reason. */
 function AskForCode({ isNew, initial, send }: { isNew: boolean; initial: Person; send: (person: Person) => Promise<void> }) {
   const form = useForm({ initial, save: send, onSaved: () => {} });
   const element = form.props.ref;
