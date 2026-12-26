@@ -270,7 +270,7 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 	name := strings.Join(args[:words], " ")
 	i := slices.IndexFunc(commands, func(c command) bool { return c.name == name })
 	if i < 0 {
-		names := []string{"new", "update", "version"} // those of null itself
+		names := []string{"new", "setup", "env", "deploy", "rollback", "restart", "status", "logs", "update", "version"} // those of null itself
 		for _, c := range commands {
 			names = append(names, c.name)
 		}
