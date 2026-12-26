@@ -1,11 +1,17 @@
 package httpx_test
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"example.com/app/internal/platform/httpx"
 	"example.com/app/internal/platform/log"
@@ -67,5 +73,56 @@ func TestOnlyFromProxyWithoutASecretRefusesAll(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("status = %d, want 403", rec.Code)
+	}
+}
+
+// Who does not know the secret must not hold a connection with a body that never comes:
+// many of them would use up what the app can open, and each would slow down a deploy.
+func TestAWaitingBodyHoldsNoConnection(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	h := httpx.OnlyFromProxy("s3cret", log.New(&bytes.Buffer{}), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "fine") }))
+	served := make(chan error, 1)
+	go func() { served <- httpx.Serve(ctx, listener, h, log.New(&bytes.Buffer{})) }()
+	defer func() {
+		cancel()
+		<-served
+	}()
+	for name, c := range map[string]struct {
+		request string
+		status  int
+	}{
+		"refused, with a length": {"POST /x HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n", 403},
+		"refused, in chunks":     {"POST /x HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n", 403},
+		"health, with a length":  {"GET /health HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n", 200},
+		"health, in chunks":      {"GET /health HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n", 200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn, err := net.Dial("tcp", listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(3 * time.Second))
+			fmt.Fprint(conn, c.request)
+			answer := bufio.NewReader(conn)
+			res, err := http.ReadResponse(answer, nil)
+			if err != nil {
+				t.Fatalf("no answer: %v", err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != c.status || !res.Close {
+				t.Errorf("status = %d, closes = %t; want %d and true", res.StatusCode, res.Close, c.status)
+			}
+			if _, err := io.Copy(io.Discard, res.Body); err != nil {
+				t.Error(err)
+			}
+			if _, err := answer.ReadByte(); err != io.EOF {
+				t.Errorf("the connection stays open: %v", err)
+			}
+		})
 	}
 }

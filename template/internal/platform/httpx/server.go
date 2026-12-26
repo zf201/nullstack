@@ -49,7 +49,9 @@ func newServer(h http.Handler, l *slog.Logger) *http.Server {
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute, // between two requests on a connection
-		ErrorLog:          slog.NewLogLogger(l.Handler(), slog.LevelError),
+		// Else net/http answers "OPTIONS *" itself, before OnlyFromProxy sees it.
+		DisableGeneralOptionsHandler: true,
+		ErrorLog:                     slog.NewLogLogger(l.Handler(), slog.LevelError),
 	}
 }
 

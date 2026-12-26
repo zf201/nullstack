@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ProxySecretHeader is where the web server in front sends PROXY_SECRET.
@@ -25,6 +26,7 @@ func OnlyFromProxy(secret string, l *slog.Logger, next http.Handler) http.Handle
 	var once sync.Once
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
+			ignoreBody(w, r)
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -35,6 +37,7 @@ func OnlyFromProxy(secret string, l *slog.Logger, next http.Handler) http.Handle
 			once.Do(func() {
 				l.Error("refused a request without the right " + ProxySecretHeader + "; if the app cannot be opened, the web server in front does not send PROXY_SECRET")
 			})
+			ignoreBody(w, r)
 			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "This app only answers through its web server.", http.StatusForbidden)
 			return
@@ -42,6 +45,18 @@ func OnlyFromProxy(secret string, l *slog.Logger, next http.Handler) http.Handle
 		r.Header.Del(ProxySecretHeader) // so that nothing behind this can log it
 		next.ServeHTTP(w, r)
 	})
+}
+
+// ignoreBody ends the connection after the answer, if the request has a body. net/http
+// would first wait for the body, and one that never comes would hold the connection for
+// good: enough of them, and the app could open no more.
+func ignoreBody(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength == 0 {
+		return
+	}
+	w.Header().Set("Connection", "close")
+	// It fails only where no connection is, as in a test.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
 }
 
 // lastValue returns the last entry of a header that may come in several lines, or as

@@ -115,6 +115,27 @@ func TestServerHasTimeLimits(t *testing.T) {
 	}
 }
 
+// net/http answers "OPTIONS *" by itself, without the handler and what it checks.
+func TestOptionsForAllReachesTheHandler(t *testing.T) {
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config = newServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }), discard)
+	srv.Start()
+	defer srv.Close()
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodOptions, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.URL.Opaque = "*"
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d, want that of the handler", res.StatusCode)
+	}
+}
+
 func TestHealth(t *testing.T) {
 	rec := httptest.NewRecorder()
 	Health("v1").ServeHTTP(rec, httptest.NewRequest("GET", "/health", nil))
