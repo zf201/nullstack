@@ -404,7 +404,7 @@ last_words() {
 
 # change <version> <activate or rollback> ends the script.
 change() {
-  local version=$1 old kept next back='' due
+  local version=$1 old kept next back='' due pid again=''
   # null writes a new text there before it changes .env.
   due=$(cat restart-due 2>/dev/null)
   hidden='' alone=''
@@ -424,6 +424,9 @@ change() {
   elif [ "$kept" != "$version" ]; then
     back=$kept
   fi
+  # Live already, so this is a restart: it is about the settings, and never brings another
+  # version back.
+  [ "$(live)" != "$version" ] || again=1 back=''
   try "$version" || failed "$old"
   switch "$version" "$next"
   case $? in
@@ -443,10 +446,19 @@ change() {
   last_words
   if [ -n "$back" ]; then
     switch "$back" "$kept" force && say "put back: $back"
-  elif [ "$old" = "$version" ]; then
-    # A restart. It ran before, so the reason may pass, such as a slow database: run.sh goes
-    # on trying, and cron and start.php can start it too.
-    back=$old
+  elif [ -n "$again" ]; then
+    # The reason may pass, such as a slow database: run.sh goes on trying, and cron and
+    # start.php can start it too. Perhaps it only needed longer.
+    stop_helpers
+    for pid in $(mains); do
+      if [ "$(version_of "$pid")" = "$version" ] && stays "$pid" "$PORT" "$version" 3; then
+        [ "$(cat restart-due 2>/dev/null)" != "$due" ] || rm -f restart-due
+        echo "live: $version"
+        exit 0
+      fi
+    done
+    say "nothing runs now; version $version is started again and again until it works"
+    exit 3
   else
     # A first version, which never worked: nobody may start it again. Without its link run.sh ends. The app holds the lock too, so then nothing runs.
     rm -f app
