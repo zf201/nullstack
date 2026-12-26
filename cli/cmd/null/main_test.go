@@ -22,6 +22,7 @@ import (
 func TestMain(m *testing.M) {
 	if os.Getenv("RUN_AS_NULL") != "" {
 		stage()
+		stageServer()
 		main()
 		os.Exit(0)
 	}
@@ -259,8 +260,9 @@ func TestRunsThroughALinkIntoAProject(t *testing.T) {
 
 func TestWithoutArgumentsTheProjectAnswers(t *testing.T) {
 	root := newProject(t, fakeDev)
-	if code, stdout, _ := finish(t, null(t, root)); code != 0 || stdout != "the project's help\n" {
-		t.Errorf("null = %d, %q; want the project's help", code, stdout)
+	code, stdout, _ := finish(t, null(t, root))
+	if below, ok := strings.CutPrefix(stdout, "the project's help\n\nServer\n"); code != 0 || !ok || !strings.Contains(below, "  setup ") || strings.Contains(below, "  new ") {
+		t.Errorf("null = %d, %q; want the project's help, and below it the commands for its server", code, stdout)
 	}
 }
 
