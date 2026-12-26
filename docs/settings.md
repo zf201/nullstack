@@ -33,7 +33,7 @@ On your computer the settings are in `.env`. `null new` makes it from `.env.exam
 - One exception protects your data: if `DATABASE_URL` in the environment names another database than `.env`, `null dev` and the `null db` commands refuse to run. It is often left over from another project. Run `unset DATABASE_URL`, or change `.env`.
 - Each line is `NAME=value`. The value may be in quotes. A `#` starts a comment only at the start of a line.
 - `.env` is never committed. `.env.example` is, so it holds no secrets.
-- A message about a wrong setting never shows a password. If the database does not answer, the message says why, but not where it is: what the app says and logs can be read from outside of the server.
+- A message about a wrong setting never shows a password. If the database does not answer, what a command of the app prints says why, but not where it is. The log of the running app may name its host and user, but never the password.
 
 `DATABASE_URL`, `SMTP_URL` and `REDIS_URL` can hold a password. Percent-encode special characters in it, such as `/` as `%2F` and `@` as `%40`.
 
@@ -175,7 +175,7 @@ Browsers send the cookie of the session only from sites under the same domain: `
 | Group | Holds |
 |---|---|
 | Time | the time zone of the app's users, for daily jobs and for what day it is |
-| Web server | the size of a request, the time to finish requests when the app stops |
+| Web server | the size of a request, how long it may take to arrive, the time to finish requests when the app stops |
 | Database | how many connections, how long to wait for them, how long a statement may take, how long a migration waits for a table in use |
 | Jobs | how many run at a time and for how long, and how long finished ones are kept |
 | Cache | where values are kept, limits in memory, time to wait, how often to clean up |

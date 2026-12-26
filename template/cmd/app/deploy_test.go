@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -299,5 +300,66 @@ func TestRunBackupKeep(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://s3cret-user:s3cret@127.0.0.1:1/s3cret-db?sslmode=disable")
 	if code, _, stderr := command(t, "backup", "--keep", folder); code != 1 || !strings.Contains(stderr, "nothing answers") || strings.Contains(stderr, "s3cret") || len(files()) != 2 {
 		t.Errorf("keep without a database = %d, %q", code, stderr)
+	}
+}
+
+// breakingDatabase passes everything on to the database, until somebody asks for a
+// migration: then the connection breaks.
+func breakingDatabase(t *testing.T, address string) string {
+	t.Helper()
+	u, err := url.Parse(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	behind := u.Host
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			client, err := l.Accept()
+			if err != nil {
+				return
+			}
+			server, err := net.Dial("tcp", behind)
+			if err != nil {
+				client.Close()
+				return
+			}
+			go func() {
+				io.Copy(client, server)
+				client.Close()
+			}()
+			go func() {
+				defer server.Close()
+				buffer := make([]byte, 64<<10)
+				for {
+					n, err := client.Read(buffer)
+					if err != nil {
+						return
+					}
+					if strings.Contains(string(buffer[:n]), "goose_db_version") {
+						client.(*net.TCPConn).SetLinger(0) // so that it is a reset
+						client.Close()
+						return
+					}
+					server.Write(buffer[:n])
+				}
+			}()
+		}
+	}()
+	u.Host = l.Addr().String()
+	return u.String()
+}
+
+func TestMigrateDoesNotSayWhereTheDatabaseWas(t *testing.T) {
+	setEnv(t, "DATABASE_URL", breakingDatabase(t, migratedDatabase(t)))
+	for _, args := range [][]string{{"migrate"}, {"migrate", "--status"}} {
+		code, stdout, stderr := command(t, args...)
+		if code != 1 || !strings.Contains(stderr, "the connection broke") || strings.Contains(stdout+stderr, "127.0.0.1") {
+			t.Errorf("%q = %d, %q, %q; want 1 and the reason without the address", args, code, stdout, stderr)
+		}
 	}
 }

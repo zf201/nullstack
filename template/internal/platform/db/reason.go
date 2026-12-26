@@ -46,6 +46,8 @@ func Reason(err error) string {
 		return cannot + "nothing answers at the host and port in DATABASE_URL"
 	case errors.Is(err, context.DeadlineExceeded), isNet && timeout.Timeout():
 		return cannot + "it does not answer in time"
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+		return cannot + "the connection broke"
 	case unknownAuthority, otherHost:
 		return cannot + "its certificate is not valid for the host in DATABASE_URL"
 	}

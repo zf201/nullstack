@@ -99,9 +99,10 @@ Put the secret in place of `<PROXY_SECRET>`:
 
 - **nginx:** `proxy_set_header X-Proxy-Secret "<PROXY_SECRET>";`, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header Host $host;`
 - **Caddy:** `header_up X-Proxy-Secret "<PROXY_SECRET>"` in the block of `reverse_proxy`. It does the rest by itself.
-- **Apache** adds the entry to `X-Forwarded-For` by itself with `mod_proxy`. In an `.htaccess` file it cannot keep `Host`, which the app does not need. It needs `mod_headers` too. This example has **not been tried yet**:
+- **Apache** adds the entry to `X-Forwarded-For` by itself with `mod_proxy`. In an `.htaccess` file it cannot keep `Host`, which the app does not need. It needs `mod_headers` too. `DirectoryIndex disabled` is for `/`: without it, Apache can ask the app for a file such as `index.php`, and the start page is a 404:
 
 ```apache
+DirectoryIndex disabled
 RequestHeader unset X-Forwarded-For
 RequestHeader set X-Proxy-Secret "<PROXY_SECRET>"
 RewriteEngine On
