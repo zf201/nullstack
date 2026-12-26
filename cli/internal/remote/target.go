@@ -126,11 +126,14 @@ func checkPort(port int) error {
 }
 
 func checkFolder(name, s string) error {
-	if !path.IsAbs(s) || path.Clean(s) != s || s == "/" || strings.ContainsFunc(s, unicode.IsControl) {
+	if !path.IsAbs(s) || path.Clean(s) != s || s == "/" || strings.ContainsFunc(s, invisible) {
 		return fmt.Errorf("%s must be a complete path on the server, not %q", name, s)
 	}
 	return nil
 }
+
+// invisible letters can make a path look like another one.
+func invisible(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
 
 func checkAddress(s string) error {
 	if clean, err := ParseAddress(s); err != nil {
