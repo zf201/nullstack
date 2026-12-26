@@ -461,6 +461,19 @@ func TestRunMigrateExitsOneWhenItFails(t *testing.T) {
 	}
 }
 
+// Whoever may only read asks the server for these too, so they say nothing of the address.
+func TestCommandsDoNotSayWhereTheDatabaseIs(t *testing.T) {
+	changeConfig(t, func(cfg *config.Config) { cfg.Backup = nil })
+	setEnv(t, "DATABASE_URL", "postgres://s3cret-user:s3cret@127.0.0.1:1/s3cret-db?sslmode=disable")
+	for _, args := range [][]string{{"check"}, {"migrate"}, {"migrate", "--status"}, {"backup", "--keep", t.TempDir()}, {"serve", "--no-jobs"}} {
+		var output testkit.Buffer
+		code := run(t.Context(), args, &output, &output)
+		if said := output.String(); code != 1 || !strings.Contains(said, "nothing answers") || strings.Contains(said, "s3cret") || strings.Contains(said, "127.0.0.1") {
+			t.Errorf("%q = %d, %q; want 1 and the reason without values", args, code, said)
+		}
+	}
+}
+
 func TestRunOpenAPI(t *testing.T) {
 	committed, err := os.ReadFile("../../api/openapi.json")
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"example.com/app/internal/settings"
@@ -32,9 +33,10 @@ var keptName = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+\.dump$`)
 const unfinished = ".partial"
 
 // Keep saves the database in a folder of this computer, which it makes if only that is
-// missing, and deletes all but the newest settings.BackupsKept there. It needs no storage
-// and no key. If the backup fails, nothing is deleted. An error together with a backup
-// means that this one is good, but an old one could not be deleted.
+// missing, and leaves settings.BackupsKept there: deleteOld says which. It needs no storage
+// and no key. A folder that exists keeps its rights, but the files are only for their
+// owner. An error together with a backup means that this one is good, but an old one could
+// not be deleted.
 func Keep(ctx context.Context, folder, databaseURL, pgDump, version string) (Kept, error) {
 	ctx, cancel := context.WithTimeout(ctx, settings.BackupTimeout)
 	defer cancel()
@@ -46,18 +48,24 @@ func Keep(ctx context.Context, folder, databaseURL, pgDump, version string) (Kep
 		return Kept{}, fmt.Errorf("cannot make the folder for backups: %w", withoutPath(err))
 	}
 	k := Kept{Made: time.Now().UTC().Truncate(time.Second)}
-	name := k.Made.Format(nameTime) + "-" + notInName.ReplaceAllString(version, "_") + ".dump"
+	ending := "-" + notInName.ReplaceAllString(version, "_") + ".dump"
+	name := k.Made.Format(nameTime) + ending
 	k.Path = filepath.Join(folder, name)
+	// First make room: old backups may be what fills the disk. What cannot be deleted now
+	// is tried again below, and said there.
+	_ = deleteOld(folder, ending, "", settings.BackupsKept)
 	k.Size, err = writeWhole(k.Path, func(w io.Writer) error { return runDump(ctx, cmd, w) })
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return Kept{}, fmt.Errorf("the backup took longer than %v: %w", settings.BackupTimeout, ctx.Err())
 	case ctx.Err() != nil:
 		return Kept{}, fmt.Errorf("the backup was interrupted: %w", ctx.Err())
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+		return Kept{}, fmt.Errorf("%w: make room there, such as by deleting old backups in %s", err, folder)
 	case err != nil:
-		return Kept{}, err
+		return Kept{}, withoutConnection(err)
 	}
-	if err := deleteOld(folder, name, settings.BackupsKept); err != nil {
+	if err := deleteOld(folder, ending, name, settings.BackupsKept); err != nil {
 		return k, fmt.Errorf("cannot delete old backups: %w", withoutPath(err))
 	}
 	return k, nil
@@ -97,31 +105,44 @@ func writeWhole(path string, write func(io.Writer) error) (size int64, err error
 	return info.Size(), nil
 }
 
-// deleteOld leaves the newest backups, and always the one that was just made: if the clock
-// was wrong once, others may look newer. It also deletes what killed processes left.
-// Files with other names are not from here, and stay.
-func deleteOld(folder, made string, keep int) error {
+// deleteOld leaves room for the backup that is made now, or was just made, among the newest
+// ones, and never deletes that one: if the clock was wrong once, others may look newer.
+//
+// A deploy that is tried again and again makes a backup each time. So that those do not
+// push out the older ones, they share one place: of the version that runs now, the first
+// backup stays, which is from before the first try, and the last one.
+//
+// It also deletes what killed processes left. Files with other names are not from here,
+// and stay.
+func deleteOld(folder, ending, made string, keep int) error {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return err
 	}
-	var old []string
+	var others, same []string // ReadDir sorts them, so the oldest comes first
 	for _, e := range entries {
 		name, partial := strings.CutSuffix(e.Name(), unfinished)
-		if !e.Type().IsRegular() || !keptName.MatchString(name) || name == made {
-			continue
-		}
-		if !partial {
-			old = append(old, name)
-			continue
-		}
-		// One that is still written has changed a moment ago.
-		if info, infoErr := e.Info(); infoErr == nil && time.Since(info.ModTime()) > settings.BackupTimeout {
-			err = errors.Join(err, os.Remove(filepath.Join(folder, e.Name())))
+		switch {
+		case !e.Type().IsRegular() || !keptName.MatchString(name) || name == made:
+		case partial:
+			// One that is still written has changed a moment ago.
+			if info, infoErr := e.Info(); infoErr == nil && time.Since(info.ModTime()) > settings.BackupTimeout {
+				err = errors.Join(err, os.Remove(filepath.Join(folder, e.Name())))
+			}
+		case name[len(nameTime):] == ending:
+			same = append(same, name)
+		default:
+			others = append(others, name)
 		}
 	}
-	slices.Sort(old)
-	for _, name := range old[:max(0, len(old)-(keep-1))] {
+	old := others[:max(0, len(others)-(keep-1))]
+	if len(same) > 0 {
+		same = same[1:]
+	}
+	if made == "" && len(same) > 0 {
+		same = same[:len(same)-1] // the last one, until there is a newer one
+	}
+	for _, name := range slices.Concat(old, same) {
 		err = errors.Join(err, os.Remove(filepath.Join(folder, name)))
 	}
 	return err

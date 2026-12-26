@@ -40,6 +40,8 @@ func Reason(err error) string {
 	switch {
 	case errors.Is(err, errInvalidURL):
 		return err.Error()
+	case errors.Is(err, context.Canceled):
+		return cannot + "the command was stopped"
 	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ENOENT):
 		return cannot + "nothing answers at the host and port in DATABASE_URL"
 	case errors.Is(err, context.DeadlineExceeded), isNet && timeout.Timeout():

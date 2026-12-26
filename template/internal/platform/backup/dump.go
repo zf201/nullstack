@@ -96,13 +96,36 @@ func runDump(ctx context.Context, cmd *exec.Cmd, w io.Writer) error {
 	case out.failed != nil:
 		return out.failed // such as a full disk, of which pg_dump only knows that nobody reads on
 	case err != nil:
-		return fmt.Errorf("pg_dump failed: %w: %s", err, cmp.Or(said.String(), "it did not say why"))
+		return &dumpError{err, cmp.Or(said.String(), "it did not say why")}
 	case copyErr != nil:
 		return copyErr
 	case !out.started():
 		return errors.New("pg_dump ended well, but did not write a backup: is BACKUP_PG_DUMP another program?")
 	}
 	return nil
+}
+
+// dumpError is a pg_dump that failed, with what it said.
+type dumpError struct {
+	exit error
+	said string
+}
+
+func (e *dumpError) Error() string { return fmt.Sprintf("pg_dump failed: %v: %s", e.exit, e.said) }
+
+func (e *dumpError) Unwrap() error { return e.exit }
+
+// aboutConnection finds what pg_dump says when it cannot connect, in the words of old and
+// new versions. It then names the host, the user or the database.
+var aboutConnection = regexp.MustCompile(`(?i)connection to |could not connect|host name|FATAL:`)
+
+// withoutConnection gives an error of runDump without the values of DATABASE_URL, for a
+// command whose output leaves the server.
+func withoutConnection(err error) error {
+	if e, ok := errors.AsType[*dumpError](err); ok && aboutConnection.MatchString(e.said) {
+		return &dumpError{e.exit, "it lost its connection to the database, or got none"}
+	}
+	return err
 }
 
 // toolEnvironment is what a program of Postgres needs of the app's environment, which

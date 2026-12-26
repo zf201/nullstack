@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/settings"
@@ -66,8 +67,12 @@ func CheckAddress(address string) error {
 // errUnreachable marks that Open could not connect.
 var errUnreachable = errors.New("cannot reach the database")
 
-// Unreachable reports whether the error says that Open could not connect.
+// Unreachable reports whether the error says that a connection could not be made: by Open,
+// or later by its pool.
 func Unreachable(err error) bool {
+	if _, ok := errors.AsType[*pgconn.ConnectError](err); ok {
+		return true
+	}
 	return errors.Is(err, errUnreachable) || errors.Is(err, errInvalidURL)
 }
 

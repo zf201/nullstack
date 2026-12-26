@@ -83,22 +83,82 @@ func TestKeepDeletesOldOnes(t *testing.T) {
 	keep := func(script string) (backup.Kept, error) {
 		return backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, script), "v2")
 	}
-	before := filesIn(t, folder)
 	if _, err := keep(long + "; echo 'connection lost' >&2; exit 1"); err == nil || !strings.Contains(err.Error(), "connection lost") {
 		t.Errorf("Keep = %v, want why it failed", err)
 	}
-	if got := filesIn(t, folder); !slices.Equal(got, before) {
-		t.Errorf("a failed backup left %q, want %q", got, before)
+	// It made room first, or a disk full of old backups would let no new one in. The next
+	// attempts delete no more.
+	rest := append([]string{"20200102T000000Z-v1.dump.partial", "mine.dump"}, old[9-(settings.BackupsKept-1):]...)
+	slices.Sort(rest)
+	keep("exit 1")
+	if got := filesIn(t, folder); !slices.Equal(got, rest) {
+		t.Errorf("failed backups left %q, want %q", got, rest)
 	}
 
 	kept, err := keep(good)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := append([]string{"20200102T000000Z-v1.dump.partial", "mine.dump", filepath.Base(kept.Path)}, old[9-(settings.BackupsKept-1):]...)
+	want := append(rest, filepath.Base(kept.Path))
 	slices.Sort(want)
 	if got := filesIn(t, folder); !slices.Equal(got, want) {
 		t.Errorf("the folder has %q, want %q", got, want)
+	}
+}
+
+// A deploy that fails is tried again, each time with the same version. The backup from
+// before the first try is the one that counts, and older versions keep theirs.
+func TestKeepAgainWithTheSameVersion(t *testing.T) {
+	folder := t.TempDir()
+	write := func(name string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(folder, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	var stay []string
+	for i := range settings.BackupsKept - 1 {
+		stay = append(stay, write(fmt.Sprintf("2020010%dT000000Z-v1.dump", i+1)))
+	}
+	stay = append(stay, write("20200201T000000Z-v2.dump"))
+	write("20200202T000000Z-v2.dump")
+	last := write("20200203T000000Z-v2.dump")
+
+	if _, err := backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, "exit 1"), "v2"); err == nil {
+		t.Fatal("a pg_dump that failed made a backup")
+	}
+	if got, want := filesIn(t, folder), append(slices.Clone(stay), last); !slices.Equal(got, want) {
+		t.Errorf("after a failure the folder has %q, want %q", got, want)
+	}
+	kept, err := backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := filesIn(t, folder), append(slices.Clone(stay), filepath.Base(kept.Path)); !slices.Equal(got, want) {
+		t.Errorf("the folder has %q, want %q", got, want)
+	}
+	// The next version counts all of them.
+	if _, err := backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v3"); err != nil {
+		t.Fatal(err)
+	}
+	if got := filesIn(t, folder); len(got) != settings.BackupsKept || !slices.Contains(got, "20200201T000000Z-v2.dump") {
+		t.Errorf("after the next version the folder has %q, want %d", got, settings.BackupsKept)
+	}
+}
+
+// What pg_dump says about a connection has the host, the user or the database in it.
+func TestKeepDoesNotSayWhereTheDatabaseIs(t *testing.T) {
+	for _, said := range []string{
+		`pg_dump: error: connection to server at "s3cret.example.com" (192.0.2.1), port 5432 failed: Connection refused`,
+		`pg_dump: error: connection to server at "192.0.2.1", port 5432 failed: FATAL:  password authentication failed for user "s3cret"`,
+		`pg_dump: [archiver (db)] connection to database "s3cret" failed: could not connect to server: Connection refused`,
+		`pg_dump: error: could not translate host name "s3cret.example.com" to address: nodename nor servname provided`,
+	} {
+		_, err := backup.Keep(t.Context(), t.TempDir(), testkit.ServerURL(), fake(t, "cat >&2 <<'E'\n"+said+"\nE\nexit 3"), "v2")
+		if err == nil || !strings.Contains(err.Error(), "pg_dump failed: exit status 3: it lost its connection") || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "192.0.2.1") {
+			t.Errorf("Keep = %v, want the exit code and nothing of the address", err)
+		}
 	}
 }
 

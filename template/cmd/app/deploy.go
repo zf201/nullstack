@@ -144,10 +144,8 @@ func keepBackup(ctx context.Context, folder string, stdout, stderr io.Writer) er
 	}
 	kept, err := backup.Keep(ctx, folder, cfg.DatabaseURL, cfg.PGDump, version)
 	switch {
-	case kept.Path == "" && db.Unreachable(err):
-		return errors.New(db.Reason(err))
 	case kept.Path == "":
-		return err
+		return withoutSettings(err)
 	case err != nil:
 		fmt.Fprintln(stderr, err) // the backup is good, so whoever waits for it can go on
 	}

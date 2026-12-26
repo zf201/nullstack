@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"context"
 	"net/url"
 	"strings"
 	"testing"
@@ -35,5 +36,14 @@ func TestReasonShowsNoValue(t *testing.T) {
 		if got := db.Reason(err); !strings.Contains(got, c.want) || strings.Contains(got, "s3cret") || strings.Contains(got, "127.0.0.1") {
 			t.Errorf("%s: Reason = %q, want %q and no value; the error was %v", name, got, c.want, err)
 		}
+	}
+}
+
+// Such as a server that is told to stop while it still starts.
+func TestReasonOfACommandThatWasStopped(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := db.Open(ctx, testkit.ServerURL()); err == nil || !db.Unreachable(err) || !strings.Contains(db.Reason(err), "was stopped") {
+		t.Errorf("Reason = %q", db.Reason(err))
 	}
 }

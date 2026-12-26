@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -38,6 +39,51 @@ func executeSQL(t *testing.T, url, sql string) {
 	defer conn.Close(t.Context())
 	if _, err := conn.Exec(t.Context(), sql); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The kernel gives a process connections from the moment it listens. So it does that only
+// when it can answer them: until then all of them go to the old version.
+func TestServeListensOnlyWhenItCanAnswer(t *testing.T) {
+	url := migratedDatabase(t)
+	setEnv(t, "DATABASE_URL", url)
+	useCache(t, "memory", "")
+	lock, err := pgx.Connect(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close(context.Background())
+	if _, err := lock.Exec(t.Context(), "BEGIN; LOCK TABLE goose_db_version"); err != nil {
+		t.Fatal(err)
+	}
+	port := freePort(t)
+	t.Setenv("PORT", port)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var stdout, stderr testkit.Buffer
+	exited := make(chan int, 1)
+	go func() { exited <- run(ctx, []string{"serve", "--no-jobs"}, &stdout, &stderr) }()
+	waitFor(t, "serve to wait for the lock", func() bool {
+		if len(exited) > 0 {
+			t.Fatalf("serve ended: %s", stderr.String())
+		}
+		var waits bool
+		if err := lock.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_locks WHERE relation = 'goose_db_version'::regclass AND NOT granted)").Scan(&waits); err != nil {
+			t.Fatal(err)
+		}
+		return waits
+	})
+	if conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", port)); err == nil {
+		conn.Close()
+		t.Error("it takes connections before it can answer them")
+	}
+	if _, err := lock.Exec(t.Context(), "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "serve to listen", func() bool { return strings.Contains(stdout.String(), `"msg":"listening"`) })
+	cancel()
+	if code := <-exited; code != 0 {
+		t.Errorf("serve = %d, %s", code, stderr.String())
 	}
 }
 
@@ -244,14 +290,14 @@ func TestRunBackupKeep(t *testing.T) {
 		t.Errorf("keep without the storage = %d, %q, and the folder has %q", code, stderr, files())
 	}
 
-	// Without backups it needs no storage.
+	// Without backups it needs no storage. Of one version, the first and the last stay.
 	changeConfig(t, func(cfg *config.Config) { cfg.Backup = nil })
 	time.Sleep(time.Second)
-	if code, stdout, stderr := command(t, "backup", "--keep", folder); code != 0 || strings.Contains(stdout, "made") || len(files()) != 3 {
+	if code, stdout, stderr := command(t, "backup", "--keep", folder); code != 0 || strings.Contains(stdout, "made") || len(files()) != 2 {
 		t.Errorf("keep without backups = %d, %q, %q", code, stdout, stderr)
 	}
 	t.Setenv("DATABASE_URL", "postgres://s3cret-user:s3cret@127.0.0.1:1/s3cret-db?sslmode=disable")
-	if code, _, stderr := command(t, "backup", "--keep", folder); code != 1 || !strings.Contains(stderr, "nothing answers") || strings.Contains(stderr, "s3cret") || len(files()) != 3 {
+	if code, _, stderr := command(t, "backup", "--keep", folder); code != 1 || !strings.Contains(stderr, "nothing answers") || strings.Contains(stderr, "s3cret") || len(files()) != 2 {
 		t.Errorf("keep without a database = %d, %q", code, stderr)
 	}
 }
