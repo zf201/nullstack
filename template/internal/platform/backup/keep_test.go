@@ -36,7 +36,7 @@ func TestKeptBackupIsWholeAndCanBeUploaded(t *testing.T) {
 	pool := testkit.Database(t)
 	testkit.Exec(t, pool, "CREATE TABLE test_numbers AS SELECT i FROM generate_series(1, 1000) AS i")
 	maker, storage, key := newMaker(t, address(pool), testkit.PGDump(t))
-	kept, err := backup.Keep(t.Context(), t.TempDir(), address(pool), testkit.PGDump(t), "20270131-025500-1a2b3c4")
+	kept, err := backup.KeepForDeploy(t.Context(), t.TempDir(), address(pool), testkit.PGDump(t), "20270131-025500-1a2b3c4")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestKeepDeletesOldOnes(t *testing.T) {
 	write("mine.dump", 2*settings.BackupTimeout)
 
 	keep := func(script string) (backup.Kept, error) {
-		return backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, script), "v2")
+		return backup.KeepForDeploy(t.Context(), folder, testkit.ServerURL(), fake(t, script), "v2")
 	}
 	if _, err := keep(long + "; echo 'connection lost' >&2; exit 1"); err == nil || !strings.Contains(err.Error(), "connection lost") {
 		t.Errorf("Keep = %v, want why it failed", err)
@@ -96,6 +96,9 @@ func TestKeepDeletesOldOnes(t *testing.T) {
 	kept, err := keep(good)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(kept.Deleted, old[:9-(settings.BackupsKept-1)]) {
+		t.Errorf("it says that it deleted %q", kept.Deleted)
 	}
 	want := append([]string{"20200102T000000Z-v1.dump.partial", "mine.dump", filepath.Base(kept.Path)}, old[9-(settings.BackupsKept-1):]...)
 	slices.Sort(want)
@@ -122,13 +125,13 @@ func TestKeepAgainWithTheSameVersion(t *testing.T) {
 	stay = append(stay, write("20200201T000000Z-v2.dump"))
 	middle, last := write("20200202T000000Z-v2.dump"), write("20200203T000000Z-v2.dump")
 
-	if _, err := backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, "exit 1"), "v2"); err == nil {
+	if _, err := backup.KeepForDeploy(t.Context(), folder, testkit.ServerURL(), fake(t, "exit 1"), "v2"); err == nil {
 		t.Fatal("a pg_dump that failed made a backup")
 	}
 	if got, want := filesIn(t, folder), append(slices.Clone(stay), middle, last); !slices.Equal(got, want) {
 		t.Errorf("after a failure the folder has %q, want %q", got, want)
 	}
-	kept, err := backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v2")
+	kept, err := backup.KeepForDeploy(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +139,7 @@ func TestKeepAgainWithTheSameVersion(t *testing.T) {
 		t.Errorf("the folder has %q, want %q", got, want)
 	}
 	// The next version counts all of them.
-	if _, err := backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v3"); err != nil {
+	if _, err := backup.KeepForDeploy(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v3"); err != nil {
 		t.Fatal(err)
 	}
 	if got := filesIn(t, folder); len(got) != settings.BackupsKept || !slices.Contains(got, "20200201T000000Z-v2.dump") {
@@ -152,10 +155,49 @@ func TestKeepDoesNotSayWhereTheDatabaseIs(t *testing.T) {
 		`pg_dump: [archiver (db)] connection to database "s3cret" failed: could not connect to server: Connection refused`,
 		`pg_dump: error: could not translate host name "s3cret.example.com" to address: nodename nor servname provided`,
 	} {
-		_, err := backup.Keep(t.Context(), t.TempDir(), testkit.ServerURL(), fake(t, "cat >&2 <<'E'\n"+said+"\nE\nexit 3"), "v2")
+		_, err := backup.KeepForDeploy(t.Context(), t.TempDir(), testkit.ServerURL(), fake(t, "cat >&2 <<'E'\n"+said+"\nE\nexit 3"), "v2")
 		if err == nil || !strings.Contains(err.Error(), "pg_dump failed: exit status 3: it lost its connection") || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "192.0.2.1") {
 			t.Errorf("Keep = %v, want the exit code and nothing of the address", err)
 		}
+	}
+}
+
+// What a person has made may be the only good one on a bad day. Nothing deletes it but they,
+// also not a copy of the same second or a full disk.
+func TestCopiesOfAPersonStay(t *testing.T) {
+	folder := t.TempDir()
+	var stay []string
+	for i := range settings.BackupsKept + 2 {
+		stay = append(stay, fmt.Sprintf("2020010%dT000000Z-v2.by-hand.dump", i+1))
+		if err := os.WriteFile(filepath.Join(folder, stay[i]), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deploys := []string{"20200101T000000Z-v1.dump", "20200102T000000Z-v2.dump"}
+	for _, name := range deploys {
+		if err := os.WriteFile(filepath.Join(folder, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 { // in the same second, or not
+		kept, err := backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v2")
+		if err != nil || len(kept.Deleted) > 0 || !strings.HasSuffix(kept.Path, "Z-v2.by-hand.dump") {
+			t.Fatalf("Keep = %+v, %v", kept, err)
+		}
+		stay = append(stay, filepath.Base(kept.Path))
+	}
+	kept, err := backup.KeepForDeploy(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v3")
+	if err != nil || len(kept.Deleted) > 0 {
+		t.Fatalf("KeepForDeploy = %+v, %v; two copies of deploys are not too many", kept, err)
+	}
+	want := slices.Concat(stay, deploys, []string{filepath.Base(kept.Path)})
+	slices.Sort(want)
+	if got := filesIn(t, folder); !slices.Equal(got, want) {
+		t.Errorf("the folder has %q, want %q", got, want)
+	}
+	full := &fs.PathError{Op: "write", Err: syscall.ENOSPC}
+	if _, deleted, err := backup.WriteOrMakeRoom(folder, "20200901T000000Z-v9.dump", "-v9.dump", func(io.Writer) error { return full }); err == nil || len(deleted) > 0 {
+		t.Errorf("a full disk: deleted %q, %v; want nothing", deleted, err)
 	}
 }
 
@@ -167,7 +209,7 @@ func TestKeepNeverDeletesTheNewBackup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	kept, err := backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v2")
+	kept, err := backup.KeepForDeploy(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +220,7 @@ func TestKeepNeverDeletesTheNewBackup(t *testing.T) {
 
 func TestKeepNeedsAFolder(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), "missing", "s3cret")
-	if _, err := backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v2"); err == nil || !strings.Contains(err.Error(), "no such file or directory") || strings.Contains(err.Error(), "s3cret") {
+	if _, err := backup.KeepForDeploy(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v2"); err == nil || !strings.Contains(err.Error(), "no such file or directory") || strings.Contains(err.Error(), "s3cret") {
 		t.Errorf("Keep = %v, want that the folder above is missing", err)
 	}
 }
@@ -212,7 +254,7 @@ func TestAFullDiskCostsOldBackups(t *testing.T) {
 				}
 			}
 			tries, want := 0, stay
-			_, err := backup.WriteOrMakeRoom(folder, name, ending, func(w io.Writer) error {
+			_, deleted, err := backup.WriteOrMakeRoom(folder, name, ending, func(w io.Writer) error {
 				if tries++; tries == 1 || !helps {
 					return full
 				}
@@ -223,6 +265,9 @@ func TestAFullDiskCostsOldBackups(t *testing.T) {
 				want++
 			} else if err == nil {
 				t.Errorf("%d backups, room helps %t: no error", has, helps)
+			}
+			if len(deleted) != has-stay {
+				t.Errorf("%d backups: it says that it deleted %q", has, deleted)
 			}
 			if got := filesIn(t, folder); len(got) != want || err != nil && !strings.Contains(err.Error(), "no space left") {
 				t.Errorf("%d backups, room helps %t: %q, %v; want %d", has, helps, got, err, want)

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -142,14 +143,19 @@ func storageReason(err error) string {
 	return "the storage cannot be used, app backup --status on the server says why"
 }
 
-// keepBackup makes the backup before migrations: a file in the folder, which stays on the
-// server, and with it one in the storage if the app makes backups.
-func keepBackup(ctx context.Context, folder string, stdout, stderr io.Writer) error {
+// keepBackup makes a backup for a person, or the one of a deploy before migrations: a file in
+// the folder, which stays on the server, and with it one in the storage if the app makes
+// backups. Only a deploy deletes old files, and only those of deploys.
+func keepBackup(ctx context.Context, folder string, deploy bool, stdout, stderr io.Writer) error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	kept, err := backup.Keep(ctx, folder, cfg.DatabaseURL, cfg.PGDump, version)
+	keep := backup.Keep
+	if deploy {
+		keep = backup.KeepForDeploy
+	}
+	kept, err := keep(ctx, folder, cfg.DatabaseURL, cfg.PGDump, version)
 	switch {
 	case kept.Path == "":
 		return withoutSettings(err)
@@ -157,6 +163,9 @@ func keepBackup(ctx context.Context, folder string, stdout, stderr io.Writer) er
 		fmt.Fprintln(stderr, err) // the backup is good, so whoever waits for it can go on
 	}
 	fmt.Fprintf(stdout, "kept %s, %d bytes\n", kept.Path, kept.Size)
+	for _, name := range kept.Deleted {
+		fmt.Fprintf(stdout, "deleted %s, an old one of a deploy\n", filepath.Join(folder, name))
+	}
 	if cfg.Backup == nil {
 		return nil
 	}

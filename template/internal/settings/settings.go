@@ -150,9 +150,10 @@ const (
 	// BackupReplacedDays is how long a bucket that keeps versions of its files has those
 	// that were replaced or deleted.
 	BackupReplacedDays = 7
-	// BackupsKept is how many backups "app backup --keep" leaves in its folder on the
-	// server. A deploy makes one before it changes the tables, also if UsesBackups is
-	// false. Each is as large as the data, packed. It must be at least 1.
+	// BackupsKept is how many backups of deploys stay in a folder on the server. A deploy
+	// makes one before it changes the tables, also if UsesBackups is false. Each is as
+	// large as the data, packed. It must be at least 1. What a person makes there with
+	// "app backup --keep" does not count, and stays until they delete it.
 	BackupsKept = 7
 )
 

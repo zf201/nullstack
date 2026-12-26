@@ -25,7 +25,9 @@ commands:
   migrate              apply the pending database migrations
   migrate --status     list the pending database migrations
   backup               back up the database now
-  backup --keep <dir>  save one in a folder here, delete old ones there, and upload it
+  backup --keep <dir>  save one in a folder here, and upload it; it stays until you delete it
+  backup --deploy <dir>
+                       the same before migrations; deletes old ones of deploys there
   backup --status      show the last good backup; fails if it is missing or too old
   backup --test-alarm  send the mail that a failed backup would, as a test
   job run <kind>       run a job now, or list the jobs; only for development
@@ -56,8 +58,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = migrationStatus(ctx, stdout)
 	case slices.Equal(args, []string{"backup"}):
 		err = backupNow(ctx, stdout)
-	case len(args) == 3 && args[0] == "backup" && args[1] == "--keep" && args[2] != "" && args[2][0] != '-':
-		err = keepBackup(ctx, args[2], stdout, stderr)
+	case len(args) == 3 && args[0] == "backup" && (args[1] == "--keep" || args[1] == "--deploy") && args[2] != "" && args[2][0] != '-':
+		err = keepBackup(ctx, args[2], args[1] == "--deploy", stdout, stderr)
 	case slices.Equal(args, []string{"backup", "--status"}):
 		err = backupStatus(ctx, stdout)
 	case slices.Equal(args, []string{"backup", "--test-alarm"}):

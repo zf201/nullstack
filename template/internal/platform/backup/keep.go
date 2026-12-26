@@ -20,43 +20,74 @@ import (
 // Kept is a backup in a folder of this computer. It is not encrypted: whoever can read it
 // can read .env next to it too, and so the database.
 type Kept struct {
-	Path string
-	Made time.Time
-	Size int64
+	Path    string
+	Made    time.Time
+	Size    int64
+	Deleted []string // the names of old ones in the folder that went for this one
 }
 
 // keptName is such as 20270131T030000Z-20270131-025500-1a2b3c4.dump: when it was made, in
-// UTC, and by which version of the app. The names sort by time.
+// UTC, and by which version of the app. The names sort by time. One that a person has made
+// ends with byHand, and nothing here ever deletes it.
 var keptName = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+\.dump$`)
+
+const byHand = ".by-hand.dump"
 
 // unfinished ends the name of a backup that is still written.
 const unfinished = ".partial"
 
-// Keep saves the database in a folder of this computer, which it makes if only that is
-// missing, and leaves settings.BackupsKept there: deleteOld says which. It needs no storage
-// and no key. A folder that exists keeps its rights, but the files are only for their
-// owner. An error together with a backup means that this one is good, but an old one could
-// not be deleted.
+// Keep saves the database for a person in a folder of this computer, which it makes if only
+// that is missing. It deletes no other backup, whatever happens: on a bad day somebody may
+// make several, and need the first. It needs no storage and no key. A folder that exists
+// keeps its rights, but the files are only for their owner.
 func Keep(ctx context.Context, folder, databaseURL, pgDump, version string) (Kept, error) {
+	return keep(ctx, folder, databaseURL, pgDump, version, false)
+}
+
+// KeepForDeploy is Keep before migrations. It leaves settings.BackupsKept of those that
+// deploys have made: deleteOld says which. An error together with a backup means that this
+// one is good, but an old one could not be deleted.
+func KeepForDeploy(ctx context.Context, folder, databaseURL, pgDump, version string) (Kept, error) {
+	return keep(ctx, folder, databaseURL, pgDump, version, true)
+}
+
+func keep(ctx context.Context, folder, databaseURL, pgDump, version string, deploy bool) (Kept, error) {
 	ctx, cancel := context.WithTimeout(ctx, settings.BackupTimeout)
 	defer cancel()
 	if err := os.Mkdir(folder, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return Kept{}, fmt.Errorf("cannot make the folder for backups: %w", withoutPath(err))
 	}
-	k := Kept{Made: time.Now().UTC().Truncate(time.Second)}
-	ending := "-" + notInName.ReplaceAllString(version, "_") + ".dump"
-	name := k.Made.Format(nameTime) + ending
-	k.Path = filepath.Join(folder, name)
+	ending := "-" + notInName.ReplaceAllString(version, "_")
+	if deploy {
+		ending += ".dump"
+	} else {
+		ending += byHand
+	}
+	k, name := Kept{}, ""
+	for { // the name has the second, and must not be the one of another backup
+		k.Made = time.Now().UTC().Truncate(time.Second)
+		name = k.Made.Format(nameTime) + ending
+		k.Path = filepath.Join(folder, name)
+		if _, err := os.Lstat(k.Path); err != nil || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	// What killed processes left is no backup, and may be what fills the disk.
 	leftErr := deleteUnfinished(folder)
-	size, err := writeOrMakeRoom(folder, name, ending, func(w io.Writer) error {
+	write := func(w io.Writer) error {
 		cmd, err := dumpCommand(ctx, databaseURL, pgDump)
 		if err != nil {
 			return err
 		}
 		return runDump(ctx, cmd, w)
-	})
-	k.Size = size
+	}
+	var err error
+	if deploy {
+		k.Size, k.Deleted, err = writeOrMakeRoom(folder, name, ending, write)
+	} else {
+		k.Size, err = writeWhole(k.Path, write)
+	}
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return Kept{}, fmt.Errorf("the backup took longer than %v: %w", settings.BackupTimeout, ctx.Err())
@@ -67,7 +98,11 @@ func Keep(ctx context.Context, folder, databaseURL, pgDump, version string) (Kep
 	case err != nil:
 		return Kept{}, withoutConnection(err)
 	}
-	_, err = deleteOld(folder, ending, name, settings.BackupsKept)
+	if deploy {
+		var deleted []string
+		deleted, err = deleteOld(folder, ending, name, settings.BackupsKept)
+		k.Deleted = append(k.Deleted, deleted...)
+	}
 	if err = errors.Join(leftErr, err); err != nil {
 		return k, fmt.Errorf("cannot delete old backups: %w", withoutPath(err))
 	}
@@ -76,16 +111,17 @@ func Keep(ctx context.Context, folder, databaseURL, pgDump, version string) (Kep
 
 // writeOrMakeRoom writes the backup. Only if the disk is full, it deletes old ones first and
 // tries once more: a backup that fails for another reason must not cost a good one.
-func writeOrMakeRoom(folder, name, ending string, write func(io.Writer) error) (int64, error) {
+func writeOrMakeRoom(folder, name, ending string, write func(io.Writer) error) (size int64, deleted []string, err error) {
 	path := filepath.Join(folder, name)
-	size, err := writeWhole(path, write)
+	size, err = writeWhole(path, write)
 	if !isFull(err) {
-		return size, err
+		return size, nil, err
 	}
-	if deleted, _ := deleteOld(folder, ending, "", settings.BackupsKept); deleted == 0 {
-		return 0, err
+	if deleted, _ = deleteOld(folder, ending, "", settings.BackupsKept); len(deleted) == 0 {
+		return 0, nil, err
 	}
-	return writeWhole(path, write)
+	size, err = writeWhole(path, write)
+	return size, deleted, err
 }
 
 func isFull(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) }
@@ -151,16 +187,16 @@ func deleteUnfinished(folder string) error {
 // push out the older ones, they share one place: of the version that runs now, the first
 // backup stays, which is from before the first try, and the last one.
 //
-// Files with other names are not from here, and stay.
-func deleteOld(folder, ending, made string, keep int) (deleted int, err error) {
+// Those that a person has made do not count, and stay, as do files with other names.
+func deleteOld(folder, ending, made string, keep int) (deleted []string, err error) {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var others, same []string // ReadDir sorts them, so the oldest comes first
 	for _, e := range entries {
 		switch name := e.Name(); {
-		case !e.Type().IsRegular() || !keptName.MatchString(name) || name == made:
+		case !e.Type().IsRegular() || !keptName.MatchString(name) || strings.HasSuffix(name, byHand) || name == made:
 		case name[len(nameTime):] == ending:
 			same = append(same, name)
 		default:
@@ -180,7 +216,7 @@ func deleteOld(folder, ending, made string, keep int) (deleted int, err error) {
 			err = errors.Join(err, removeErr)
 			continue
 		}
-		deleted++
+		deleted = append(deleted, name)
 	}
 	return deleted, err
 }

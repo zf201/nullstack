@@ -113,7 +113,7 @@ The secret of that key.
 
 ### `BACKUP_PG_DUMP`
 
-The path of `pg_dump`, such as `/usr/lib/postgresql/19/bin/pg_dump`. Default: the one in `PATH`. It must not be older than the database server. `app backup --keep` uses it also if `UsesBackups` is `false`.
+The path of `pg_dump`, such as `/usr/lib/postgresql/19/bin/pg_dump`. Default: the one in `PATH`. It must not be older than the database server. `app backup --keep` and a deploy use it also if `UsesBackups` is `false`.
 
 ## Optional
 

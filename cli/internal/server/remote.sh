@@ -295,7 +295,7 @@ backup() {
   local dump before
   mkdir -p backups || fail "cannot make the folder backups; is the disk full?"
   before=$(find backups -name "*-$1.dump")
-  step "the backup" 3700 "$1" backup --keep backups
+  step "the backup" 3700 "$1" backup --deploy backups
   while read -r dump; do
     [[ $'\n'$before$'\n' == *$'\n'"$dump"$'\n'* ]] || return 0
   done < <(find backups -name "*-$1.dump" -size +0)

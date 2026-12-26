@@ -132,7 +132,7 @@ func TestAllowedOriginsReachTheAPI(t *testing.T) {
 
 func TestRunRejectsUnknownCommand(t *testing.T) {
 	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run", "a", "extra"}, {"backup", "extra"},
-		{"check", "extra"}, {"status"}, {"status", "--json", "extra"}, {"backup", "--keep"}, {"backup", "--keep", ""}, {"backup", "--keep", "--status"}} {
+		{"check", "extra"}, {"status"}, {"status", "--json", "extra"}, {"backup", "--keep"}, {"backup", "--keep", ""}, {"backup", "--deploy"}, {"backup", "--deploy", "--keep"}, {"backup", "--keep", "--status"}} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), args, &bytes.Buffer{}, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "serve") {

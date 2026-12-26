@@ -206,7 +206,7 @@ func load(getenv func(string) string, choice choices) (Config, error) {
 		found.constant("CacheStore", " must be postgres, memory or redis")
 	}
 
-	if choice.backupsKept < 1 { // "app backup --keep" works without UsesBackups too
+	if choice.backupsKept < 1 { // a deploy makes one without UsesBackups too
 		found.constant("BackupsKept", " must be at least 1, or a deploy would delete the backup that it makes")
 	}
 	if choice.usesBackups {

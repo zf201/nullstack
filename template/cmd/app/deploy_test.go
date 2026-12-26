@@ -284,7 +284,7 @@ func TestRunBackupKeep(t *testing.T) {
 	}
 	code, stdout, stderr := command(t, "backup", "--keep", folder)
 	kept := files()
-	if code != 0 || stderr != "" || len(kept) != 1 || !regexp.MustCompile(`^\d{8}T\d{6}Z-dev\.dump$`).MatchString(kept[0]) {
+	if code != 0 || stderr != "" || len(kept) != 1 || !regexp.MustCompile(`^\d{8}T\d{6}Z-dev\.by-hand\.dump$`).MatchString(kept[0]) {
 		t.Fatalf("keep = %d, %q, and the folder has %q", code, stderr, kept)
 	}
 	uploaded := storage.Files()
@@ -303,14 +303,23 @@ func TestRunBackupKeep(t *testing.T) {
 		t.Errorf("keep without the storage = %d, %q, and the folder has %q", code, stderr, files())
 	}
 
-	// Without backups it needs no storage. Of one version, the first and the last stay.
+	// Without backups it needs no storage. A deploy keeps the first and the last of one version,
+	// says what it deletes, and leaves those of a person alone.
 	changeConfig(t, func(cfg *config.Config) { cfg.Backup = nil })
 	time.Sleep(time.Second)
-	if code, stdout, stderr := command(t, "backup", "--keep", folder); code != 0 || strings.Contains(stdout, "made") || len(files()) != 2 {
+	if code, stdout, stderr := command(t, "backup", "--keep", folder); code != 0 || strings.Contains(stdout, "made") || len(files()) != 3 {
 		t.Errorf("keep without backups = %d, %q, %q", code, stdout, stderr)
 	}
+	for _, name := range []string{"20200101T000000Z-dev.dump", "20200102T000000Z-dev.dump"} {
+		if err := os.WriteFile(filepath.Join(folder, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, stdout, stderr := command(t, "backup", "--deploy", folder); code != 0 || !strings.Contains(stdout, "deleted "+filepath.Join(folder, "20200102T000000Z-dev.dump")+",") || len(files()) != 5 {
+		t.Errorf("a deploy = %d, %q, %q", code, stdout, stderr)
+	}
 	t.Setenv("DATABASE_URL", "postgres://s3cret-user:s3cret@127.0.0.1:1/s3cret-db?sslmode=disable")
-	if code, _, stderr := command(t, "backup", "--keep", folder); code != 1 || !strings.Contains(stderr, "nothing answers") || strings.Contains(stderr, "s3cret") || len(files()) != 2 {
+	if code, _, stderr := command(t, "backup", "--keep", folder); code != 1 || !strings.Contains(stderr, "nothing answers") || strings.Contains(stderr, "s3cret") || len(files()) != 5 {
 		t.Errorf("keep without a database = %d, %q", code, stderr)
 	}
 }
