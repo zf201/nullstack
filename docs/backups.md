@@ -222,79 +222,109 @@ Jobs that were waiting in the backup are deleted, because most of them were done
 
 ### Only one table is gone
 
-`null status` names the tables that are missing. If the others are fine, bring back only what is missing: what people have entered in the others since the backup stays. Do steps 1, 3 and 4 above first. Here, `customers` is the table, and `shop` the database and its user. All commands are for the server, unless it says otherwise. They try everything first and take it back, so nothing changes before step 5.
+`null status` names the tables that are missing. If the others are fine, bring back only what is missing: what people have entered in the others since the backup stays. Do steps 1, 3 and 4 above first. Here, `customers` is the table, and `shop` the database and its user. Nothing changes before step 5, so you can begin again at any time. For a table that begins with `river_`, [see below](#a-table-that-begins-with-river_).
 
-1. **Take the table out of the backup.** One from before the loss, of course. If it is in the storage, first get it [onto your computer](#by-hand), and then to the server: `scp -P 22 shop.dump you@server.example.com:apps/shop/backups/`. That copy is not encrypted, so delete it afterwards.
+1. **On the server, take the table out of the backup.** One from before the loss, of course. If it is in the storage, first get it [onto your computer](#by-hand), and then to the server: `scp -P 22 shop.dump you@server.example.com:apps/shop/backups/`. That copy is not encrypted, so delete it afterwards.
 
    ```sh
    cd ~/apps/shop && umask 077
    copy=backups/20270131T140731Z-20270131-140509-3f2a91c4b5d6.dump
-   pg_restore -l $copy | grep -E ' customers( |_)' > customers.list
+   pg_restore -l $copy | grep -E ' customers( |\.)|(INDEX|SEQUENCE|BY|SET) (public )?customers_' > customers.list
    pg_restore -L customers.list --no-owner -f customers.sql $copy
-   cat customers.list
+   pg_restore --data-only -t goose_db_version -f - $copy | grep '^[0-9]' | cut -f 2 | sort -n | tail -1
    ```
 
-   The list has the table, its rows (`TABLE DATA`), indexes, constraints, sequences and rights (`ACL`). Delete lines from the file `customers.list` that belong to another table, such as `customers_archive`, and run the second `pg_restore` again.
+   The last command prints the number of the last migration that the backup has.
 
-2. **Look for what has another name.** This shows the indexes of the table, and the foreign keys of other tables that lead to it. Those are gone as well:
+2. **On your computer, collect what the backup does not have.** Go to the version that is live: its commit is the last part of the version in `null status`. If `null db migrate` warns about your database, `null db reset` makes it new, and deletes the data on your computer.
 
    ```sh
-   pg_restore --section=post-data -f - $copy | grep -E ' (ON|REFERENCES) public\.customers[ (]'
+   git switch --detach 3f2a91c4b5d6
+   null db migrate
+   : > later.sql
    ```
 
-   If a name there is not in `customers.list`, such as `orders_customer_fk`, take it into the first step, and run both `pg_restore` again: `grep -E ' customers( |_)| orders_customer_fk '`. Do the same with the name of a view that reads the table.
-
-3. **Add what newer migrations did to the table.** The database remembers that they were applied, so `migrate` does not run them again, and the table would lack their columns. This shows the migrations that the backup has, with their number in the second column:
-
-   ```sh
-   pg_restore --data-only -t goose_db_version -f - $copy | grep '^[0-9]'
-   touch later.sql
-   ```
-
-   If `db/migrations` has files with a higher number that change `customers`, take the part "Up" of each, the oldest first. On your computer:
+   Migrations that are newer than the backup count as applied, so the server does not run them again. For each file with a higher number than the one above, the lowest first:
 
    ```sh
    sed -n '/+goose Up/,/+goose Down/p' db/migrations/00007_customer_phone.sql >> later.sql
    ```
 
-   In `later.sql`, delete what is about other tables, because they have it already, and the word `CONCURRENTLY`. Then `scp -P 22 later.sql you@server.example.com:apps/shop/`.
+   In `later.sql`, keep only what changes `customers` itself, and views that read it. Other tables have their part already. Delete the word `CONCURRENTLY`, too. The foreign keys of other tables that lead to `customers` went with it. This gets all of them, and the indexes:
 
-4. **Rehearse it.** This does everything and takes it back at the end:
+   ```sh
+   null db shell > links.sql <<'END'
+   COPY (
+     SELECT replace(pg_get_indexdef(indexrelid), ' INDEX ', ' INDEX IF NOT EXISTS ') || ';'
+     FROM pg_index WHERE indrelid = 'customers'::regclass
+     UNION ALL
+     SELECT format('ALTER TABLE %s ADD CONSTRAINT %I %s;', conrelid::regclass, conname, pg_get_constraintdef(oid))
+     FROM pg_constraint WHERE confrelid = 'customers'::regclass AND conrelid <> confrelid AND conparentid = 0
+   ) TO STDOUT;
+   END
+   ```
+
+   Then `scp -P 22 later.sql links.sql you@server.example.com:apps/shop/`.
+
+3. **On the server, rehearse it.** This does everything and takes it back at the end:
 
    ```sh
    { echo 'BEGIN;'; sed '1,60{/^SET transaction_timeout/d}' customers.sql; echo 'SET search_path = public;'
-     cat later.sql; echo; echo 'SELECT count(*) FROM customers;'; } > repair.sql
+     cat later.sql; echo; cat links.sql; echo '\o table.txt'; echo 'SELECT max(version_id) FROM goose_db_version;'
+     echo '\d customers'; echo '\o'; echo 'SELECT count(*) FROM customers;'; } > repair.sql
    { cat repair.sql; echo 'ROLLBACK;'; } | psql -h 127.0.0.1 -p 5432 -U shop -d shop -X -q -v ON_ERROR_STOP=1
    ```
 
    It has to end with the number of rows, and without `ERROR`.
 
-   **If it says `violates foreign key constraint`,** another table has rows that belong to customers who are newer than the backup. Then let Postgres check that constraint only for what comes from now on, and rehearse again:
+   **If it says `already exists`** about `customers` itself, the table is still there, and this way is not for it. About anything else, such as the sequence of a table `customers_archive`: delete that from `later.sql`, or its line from `customers.list` and run the second `pg_restore` again. Then rehearse again.
+
+   **If it says `violates foreign key constraint`,** rows lead to others that are not there: those of another table to customers who are newer than the backup, or restored ones to what was deleted since. Let Postgres check that constraint only for what comes from now on, and rehearse again:
 
    ```sh
-   sed -i '/ADD CONSTRAINT orders_customer_fk /s/;$/ NOT VALID;/' customers.sql
+   sed -i '/CONSTRAINT orders_customer_fk /s/;$/ NOT VALID;/' customers.sql links.sql
    ```
 
-   Those rows stay, and show you later whom to enter again.
+   The rows stay, and show you whom to enter again. Whoever is entered again has a new `id`, so those rows need it too. After that, `ALTER TABLE orders VALIDATE CONSTRAINT orders_customer_fk` checks them all.
 
-   **If it says `already exists`,** the table is still there. This way is only for one that is gone completely.
-
-5. **Do it.** The same, with another last word:
+4. **On your computer, compare.** Only this shows whether something was forgotten:
 
    ```sh
-   { cat repair.sql; echo 'COMMIT;'; } | psql -h 127.0.0.1 -p 5432 -U shop -d shop -X -q -v ON_ERROR_STOP=1
-   ./app migrate --status
+   scp -P 22 you@server.example.com:apps/shop/table.txt .
+   { echo 'SELECT max(version_id) FROM goose_db_version;'; echo '\d customers'; } | null db shell | diff table.txt - && echo same
    ```
 
-   The second command must not name a missing migration.
+   `same`, or only a difference in `NOT VALID`, is right. If the number at the top is another one, your computer is not at the live version: step 2 again. A line with `>` is missing on the server: add its statement from `db/migrations` to `later.sql` there, and rehearse again. A line with `<` is only on the server, such as an index that somebody made by hand. Rights, comments and views are not compared.
 
-6. **Start the app** with `null restart`, look at `null status` and at the app, and go on with step 7 above. Then delete the files, which hold the data of real people:
+5. **On the server, do it.** The same as the rehearsal, with another last word:
 
    ```sh
-   rm customers.list customers.sql later.sql repair.sql
+   { cat repair.sql; echo 'COMMIT;'; } | psql -h 127.0.0.1 -p 5432 -U shop -d shop -X -q -v ON_ERROR_STOP=1 &&
+     ./app migrate --status
    ```
 
-If the tables of the app are not in the schema `public`, write yours in place of `public`.
+   At the end, `./app migrate --status` must not name a missing migration.
+
+6. **Start the app** with `null restart`, look at `null status` and at the app, and go on with step 7 above. Then delete the files on the server, which hold the data of real people:
+
+   ```sh
+   rm customers.list customers.sql later.sql links.sql repair.sql table.txt
+   ```
+
+**A name that SQL has to quote,** such as `order`, gets its quotes everywhere but in step 1: `'"order"'::regclass`, `\d "order"`. **If several tables are gone,** begin with the one that the others lead to, and delete the lines of tables that are still missing from `links.sql`: they come back with those. **If the tables are not in the schema `public`,** write yours in its place; the comparison then differs in the names of the schemas.
+
+#### A table that begins with river_
+
+These hold only the jobs, so do not take them from a backup: old jobs would run again, and send their mails again. Make all of them new and empty. **This deletes the jobs that wait,** and their mails are not sent. On the server, while the app is stopped:
+
+```sh
+cd ~/apps/shop
+psql -h 127.0.0.1 -p 5432 -U shop -d shop -X -q -v ON_ERROR_STOP=1 -c 'DROP TABLE IF EXISTS river_job, river_leader, river_queue, river_client, river_client_queue, river_notification, river_migration CASCADE;
+  DROP FUNCTION IF EXISTS river_job_notify, river_job_state_in_bitmask; DROP TYPE IF EXISTS river_job_state'
+./app migrate
+```
+
+Then `null restart`.
 
 ### If the host gives you only one database
 
