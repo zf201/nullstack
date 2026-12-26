@@ -267,12 +267,16 @@ func (s *Setup) visit(ctx context.Context, patience time.Duration) (good, broken
 	}
 	var a answer
 	healthy := func() bool { return a.status == http.StatusOK && strings.Contains(a.body, `"ok":true`) }
+	// Without PHP the text of start.php has these words too, but then the status is another.
+	closed := func() bool {
+		return a.status == http.StatusServiceUnavailable && strings.Contains(a.body, deploy.ClosedPage)
+	}
 	for deadline := time.Now().Add(patience); ; {
 		a, err = s.get(ctx, place)
 		if err == nil && place == "/health" && healthy() {
 			s.refuses, err = s.refused(ctx)
 		}
-		if err == nil && (place == "/" || healthy() && !s.refuses || strings.Contains(a.body, deploy.ClosedPage)) || ctx.Err() != nil || time.Now().After(deadline) {
+		if err == nil && (place == "/" || healthy() && !s.refuses || closed()) || ctx.Err() != nil || time.Now().After(deadline) {
 			break
 		}
 		select {
@@ -291,11 +295,11 @@ func (s *Setup) visit(ctx context.Context, patience time.Duration) (good, broken
 		return "answers, but refuses visitors", "", nil
 	case place == "/health" && healthy():
 		return s.Target.Address + " shows the app", "", nil
-	case strings.Contains(a.body, deploy.ClosedPage):
-		return s.Target.Address + " says that it is closed for now, because the app is stopped", "", nil
 	case strings.Contains(a.body, "<?php"):
 		warn("PHP", "the web server does not run PHP for this domain. So visitors see the text of start.php when the app does not run", "switch PHP on for the domain in the control panel of the host")
 		return s.Target.Address + " leads to null", "", nil
+	case closed():
+		return s.Target.Address + " says that it is closed for now, because the app is stopped", "", nil
 	case a.status == http.StatusServiceUnavailable && strings.Contains(a.body, starting):
 		if place == "/health" {
 			warn("Address", "the app does not answer, so visitors see \"Starting, one moment.\"", "null logs says why")

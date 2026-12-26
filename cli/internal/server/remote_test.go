@@ -277,6 +277,7 @@ func TestCommands(t *testing.T) {
 	}
 	s.want(0, "live: "+v, nil, "activate "+v)
 	s.wantLive(v, "")
+	time.Sleep(time.Second) // ps counts whole seconds
 	if st := s.status(); st.App == nil || st.App.Version != v || !slices.Equal(st.Releases, []string{v}) || st.MemoryBytes < 1<<20 || st.DiskBytes < 1<<20 || st.UptimeSeconds < 1 {
 		t.Errorf("status = %+v", st)
 	}
