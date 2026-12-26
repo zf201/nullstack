@@ -128,21 +128,28 @@ If `web/package-lock.json` is not the one of the main branch, it also checks [th
 
 #### Unsafe migrations
 
-During a deploy the old version of the app still runs on the new tables. So `null check` refuses a migration that has `DROP`, `RENAME` or `SET SCHEMA`, changes the type of a column, or makes one `NOT NULL` without a default:
+During a deploy the old version of the app still runs on the new tables. So `null check` refuses a migration that
+
+- has `DROP`, `RENAME` or `SET SCHEMA`, except for a constraint that goes
+- changes the type of a column, or makes one `NOT NULL` without a default
+- adds a `UNIQUE`, `CHECK`, `FOREIGN KEY` or `PRIMARY KEY` to a table that was there, because the old version may write what it refuses
+- changes every row: `TRUNCATE`, or `DELETE` or `UPDATE` without a `WHERE`
+
+It says where:
 
 ```text
 migrations
 db/migrations/00012_phone.sql:2: DROP COLUMN phone of customers: the old version may still use it
 ```
 
-What the same file has made is free. For the rest, [make the change in two deploys](add-a-field.md#remove-or-change-a-field). When no version that still runs can fail, say why in a line of its own above the statement, or above its part:
+What the same file has made is free: a table, or a rule for a column that is new. So is a `CHECK` that replaces one with the same name, as when you [add a value to a choice](api-and-types.md#add-a-value-to-a-choice). For the rest, [make the change in two deploys](add-a-field.md#remove-or-change-a-field). When no version that still runs can fail, say why in a line of its own above the statement, or above its part:
 
 ```sql
 -- safe: version 1.4.0, live since May, no longer reads it
 ALTER TABLE customers DROP COLUMN phone;
 ```
 
-It reads all migrations. You may add such a comment to one that was applied: comments are no edit. It does not see what a function does that a migration calls, nor whether a new `UNIQUE` or `CHECK` refuses what the old version writes.
+It reads all migrations. You may add such a comment to one that was applied: comments are no edit. It does not see what a function does that a migration calls, nor whether the new `CHECK` allows less than the one it replaces.
 
 ### `null gen`
 
@@ -405,7 +412,7 @@ Runs the web server and the jobs.
 |---|---|
 | `--no-jobs` | save jobs but do not run them |
 
-In production two processes of the same user can have the same port. So a new version can start before the old one stops, and no request fails. In development and tests the second one says that the port is taken. At a `SIGTERM` the app finishes what it does, for at most 17 seconds. To try another version next to the one that runs, use another port: `PORT=8081 app serve --no-jobs`.
+In production two processes of the same user can have the same port. So a new version can start before the old one stops, and a deploy does not interrupt the app. It takes the port only once it can answer. In the moment in which the old one leaves the port, a single request can fail. In development and tests the second one says that the port is taken. At a `SIGTERM` the app finishes what it does, for at most 17 seconds. To try another version next to the one that runs, use another port: `PORT=8081 app serve --no-jobs`.
 
 `GET /health` answers `{"ok":true,"version":"…"}` when the app is ready.
 

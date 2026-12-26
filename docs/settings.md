@@ -33,7 +33,7 @@ On your computer the settings are in `.env`. `null new` makes it from `.env.exam
 - One exception protects your data: if `DATABASE_URL` in the environment names another database than `.env`, `null dev` and the `null db` commands refuse to run. It is often left over from another project. Run `unset DATABASE_URL`, or change `.env`.
 - Each line is `NAME=value`. The value may be in quotes. A `#` starts a comment only at the start of a line.
 - `.env` is never committed. `.env.example` is, so it holds no secrets.
-- A message about a wrong setting never shows a password. If the database does not answer, the message has its user, name, host and port.
+- A message about a wrong setting never shows a password. If the database does not answer, the message says why, but not where it is: what the app says and logs can be read from outside of the server.
 
 `DATABASE_URL`, `SMTP_URL` and `REDIS_URL` can hold a password. Percent-encode special characters in it, such as `/` as `%2F` and `@` as `%40`.
 

@@ -115,9 +115,9 @@ app backup --keep backups
 app migrate
 ```
 
-The first command saves the database as a file in the folder `backups`, such as `20270131T030000Z-v1.4.0.dump`, and leaves the newest 7 there (`BackupsKept` in `settings.go`). Then it encrypts that file and uploads it into `other/`. If `UsesBackups` is `false`, there is only the file. If the upload fails, the command fails and says so, but the file stays.
+The first command saves the database as a file in the folder `backups`, such as `20270131T030000Z-v1.4.0.dump`, and leaves the newest 7 there (`BackupsKept` in `settings.go`). If you try the same version again, only its first backup, from before the first try, and its last one stay, so that many tries do not push out the older ones. Then the command encrypts that file and uploads it into `other/`. If `UsesBackups` is `false`, there is only the file. If the upload fails, the command fails and says so, but the file stays.
 
-**These files are not encrypted**, so that you can go back quickly, without the private key. Only the user of the app can read them. Keep the folder outside of what the web server shows. They have the data of people who may have deleted their account since: delete the folder when you no longer need it.
+**These files are not encrypted**, so that you can go back quickly, without the private key. Only the user of the app can read them. If you made the folder yourself, others may still see their names: `chmod 700 backups`. If the disk is full, the command says so: delete old files in this folder. Keep the folder outside of what the web server shows. They have the data of people who may have deleted their account since: delete the folder when you no longer need it.
 
 To load one, use `pg_restore` as in [the worst day](#the-worst-day), without `age`: give it the file instead of what `age` prints.
 

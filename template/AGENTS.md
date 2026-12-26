@@ -70,7 +70,7 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
   `version`. As `Update`, but its SQL sets only `done`, and `version = version + 1`.
 - **Delete:** `httpx.ByID` in, `httpx.NoContent` out, `db.UsedBy` if rows refer to it.
 - **A choice:** a string type with constants, `enum:"a,b"` in each tag, a `CHECK` in the
-  table. A new value needs all three, and a migration that replaces the `CHECK` (`-- safe:`).
+  table. A new value needs all three, and a migration that replaces the `CHECK` (same name).
 - **Optional text:** `NOT NULL DEFAULT ''`; `omitempty` only in the type of a new record.
 - **A day:** `date` in the table, a `string` with `format:"date"` in the API,
   `day.Parse` and `Format(time.DateOnly)` between them. `day.Today()` for today. If it
@@ -116,8 +116,8 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
 
 - Postgres 13 must do. IDs are `uuid` from `gen_random_uuid()`, times are `timestamptz`.
 - During a deploy the old version runs on the new tables. So add first, with a default if it
-  is required. `null check` refuses `DROP`, `RENAME` and new types: use them in a later
-  release, when no version that runs needs the old, with `-- safe: <why>` in a line above.
+  is required. `null check` refuses `DROP`, `RENAME`, new types, new rules for old columns,
+  and changes of every row: do them in a later release, with `-- safe: <why>` in a line above.
 - A migration runs once, in a transaction. Never edit one that was applied: add another.
 - Rows that must not be in a backup: `settings.BackupWithoutRows`. Files are in none.
 

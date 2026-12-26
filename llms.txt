@@ -21,7 +21,7 @@ Status: early. There is no deployment yet. Anyone can sign up, and signs in with
 
 - [README](https://raw.githubusercontent.com/zf201/nullstack/main/README.md): to decide whether nullstack fits: what is included, and its status
 - [Getting started](https://raw.githubusercontent.com/zf201/nullstack/main/docs/getting-started.md): to install the tools, make a project, generate a module with `null make module`, and add a rule to it
-- [Add a field](https://raw.githubusercontent.com/zf201/nullstack/main/docs/add-a-field.md): to change a module by hand, from the migration to the screen, or to remove, rename or require a field without failed requests
+- [Add a field](https://raw.githubusercontent.com/zf201/nullstack/main/docs/add-a-field.md): to change a module by hand, from the migration to the screen, or to remove, rename or require a field while the app runs
 - [AGENTS.md of the template](https://raw.githubusercontent.com/zf201/nullstack/main/template/AGENTS.md): before changing code, if you have no project yet; otherwise read the project's own
 
 ## Reference
