@@ -20,10 +20,10 @@ If `null` is not installed, `go run ./cmd/dev check` is `null check`, and so on.
 | `null job run <kind>` | to run a job now; without a kind it lists them |
 | `null routes`, `null about --json` | to see the API; versions, which settings are set, pending migrations |
 | `null doctor` | when something does not work here; it says how to repair it |
+| `null status`, `null logs --errors` | to see how the app on the server is. Never run `null deploy`, `rollback`, `restart`, `stop`, `restore` or `setup`, or change a setting there: that is for a person |
 
-The linters guard the layers below; each finding says what to do. After cloning:
-`npm ci --prefix web`. One Go test: `go test ./internal/modules/users -run TestName`.
-One web test, by a part of its file name: `npm test --prefix web -- FormDialog`.
+The linters guard the layers below. After cloning: `npm ci --prefix web`. One Go test:
+`go test ./internal/modules/users -run TestName`. One web test: `npm test --prefix web -- FormDialog`.
 
 ## Map
 
@@ -70,7 +70,7 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
   `version`. As `Update`, but its SQL sets only `done`, and `version = version + 1`.
 - **Delete:** `httpx.ByID` in, `httpx.NoContent` out, `db.UsedBy` if rows refer to it.
 - **A choice:** a string type with constants, `enum:"a,b"` in each tag, a `CHECK` in the
-  table. A new value needs all three, with a migration that replaces the `CHECK`.
+  table. A new value needs all three, and a migration that replaces the `CHECK` (same name).
 - **Optional text:** `NOT NULL DEFAULT ''`; `omitempty` only in the type of a new record.
 - **A day:** `date` in the table, a `string` with `format:"date"` in the API,
   `day.Parse` and `Format(time.DateOnly)` between them. `day.Today()` for today. If it
@@ -114,10 +114,10 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
 
 ## Database
 
-- Postgres 13 is the oldest version the app must run on. IDs are `uuid` from
-  `gen_random_uuid()`, times are `timestamptz`.
-- During a deploy the old version of the app runs on the new tables. So add first, and
-  remove or rename in a later release. A new required column needs a default.
+- Postgres 13 must do. IDs are `uuid` from `gen_random_uuid()`, times are `timestamptz`.
+- During a deploy the old version runs on the new tables. So add first, with a default if it
+  is required. `null check` refuses `DROP`, `RENAME`, new types, new rules for old columns,
+  and changes of every row: do them in a later release, with `-- safe: <why>` in a line above.
 - A migration runs once, in a transaction. Never edit one that was applied: add another.
 - Rows that must not be in a backup: `settings.BackupWithoutRows`. Files are in none.
 

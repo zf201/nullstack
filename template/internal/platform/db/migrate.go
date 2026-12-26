@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"path"
 	"strings"
 
@@ -27,7 +28,8 @@ const migrationLock int64 = 0x6d696772617465 // "migrate"
 // Migrate applies the app's migrations and then River's, and returns the names of
 // those it applied, also when a later one fails.
 func Migrate(ctx context.Context, url string, l *slog.Logger) (applied []string, err error) {
-	return migrate(ctx, url, appdb.Migrations, l)
+	applied, err = migrate(ctx, url, appdb.Migrations, l)
+	return applied, connectionBroke(err)
 }
 
 func migrate(ctx context.Context, url string, fsys fs.FS, l *slog.Logger) ([]string, error) {
@@ -71,6 +73,20 @@ func explainLock(err error) error {
 // Pending returns the names of the migrations that Migrate would apply. It changes
 // nothing.
 func Pending(ctx context.Context, url string) ([]string, error) {
+	names, err := pending(ctx, url)
+	return names, connectionBroke(err)
+}
+
+// connectionBroke marks an error of the network as Unreachable too: it names the address of
+// the database, which the commands do not say.
+func connectionBroke(err error) error {
+	if _, ok := errors.AsType[*net.OpError](err); ok && !Unreachable(err) {
+		return fmt.Errorf("%w: %w", errUnreachable, err)
+	}
+	return err
+}
+
+func pending(ctx context.Context, url string) ([]string, error) {
 	pool, err := Open(ctx, url)
 	if err != nil {
 		return nil, err

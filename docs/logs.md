@@ -2,7 +2,7 @@
 
 This page shows what the app writes to its log, and how to find something in it.
 
-The log has one JSON object on each line. Under `null dev` it is in the terminal, on the lines that start with `api`.
+The log has one JSON object on each line. Under `null dev` it is in the terminal, on the lines that start with `api`. On a server that `null setup` has prepared, [`null logs`](commands.md#null-logs) shows it.
 
 ```json
 {"time":"2026-12-24T17:00:07.064674+01:00","level":"INFO","msg":"request","requestId":"2e5b5fd2-67cd-402f-aaf9-6a7c8508bc19","method":"POST","route":"/api/customers","status":201,"durationMs":10}

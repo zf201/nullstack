@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -121,7 +123,36 @@ func dbUp(ctx context.Context, t *tool, _ []string) error {
 		return err
 	}
 	fmt.Fprintf(t.out, "%s database %s is running on %s:%s\n", fine.on(t.out), local.Name, local.Host, local.Port)
-	return nil
+	if _, err := local.Container(ctx); err != nil {
+		return nil // not the one of compose.yaml
+	}
+	server, err := db.ServerVersion(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	wanted, err := composeVersion()
+	if err == nil && wanted != "" && wanted != strconv.Itoa(db.Major(server)) {
+		finding{mark: warn, what: "version", text: fmt.Sprintf("it is Postgres %d, and compose.yaml names %s now", db.Major(server), wanted), fix: newVersion}.write(t.out)
+	}
+	return err
+}
+
+// newVersion is how to get another Postgres. Its files are not for the next version, so the
+// data goes, and only a person decides that.
+const newVersion = "docker compose down --volumes, which DELETES the data on this computer, then null db up and null db migrate"
+
+var composeImage = regexp.MustCompile(`(?m)^\s*image:\s*["']?postgres:(\d+)`)
+
+// composeVersion is the Postgres that compose.yaml names, or "" if it has another image.
+func composeVersion() (string, error) {
+	content, err := os.ReadFile("compose.yaml")
+	if err != nil {
+		return "", err
+	}
+	if found := composeImage.FindSubmatch(content); found != nil {
+		return string(found[1]), nil
+	}
+	return "", nil
 }
 
 // startDatabase starts the container if nothing answers at url yet.
@@ -136,6 +167,9 @@ func startDatabase(ctx context.Context, out io.Writer, url string) error {
 		if err != nil {
 			if taken := explainTakenPort(err); taken != nil {
 				return taken
+			}
+			if other := explainOtherVersion(ctx); other != nil {
+				return other
 			}
 			if _, silent := ask(ctx, "docker", "version", "--format", "{{.Server.Version}}"); silent != nil {
 				return fmt.Errorf("%w\nDocker does not answer. To start it: %s", err, startDocker(silent))
@@ -158,6 +192,23 @@ func startDatabase(ctx context.Context, out io.Writer, url string) error {
 	if err != nil {
 		// Not a reason to go without the app's own database.
 		fmt.Fprintf(out, "could not look for old test databases: %v\n", err)
+	}
+	return nil
+}
+
+// explainOtherVersion returns nil if the database did not start for another reason than a new
+// version in compose.yaml. Both texts are from the image.
+func explainOtherVersion(ctx context.Context) error {
+	log, err := output(ctx, "", "docker", "compose", "logs", "--tail", "40", "postgres")
+	switch {
+	case err != nil:
+		return nil
+	case bytes.Contains(log, []byte("in 18+, these Docker images")):
+		return fmt.Errorf("from version 18 on, compose.yaml needs the volume at /var/lib/postgresql, without /data at its end.\n"+
+			"If there is data of an older version on this computer: %s", newVersion)
+	case bytes.Contains(log, []byte("incompatible with server")):
+		return fmt.Errorf("the data on this computer is from another version of Postgres than compose.yaml names now.\n"+
+			"Name the old one again, or start without the data: %s", newVersion)
 	}
 	return nil
 }

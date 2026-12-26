@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/settings"
@@ -63,6 +64,18 @@ func CheckAddress(address string) error {
 	return nil
 }
 
+// errUnreachable marks that Open could not connect.
+var errUnreachable = errors.New("cannot reach the database")
+
+// Unreachable reports whether the error says that a connection could not be made: by Open,
+// or later by its pool.
+func Unreachable(err error) bool {
+	if _, ok := errors.AsType[*pgconn.ConnectError](err); ok {
+		return true
+	}
+	return errors.Is(err, errUnreachable) || errors.Is(err, errInvalidURL)
+}
+
 // Open returns a pool for the database at url, after checking that it answers. No
 // statement on it may take longer than DatabaseStatementTimeout.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
@@ -98,7 +111,7 @@ func open(ctx context.Context, url, setting string, limit time.Duration) (*pgxpo
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach the database: %w", err)
+		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	return pool, nil
 }
@@ -118,6 +131,14 @@ func ServerVersion(ctx context.Context, url string) (string, error) {
 	// Some add their own to it: "13.23 (Debian 13.23-1.pgdg120+1)".
 	version, _, _ := strings.Cut(conn.Conn().PgConn().ParameterStatus("server_version"), " ")
 	return version, nil
+}
+
+// Tables returns the names of all tables, sorted, as SQL needs them: quoted if they have to be,
+// and with their schema if it is not public.
+func Tables(ctx context.Context, p *pgxpool.Pool) ([]string, error) {
+	rows, _ := p.Query(ctx, `SELECT CASE schemaname WHEN 'public' THEN '' ELSE quote_ident(schemaname) || '.' END || quote_ident(tablename)
+		FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1`)
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // InTx runs fn in one transaction, committed only when fn returns nil.

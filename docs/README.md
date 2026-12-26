@@ -5,7 +5,7 @@ This page lists the documentation, and says how to work on nullstack itself.
 | Page | Read it to |
 |---|---|
 | [Getting started](getting-started.md) | install the tools, make a project, a first module and its first rule |
-| [Add a field](add-a-field.md) | change a module by hand, from the table to the screen |
+| [Add a field](add-a-field.md) | change a module by hand, from the table to the screen; also remove or rename a field while the app runs |
 | [Structure](structure.md) | find out where code belongs, and why |
 | [Commands](commands.md) | look up a command or a flag |
 | [Settings](settings.md) | configure the app, or add a setting |
@@ -14,11 +14,10 @@ This page lists the documentation, and says how to work on nullstack itself.
 | [Accounts and sign-in](sign-in.md) | see how people sign in, and give records an owner |
 | [Jobs and mail](jobs-and-mail.md) | do work in the background, or send mail |
 | [Cache](cache.md) | keep a slow result for a while |
+| [Deploy](deploy.md) | put a project online on a hosting account, go back to the version before, and change its settings there |
 | [Backups](backups.md) | save the database every day, test a restore, and get data back |
 | [Logs](logs.md) | find out what the app did |
 | [Security](security.md) | see what is protected, and what is not yet |
-
-Coming: deployment to a server.
 
 Inside a project, `AGENTS.md` holds the rules for changing code. Here it is [template/AGENTS.md](../template/AGENTS.md).
 

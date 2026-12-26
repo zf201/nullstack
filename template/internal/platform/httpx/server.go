@@ -13,8 +13,11 @@ import (
 	"example.com/app/internal/settings"
 )
 
-// shutdownTimeout is a variable so that tests do not have to wait for it.
-var shutdownTimeout = settings.ShutdownTimeout
+// These are variables so that tests do not have to wait for them.
+var (
+	shutdownTimeout    = settings.ShutdownTimeout
+	requestReadTimeout = settings.RequestReadTimeout
+)
 
 // Serve answers requests on listener until ctx ends. It then stops accepting and
 // waits for open requests to finish, cutting off those that take too long.
@@ -46,11 +49,26 @@ func Serve(ctx context.Context, listener net.Listener, h http.Handler, l *slog.L
 
 func newServer(h http.Handler, l *slog.Logger) *http.Server {
 	return &http.Server{
-		Handler:           h,
+		Handler:           limitBodyTime(h),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute, // between two requests on a connection
-		ErrorLog:          slog.NewLogLogger(l.Handler(), slog.LevelError),
+		// Else net/http answers "OPTIONS *" itself, before OnlyFromProxy sees it.
+		DisableGeneralOptionsHandler: true,
+		ErrorLog:                     slog.NewLogLogger(l.Handler(), slog.LevelError),
 	}
+}
+
+// limitBodyTime is for bodies that no operation reads, such as with a 401 or a 404: net/http
+// waits for them before it answers. Operations then set their own limit. It is not
+// http.Server.ReadTimeout, which would also end the context of a slow handler.
+func limitBodyTime(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 {
+			// It fails only where no connection is, as in a test.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(requestReadTimeout))
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // Health reports that the app is up and which version it runs.

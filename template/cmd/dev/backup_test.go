@@ -29,6 +29,8 @@ type backupRig struct {
 	file     string // with the private key
 	maker    *backup.Maker
 	server   *pgxpool.Pool
+
+	publicKey string
 }
 
 func newBackupRig(t *testing.T) backupRig {
@@ -55,8 +57,14 @@ func newBackupRig(t *testing.T) backupRig {
 	testkit.Exec(t, server, "CREATE TABLE test_invoices AS SELECT i, 'č' || i AS title FROM generate_series(1, 42) AS i")
 	testkit.Exec(t, server, "INSERT INTO river_job (kind, args, max_attempts) VALUES ('customers.created', '{}', 3)")
 	testkit.Exec(t, server, "INSERT INTO cache_entries VALUES ('a', 'b', now())")
-	r.maker = backup.New(backup.Config{Storage: r.storage.Config, Host: "app.example.com", PublicKey: key[1], PGDump: testkit.PGDump(t)}, server.Config().ConnString(), "v1")
+	r.publicKey = key[1]
+	r.maker = r.makerFor(t, server.Config().ConnString())
 	return r
+}
+
+func (r backupRig) makerFor(t *testing.T, address string) *backup.Maker {
+	t.Helper()
+	return backup.New(backup.Config{Storage: r.storage.Config, Host: "app.example.com", PublicKey: r.publicKey, PGDump: testkit.PGDump(t)}, address, "v1")
 }
 
 // set replaces a line of the file with the private key.
@@ -159,6 +167,95 @@ func TestBackupCommands(t *testing.T) {
 	}
 }
 
+// On a server the tables can be in a schema with the name of the user there, whom the
+// computer of a developer does not have, or in one of the address or the role. Only the
+// private rows of the app stay out of a backup: another table of the same name keeps its own.
+func TestBackupOfSchemas(t *testing.T) {
+	r := newBackupRig(t)
+	testkit.Exec(t, r.server, `CREATE SCHEMA training; CREATE TABLE training.sessions AS SELECT generate_series(1, 77) AS i`)
+	testkit.Exec(t, r.server, `CREATE SCHEMA "a.b*?""C"; CREATE TABLE "a.b*?""C".cache_entries AS SELECT generate_series(1, 5) AS i`)
+	// Another app, with migrations of its own. Its name comes before the others.
+	testkit.Exec(t, r.server, `CREATE SCHEMA aa; CREATE TABLE aa.goose_db_version AS SELECT 1 AS i; CREATE TABLE aa.sessions AS SELECT 1 AS i`)
+
+	address, project := r.server.Config().ConnString(), t.TempDir()
+	database := pgx.Identifier{r.server.Config().ConnConfig.Database}.Sanitize()
+	role := func(path string) string {
+		return "ALTER ROLE CURRENT_USER IN DATABASE " + database + " SET search_path TO " + path
+	}
+	withPath := func(path string) string { return address + "&search_path=" + url.PathEscape(path) }
+	was := "public"
+	for _, c := range []struct{ what, schema, address, role string }{
+		{"public", "public", address, ""},
+		{"the address", "app", withPath("app"), ""},
+		{"the address, with public", "app", withPath("app,public"), ""},
+		{"the role", "app", address, role("app, public")},
+		{"a name to quote", "x.y*?\"Z", withPath(`"x.y*?""Z"`), ""},
+	} {
+		schema := pgx.Identifier{c.schema}.Sanitize()
+		if c.schema != was {
+			testkit.Exec(t, r.server, "ALTER SCHEMA "+pgx.Identifier{was}.Sanitize()+" RENAME TO "+schema)
+			testkit.Exec(t, r.server, "CREATE SCHEMA IF NOT EXISTS public")
+			was = c.schema
+		}
+		testkit.Exec(t, r.server, "ALTER ROLE CURRENT_USER IN DATABASE "+database+" RESET ALL")
+		if c.role != "" {
+			testkit.Exec(t, r.server, c.role)
+		}
+		r.maker = r.makerFor(t, c.address)
+		name := r.backup(t)
+		code, stdout, stderr := runIn(t, project, "backup", "verify", name)
+		if code != 0 {
+			t.Errorf("%s: verify = %d, %q, %q", c.what, code, stdout, stderr)
+		}
+
+		code, stdout, stderr = runIn(t, project, "backup", "restore", name)
+		made := regexp.MustCompile(`is in the new database (\w+)`).FindStringSubmatch(stdout)
+		if code != 0 || made == nil {
+			t.Fatalf("%s: restore = %d, %q, %q", c.what, code, stdout, stderr)
+		}
+		u, err := url.Parse(r.database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.Path = "/" + made[1]
+		restored, err := db.Open(t.Context(), u.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for table, want := range map[string]int64{
+			schema + ".test_invoices": 42, schema + ".cache_entries": 0, schema + ".river_job": 0,
+			"training.sessions": 77, `"a.b*?""C".cache_entries`: 5, "aa.sessions": 1,
+		} {
+			var rows int64
+			if err := restored.QueryRow(t.Context(), "SELECT count(*) FROM "+table).Scan(&rows); err != nil || rows != want {
+				t.Errorf("%s: %s has %d rows, %v; want %d", c.what, table, rows, err, want)
+			}
+		}
+		restored.Close()
+		// The app has to find its tables, or it would start with new ones that are empty.
+		if pending, err := db.Pending(t.Context(), u.String()); err != nil || len(pending) > 0 {
+			t.Errorf("%s: pending = %q, %v; want none", c.what, pending, err)
+		}
+		if err := db.Drop(t.Context(), r.database, made[1]); err != nil {
+			t.Error(err)
+		}
+	}
+
+	// Tables of public with the names of the app's own, which the search path would hide.
+	testkit.Exec(t, r.server, `CREATE TABLE public.customers AS SELECT generate_series(1, 500) AS i`)
+	r.maker = r.makerFor(t, withPath(`"x.y*?""Z"`))
+	if code, stdout, stderr := runIn(t, project, "backup", "verify", r.backup(t)); code != 0 || !regexp.MustCompile(`(?m)^ *500 +customers$`).MatchString(stdout) || !regexp.MustCompile(`(?m)^ *0 +"x\.y\*\?""Z"\.customers$`).MatchString(stdout) {
+		t.Errorf("verify = %d, %q, %q; want each table with its own rows", code, stdout, stderr)
+	}
+
+	// A name of the list that the database does not have, and one that is another app's.
+	testkit.Exec(t, r.server, `DROP TABLE "x.y*?""Z".sessions; CREATE TABLE public.sessions AS SELECT generate_series(1, 3) AS i`)
+	r.maker = r.makerFor(t, withPath(`"x.y*?""Z",public`))
+	if code, stdout, stderr := runIn(t, project, "backup", "verify", r.backup(t)); code != 0 || !regexp.MustCompile(`(?m)^ *3 +sessions$`).MatchString(stdout) {
+		t.Errorf("verify = %d, %q, %q; want the rows of a table that is not the app's", code, stdout, stderr)
+	}
+}
+
 // databaseOf describes the tables of a database.
 func databaseOf(t *testing.T, url string) string {
 	t.Helper()
@@ -218,6 +315,43 @@ func TestRestoreThatFailsLeavesNothing(t *testing.T) {
 	refused(1, "another key", name)
 }
 
+func TestBackupFetch(t *testing.T) {
+	r := newBackupRig(t)
+	name := r.backup(t)
+	project := t.TempDir()
+	code, plain, stderr := runIn(t, project, "backup", "fetch", name)
+	if code != 0 || !strings.HasPrefix(plain, "PGDMP") || stderr != "" {
+		t.Fatalf("fetch = %d, %.20q, %q; want the plain backup", code, plain, stderr)
+	}
+	file := filepath.Join(project, "shop.dump")
+	for _, args := range [][]string{{name, "--output", file}, {"--output", file, name}} {
+		if code, stdout, stderr := runIn(t, project, append([]string{"backup", "fetch"}, args...)...); code != 0 || stdout != "" {
+			t.Errorf("fetch %q = %d, %.20q, %q", args, code, stdout, stderr)
+		}
+		if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 || read(t, "/", file) != plain {
+			t.Errorf("fetch %q: %v, %v; want the same in a file that only its owner can read", args, info, err)
+		}
+		os.Remove(file)
+	}
+	if err := os.WriteFile(file, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runIn(t, project, "backup", "fetch", name, "--output", file); code != 1 || read(t, "/", file) != "mine" {
+		t.Errorf("fetch = %d, and the file has %.20q; want that it is not replaced", code, read(t, "/", file))
+	}
+	os.Remove(file)
+	for _, args := range [][]string{{}, {"--output", name}, {name, "--output"}, {name, "--output", ""}, {name, "--force"}} {
+		if code, stdout, stderr := runIn(t, project, append([]string{"backup", "fetch"}, args...)...); code != 1 || stdout != "" || !strings.Contains(stderr, "name one backup") {
+			t.Errorf("fetch %q = %d, %.20q, %q", args, code, stdout, stderr)
+		}
+	}
+	content := r.storage.File(name)
+	r.storage.Save(name, content[:len(content)-30])
+	if code, _, stderr := runIn(t, project, "backup", "fetch", name, "--output", file); code != 1 || !strings.Contains(stderr, "is damaged") || isFile(file) {
+		t.Errorf("fetch of a damaged one = %d, %q, and the file is there: %t", code, stderr, isFile(file))
+	}
+}
+
 func TestVerifyNoticesWhatIsOdd(t *testing.T) {
 	old := []backup.Table{{Name: "goose_db_version"}, {Name: "cache_entries", Rows: 2}}
 	if odd := oddTables(old); len(odd) != 2 {
@@ -225,6 +359,17 @@ func TestVerifyNoticesWhatIsOdd(t *testing.T) {
 	}
 	if odd := oddTables([]backup.Table{{Name: "goose_db_version", Rows: 3}, {Name: "cache_entries"}}); odd != nil {
 		t.Errorf("oddTables = %v, want none", odd)
+	}
+	if odd := oddTables([]backup.Table{{Name: `"an-A".goose_db_version`}, {Name: `"x.goose_db_version"`, Rows: 3}}); len(odd) != 1 {
+		t.Errorf("oddTables = %v, want that there are no migrations", odd)
+	}
+	mine := []backup.Table{{Name: "app.goose_db_version", Rows: 3}, {Name: "app.sessions"}, {Name: "app.river_job", Rows: 1}, {Name: "blog.goose_db_version", Rows: 9}, {Name: "blog.sessions", Rows: 7}, {Name: "sessions", Rows: 5}}
+	if odd := oddTables(mine); odd != nil {
+		t.Errorf("oddTables = %v, want none for the tables of others", odd)
+	}
+	mine[1].Rows, mine[4].Name = 2, "blog.posts"
+	if odd := oddTables(mine); len(odd) != 1 {
+		t.Errorf("oddTables = %v, want the rows of app.sessions", odd)
 	}
 
 	r := newBackupRig(t)

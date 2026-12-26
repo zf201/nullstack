@@ -20,7 +20,7 @@ type ignoreRule struct {
 type ignoreRules []ignoreRule
 
 // usuallyIgnored is what only belongs to one computer, whatever the template says.
-var usuallyIgnored = mustParse(".git", ".env*", "!.env.example", "node_modules", "coverage", "*.log", ".DS_Store",
+var usuallyIgnored = mustParse(".git", ".env*", "!.env.example", "node_modules", "coverage", "*.log", ".DS_Store", "/deploy.json",
 	"/web/dist/*", "!/web/dist/.gitkeep")
 
 // match reports whether git would ignore the file. As in git, the last rule that

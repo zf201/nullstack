@@ -30,3 +30,8 @@ func WorkCheck(ctx context.Context, m *Maker, sender mail.Sender, row *rivertype
 	l := slog.New(slog.DiscardHandler)
 	return (&checkWorker{maker: m, alarm: alarm{sender, m.config.AlertEmail, m.config.Host, l}}).Work(ctx, &river.Job[checkJob]{JobRow: row})
 }
+
+var (
+	WriteWhole      = writeWhole
+	WriteOrMakeRoom = writeOrMakeRoom
+)

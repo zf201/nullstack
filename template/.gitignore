@@ -1,5 +1,7 @@
 .env
 /app
+# Where the server is, from null setup
+/deploy.json
 
 # Log files of LOG_FILE and their lock
 *.log

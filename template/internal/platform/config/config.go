@@ -30,6 +30,9 @@ type Config struct {
 	Port        int
 	// AppKey is the secret for the hashes that only this app can make.
 	AppKey []byte
+	// ProxySecret is what the web server in front has to send with each request. Empty
+	// outside of production, where there is none.
+	ProxySecret string
 	// AllowedOrigins are the other sites that may call the API from a browser, in
 	// the form in which browsers send them.
 	AllowedOrigins []string
@@ -40,6 +43,9 @@ type Config struct {
 	RedisURL   string // only for redis
 
 	Backup *backup.Config // nil if backups are off
+	// PGDump is the path of pg_dump, also without backups: one is made before migrations.
+	// Empty: the one in PATH.
+	PGDump string
 }
 
 // choices are the constants of settings.go that have to fit together with the
@@ -51,6 +57,7 @@ type choices struct {
 	mailFrom        string
 	alertEmail      string
 	backupPublicKey string
+	backupsKept     int
 	allowedOrigins  []string
 }
 
@@ -62,6 +69,7 @@ func fromSettings() choices {
 		mailFrom:        settings.MailFrom,
 		alertEmail:      settings.AlertEmail,
 		backupPublicKey: settings.BackupPublicKey,
+		backupsKept:     settings.BackupsKept,
 		allowedOrigins:  settings.AllowedOrigins,
 	}
 }
@@ -131,6 +139,7 @@ func load(getenv func(string) string, choice choices) (Config, error) {
 		MailKey:     getenv("MAIL_API_KEY"),
 		MailFrom:    choice.mailFrom,
 		Port:        8080,
+		PGDump:      getenv("BACKUP_PG_DUMP"),
 	}
 
 	if c.BaseURL != "" {
@@ -154,6 +163,9 @@ func load(getenv func(string) string, choice choices) (Config, error) {
 		}
 		if c.BaseURL != "" && !strings.HasPrefix(c.BaseURL, "https://") {
 			problem("BASE_URL", "BASE_URL must start with https:// in production")
+		}
+		if c.ProxySecret = required("PROXY_SECRET"); c.ProxySecret != "" && !goodProxySecret(c.ProxySecret) {
+			problem("PROXY_SECRET", "PROXY_SECRET must be at least 32 random characters, only letters, digits and + / = _ . ~ -; make one with: openssl rand -hex 32")
 		}
 	default:
 		// No default: a server that lacks the setting must not start with the checks
@@ -194,6 +206,9 @@ func load(getenv func(string) string, choice choices) (Config, error) {
 		found.constant("CacheStore", " must be postgres, memory or redis")
 	}
 
+	if choice.backupsKept < 1 { // a deploy makes one without UsesBackups too
+		found.constant("BackupsKept", " must be at least 1, or a deploy would delete the backup that it makes")
+	}
 	if choice.usesBackups {
 		c.Backup = loadBackup(&found, getenv, choice, c.BaseURL, production)
 	}
@@ -202,6 +217,15 @@ func load(getenv func(string) string, choice choices) (Config, error) {
 		return Config{}, errors.Join(found.all...)
 	}
 	return c, nil
+}
+
+// proxySecret has only characters that mean nothing special in the files of a web server,
+// or in a header, where a comma would start another value.
+var proxySecret = regexp.MustCompile(`^[A-Za-z0-9+/=_.~-]{32,}$`)
+
+// goodProxySecret also refuses a repeated word.
+func goodProxySecret(s string) bool {
+	return proxySecret.MatchString(s) && len(slices.Compact(slices.Sorted(slices.Values([]byte(s))))) >= 8
 }
 
 // exampleAddress matches the domains that nobody can have, and those under them.

@@ -1,6 +1,7 @@
 -- +goose Up
 [[- if and .Parent .Parent.OfUser]]
 -- The foreign key of [[.Plural]] needs it.
+-- safe: the id is unique already, so this refuses nothing
 CREATE UNIQUE INDEX IF NOT EXISTS [[.Parent.Table]]_user_id_id_key ON [[.Parent.Table]] (user_id, id);
 [[end]]
 CREATE TABLE [[.Table]] (

@@ -23,7 +23,7 @@ func backupNow(ctx context.Context, stdout io.Writer) error {
 	maker := backup.New(*cfg.Backup, cfg.DatabaseURL, version)
 	b, err := maker.Make(ctx, backup.Other)
 	if err != nil {
-		return err
+		return withoutSettings(err)
 	}
 	fmt.Fprintf(stdout, "made %s, %d bytes\n", b.Name, b.Size)
 	return nil
@@ -90,6 +90,6 @@ func warnBackup(ctx context.Context, cfg config.Config, l *slog.Logger) {
 		_, _, err = backup.FindPGDump(ctx, cfg.Backup.PGDump, server)
 	}
 	if err != nil && ctx.Err() == nil {
-		l.Error("backups will fail", "error", err)
+		l.Error("backups will fail", "error", withoutSettings(err))
 	}
 }

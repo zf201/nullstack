@@ -67,11 +67,14 @@ jobs:
           TEST_DATABASE_URL: postgres://app:app@127.0.0.1:5432/app?sslmode=disable
           TEST_REDIS_URL: redis://127.0.0.1:6379
       - run: .github/test-settings.sh
+      # Here the packages of the web app are installed, which this test needs.
+      - run: go test -count=1 -run TestTheTemplateGivesTheSameBytes ./internal/deploy
+        working-directory: cli
 
   cli:
     name: cli on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -89,13 +92,20 @@ jobs:
           cache-dependency-path: cli/go.mod
       # Go does not notice changes of the template, which is outside the module, so
       # it could repeat an old result.
-      - run: go test -race -count=1 ./...
+      # On Linux this includes setup of and deploys to a server in a container; macOS has no Docker here.
+      - run: go test -race -count=1 -timeout 20m ./...
       - run: go vet ./...
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)
           echo "$unformatted"
           test -z "$unformatted"
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: >-
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/mnt:ro"
+          koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+          cli/internal/server/remote.sh cli/internal/server/run.sh cli/internal/setup/setup.sh
 
   # What a user gets: a new project, which has to pass its own checks.
   new-project:
