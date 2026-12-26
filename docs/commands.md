@@ -63,7 +63,7 @@ Whatever changes the server needs a person at a terminal. Without one the exit c
 
 ### `null setup`
 
-Prepares a hosting account for the project: it asks where the server is, looks at it, and lists everything that it would change. After you have typed `yes`, it makes the folder of the app, its first settings, two keys with few rights, and the connection of the web server to the app. It can run again at any time, and only does what is missing.
+Prepares a hosting account for the project: it asks where the server is, looks at it, and lists everything that it would change. After you have typed `yes`, it makes the folder of the app, its first settings, two keys with few rights, and the connection of the web server to the app. It can run again at any time: it tries what is there, and only does what is missing. If the web folder already shows a site, it suggests to connect the web server only after the first deploy, with a second `null setup`.
 
 | Flag | Meaning |
 |---|---|
@@ -80,7 +80,7 @@ null env set SMTP_URL
 null env remove REDIS_URL
 ```
 
-`null env set` asks for the value without showing it, or reads it from a pipe. It is never on a command line, neither here nor on the server. It only takes names that are in the project's `.env.example`. `null env remove` asks before it removes one. Both then offer to restart the app, which otherwise goes on with the old settings.
+`null env set` asks for the value without showing it, or reads it from a pipe, up to 64 KB. It is never on a command line, neither here nor on the server. It only takes names that are in the project's `.env.example`. `null env remove` asks before it removes one. Both then offer to restart the app, which otherwise goes on with the old settings.
 
 Changing something needs a person at a terminal; without one the exit code is 2. The list works without.
 

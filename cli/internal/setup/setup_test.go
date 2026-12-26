@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -30,6 +31,8 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	people = dir
+	// Shorter waits: for null to say something, and for PHP to start the app.
+	script = strings.NewReplacer("TRY_SECONDS=45", "TRY_SECONDS=6", "{1..20}", "{1..8}").Replace(script)
 	// One config for all tests: %p is the port, and each server has its own.
 	remote.ConfigFile = filepath.Join(dir, "config")
 	config := "IdentityFile " + dir + "/%p\nIdentitiesOnly yes\nIdentityAgent none\n"
@@ -59,6 +62,8 @@ type rig struct {
 	target remote.Target
 }
 
+const passphrase = "correct horse"
+
 // oddBase has every character that means something to a shell, PHP, cron or ssh.
 const oddBase = servertest.Home + `/it's "my" 100% $HOME & ; #čž,app`
 
@@ -85,8 +90,8 @@ func newRig(t *testing.T, base string) *rig {
 	must(t, r.conn.Open(t.Context(), false, time.Minute))
 	t.Cleanup(r.conn.Close)
 	// Only a person can give the deploy key a passphrase, so here it is made without null.
-	for _, mode := range []server.Mode{server.Read, server.Deploy} {
-		out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "null-"+string(mode), "-f", r.keys.File(mode)).CombinedOutput()
+	for mode, secret := range map[server.Mode]string{server.Read: "", server.Deploy: passphrase} {
+		out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", secret, "-C", "null-"+string(mode), "-f", r.keys.File(mode)).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
@@ -107,10 +112,14 @@ func (r *rig) look() *Setup {
 	s := &Setup{Root: r.root, Module: "example.com/shop", Name: "shop", Target: r.target, Keys: r.keys,
 		Settings: project.Settings{UsesSMTP: true, CacheStore: "postgres", MailFrom: "app@shop.test"},
 		Account:  &Account{Conn: r.conn, Folder: r.base, Web: r.target.WebFolder},
-		HTTP: &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		HTTP:     r.client()}
 	must(r.t, s.Look(r.t.Context()))
 	return s
+}
+
+func (r *rig) client() *http.Client {
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // apply does the first n steps, or all if n is negative.
@@ -189,7 +198,7 @@ chmod 755 /usr/local/bin/crontab`)
 
 func (r *rig) get(path string) (int, string) {
 	r.t.Helper()
-	a, err := r.look().get(r.t.Context(), path)
+	a, err := (&Setup{Target: r.target, HTTP: r.client()}).get(r.t.Context(), path)
 	must(r.t, err)
 	return a.status, a.body
 }
@@ -227,14 +236,14 @@ func TestSetupStopsAnywhere(t *testing.T) {
 	r.GoLive(r.base, "20261226-120000-abcdef1")
 	r.Shell(`echo '# old' >> "$1/run.sh"; sed -i '/^PROXY_SECRET/d; /^PORT/d' "$1/.env"; chmod 644 "$1/.env"; sed -i 's/^DirectoryIndex.*//' public_html/.htaccess`, r.base)
 	s := r.setup()
-	if len(s.todo) > 0 {
-		t.Errorf("left to do: %v", s.todo)
+	if len(s.todo)+len(s.address) > 0 {
+		t.Errorf("left to do: %v %v", s.todo, s.address)
 	}
 	r.wantDone()
 	if status, body := r.get("/"); status != 200 || !strings.Contains(body, "20261226-120000-abcdef1") {
 		t.Errorf("the app answers %d\n%s", status, body)
 	}
-	if got := r.Shell(`stat -c %a "$1/.env"; ls -A "$1/before-setup" | wc -l`, r.base); got != "600\n1\n" {
+	if got := r.Shell(`stat -c %a "$1/.env"; ls -A "$1/before-setup" | grep -c '^\.htaccess-'`, r.base); got != "600\n1\n" {
 		t.Errorf("mode of .env and copies = %q", got)
 	}
 
@@ -399,19 +408,24 @@ func TestWebServerThatCannot(t *testing.T) {
 	// Their own lines, which come after those of null, break it: the old state comes back.
 	r.reset()
 	r.Write(servertest.WebFolder+"/.htaccess", "RewriteEngine Off\n", "644")
+	r.Write(servertest.WebFolder+"/start.php", "mine", "640")
+	r.Root(`chgrp www-data /home/site/public_html`)
 	err := apply(t.Context(), r.look(), -1)
 	if err == nil || !strings.Contains(err.Error(), "the old state is back") {
 		t.Errorf("err = %v", err)
 	}
-	if got := r.Shell(`cat public_html/.htaccess; stat -c %a public_html/.htaccess`); got != "RewriteEngine Off\n644\n" {
+	r.Root(`chgrp site /home/site/public_html`)
+	if got := r.Shell(`cat public_html/.htaccess public_html/start.php; stat -c %a public_html/.htaccess public_html/start.php public_html`); got != "RewriteEngine Off\nmine644\n640\n755\n" {
 		t.Errorf(".htaccess is now %q", got)
 	}
 
 	// Without PHP everything works, but a person has to know.
 	r.reset()
 	r.Root(`a2dismod -q -f "$(ls /etc/apache2/mods-enabled | sed -n 's/^\(php[0-9.]*\)\.load/\1/p')"; apache2ctl graceful; sleep 1`)
-	if s := r.setup(); !strings.Contains(fmt.Sprint(s.todo), "does not run PHP") {
-		t.Errorf("left to do: %v", s.todo)
+	for _, s := range []*Setup{r.setup(), r.look()} {
+		if !strings.Contains(fmt.Sprint(s.address), "does not run PHP") {
+			t.Errorf("left to do: %v", s.address)
+		}
 	}
 
 	// Keys that can set BASH_ENV would be keys for everything.
@@ -490,6 +504,20 @@ func TestSettingsOnTheServer(t *testing.T) {
 		t.Errorf("List = %v, %q, %v; want %v", present, live, err, want)
 	}
 
+	// What psql says is not passed on.
+	r.Root(`cat > /usr/local/bin/psql <<'END'
+#!/bin/bash
+echo 'psql: error: connection to server at "10.0.0.9", port 5432 failed: FATAL:  password authentication failed for user "ana"' >&2; exit 2
+END
+chmod 755 /usr/local/bin/psql`)
+	if _, err := a.Set(t.Context(), "DATABASE_URL", "postgres://ana:wrong@10.0.0.9/shop"); err != nil {
+		t.Fatal(err)
+	}
+	notes, err := a.Database(t.Context())
+	if err != nil || !strings.Contains(fmt.Sprint(notes), "does not accept the password") || strings.Contains(fmt.Sprint(notes), "10.0.0.9") {
+		t.Errorf("Database = %v, %v", notes, err)
+	}
+
 	// Two at once: both are saved.
 	done := make(chan error)
 	for i := range 6 {
@@ -536,12 +564,23 @@ func TestRestart(t *testing.T) {
 	if err != nil || live != v {
 		t.Fatalf("Set = %q, %v", live, err)
 	}
+	due := func(want bool) {
+		t.Helper()
+		if got, err := a.RestartDue(t.Context()); err != nil || got != want {
+			t.Errorf("RestartDue = %v, %v; want %v", got, err, want)
+		}
+	}
+	due(true)
 	must(t, a.Restart(t.Context()))
+	due(false)
 	if after := r.Shell(`pgrep -xf './app serve'`); after == pid || !regexp.MustCompile(`^\d+\n$`).MatchString(after) {
 		t.Errorf("processes %q, before %q", after, pid)
 	}
 	r.wantDone()
 
+	if out, err := exec.Command("ssh-keygen", "-q", "-p", "-P", passphrase, "-N", "", "-f", r.keys.File(server.Deploy)).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
 	// One login with the deploy key is enough for all commands of a deploy.
 	deploy := remote.WithKey(r.target, r.keys, server.Deploy)
 	must(t, deploy.Open(t.Context(), false, time.Minute))
@@ -557,8 +596,23 @@ func TestRestart(t *testing.T) {
 	if _, err := a.Remove(t.Context(), "PROXY_SECRET"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Restart(t.Context()); err == nil || !strings.Contains(err.Error(), "PROXY_SECRET must have") {
-		t.Errorf("Restart = %v", err)
+	code := func() int {
+		failed, _ := errors.AsType[*remote.Failed](err)
+		if failed == nil {
+			return 0
+		}
+		return failed.Code
+	}
+	if err = a.Restart(t.Context()); err == nil || !strings.Contains(err.Error(), "PROXY_SECRET must have") || code() != 1 {
+		t.Errorf("Restart = %d, %v", code(), err)
+	}
+	due(true)
+	for _, want := range []int{2, 3} {
+		r.Shell(`mv apps/shop/remote.sh r; echo "exit $1" > apps/shop/remote.sh`, strconv.Itoa(want))
+		if err = a.Restart(t.Context()); code() != want {
+			t.Errorf("Restart = %d, %v; want %d", code(), err, want)
+		}
+		r.Shell(`mv r apps/shop/remote.sh`)
 	}
 	if status, _ := r.get("/"); status != 200 {
 		t.Errorf("the app answers %d", status)
@@ -575,6 +629,7 @@ func TestDatabaseNotes(t *testing.T) {
 		{"", "16.2", nil},
 		{"unknown", "16.2", nil},
 		{"silent", "16.2", []string{"does not answer"}},
+		{"password", "16.2", []string{"does not accept the password"}},
 		{"120001 UTF8 en_US.UTF-8", "13", []string{"needs 13"}},
 		{"160004 UTF8 POSIX", "", []string{"sorts by bytes", "no pg_dump"}},
 	} {

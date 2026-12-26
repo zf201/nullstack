@@ -14,6 +14,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/zf201/nullstack/cli/internal/remote"
 )
 
 // answer is what the address of the app says to a visitor.
@@ -37,7 +39,7 @@ func (s *Setup) get(ctx context.Context, path string) (a answer, err error) {
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
-	return answer{res.StatusCode, string(body), res.Header.Get("Location")}, err
+	return answer{res.StatusCode, string(body), oneLine(res.Header.Get("Location"))}, err
 }
 
 func token() string {
@@ -55,7 +57,8 @@ func (s *Setup) unreachable(err error) error {
 	case isA[*tls.CertificateVerificationError](err), isA[x509.UnknownAuthorityError](err), isA[x509.HostnameError](err):
 		return fmt.Errorf("%s has no valid certificate: switch on HTTPS for the domain in the control panel of the host, and run null setup again", where)
 	}
-	return fmt.Errorf("%s does not answer: %w", where, err)
+	// The error can repeat what the server has sent.
+	return fmt.Errorf("%s does not answer: %s", where, oneLine(err.Error()))
 }
 
 func isA[E error](err error) bool {
@@ -77,53 +80,83 @@ ErrorDocument 502 "@TOKEN@"
 ErrorDocument 503 "@TOKEN@"
 `
 
+// try makes a folder in the web folder that is only for asking the web server, and shows
+// that the address leads to it. end takes it away again. If null does not come to that, the
+// server does it itself after a while.
+func (s *Setup) try(ctx context.Context) (name string, end func() error, err error) {
+	name = "null-" + token()
+	end = func() error {
+		// Also after Ctrl+C.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_, err := s.Account.call(ctx, "try_end", name)
+		if isA[*remote.Lost](err) || errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w. The server takes the try in the web folder back itself, within a minute", err)
+		}
+		return err
+	}
+	if _, err := s.Account.call(ctx, "try_begin", name); err != nil {
+		return "", nil, errors.Join(err, end())
+	}
+	plain, err := s.get(ctx, "/.well-known/"+name+"/plain.txt")
+	switch {
+	case ctx.Err() != nil:
+		err = ctx.Err()
+	case err != nil:
+		err = s.unreachable(err)
+	case strings.TrimSpace(plain.body) != name:
+		err = s.wrongFolder(plain)
+	}
+	if err != nil {
+		return "", nil, errors.Join(err, end())
+	}
+	return name, end, nil
+}
+
+// proveAddress only finds out whether the address leads to the web folder. The server
+// remembers it, so that a later run has nothing to do.
+func (s *Setup) proveAddress(ctx context.Context) (string, error) {
+	_, end, err := s.try(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := end(); err != nil {
+		return "", err
+	}
+	_, err = s.Account.call(ctx, "proven", s.Target.Address)
+	return s.Target.Address + " shows this folder, and has a valid certificate", err
+}
+
 // connect finds out how the web server can read .htaccess and the neighbours cannot, and
 // then puts the app in the place of what visitors see. Everything is tried in a folder of
 // its own first, so a server on which it does not work keeps its site as it is.
-func (s *Setup) connect(ctx context.Context) (string, error) {
-	name := "null-" + token()
-	if _, err := s.Account.call(ctx, "try_begin", name); err != nil {
+func (s *Setup) connect(ctx context.Context) (text string, err error) {
+	name, end, err := s.try(ctx)
+	if err != nil {
 		return "", err
 	}
-	was := "" // the mode of the web folder, if a try has changed it
-	defer func() {
-		// Also after Ctrl+C.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		defer cancel()
-		_, _ = s.Account.call(ctx, "try_end", name, was)
-	}()
-	plain, err := s.get(ctx, "/.well-known/"+name+"/plain.txt")
-	if ctx.Err() != nil {
-		return "", ctx.Err()
-	}
-	if err != nil {
-		return "", s.unreachable(err)
-	}
-	if strings.TrimSpace(plain.body) != name {
-		return "", s.wrongFolder(plain)
-	}
+	defer func() { err = errors.Join(err, end()) }()
 
 	var last answer
 	for _, way := range s.ways {
-		f, err := s.Account.call(ctx, "try_way", name, way.file, way.group, way.folder, strings.ReplaceAll(tryContent, "@TOKEN@", name))
-		if f.one("was") != "" {
-			was = f.one("was")
-		}
+		_, err := s.Account.call(ctx, "try_way", name, way.file, way.group, way.folder, strings.ReplaceAll(tryContent, "@TOKEN@", name))
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
+		if failed, ok := errors.AsType[*remote.Failed](err); ok && failed.Code == 3 {
+			continue // this account may not set the group or the mode
+		}
 		if err != nil {
-			continue // this account may not set the group, for example
+			return "", err
 		}
 		if last, err = s.get(ctx, "/.well-known/"+name+"/ask"); err != nil {
 			return "", s.unreachable(err)
 		}
 		if last.status != http.StatusOK || strings.TrimSpace(last.body) != name {
-			if way.folder != "-" && was != "" {
-				if _, err := s.Account.call(ctx, "try_end", name, was); err != nil {
+			if way.folder != "-" {
+				if _, err := s.Account.call(ctx, "try_back", name); err != nil {
 					return "", err
 				}
-				was = ""
 			}
 			continue
 		}
@@ -134,9 +167,18 @@ func (s *Setup) connect(ctx context.Context) (string, error) {
 		if passed.status != http.StatusBadGateway && passed.status != http.StatusServiceUnavailable {
 			return "", fmt.Errorf("the web server does not pass requests on to a program (it answers %d): ask the host for mod_proxy and mod_proxy_http in .htaccess", passed.status)
 		}
-		return s.replaceSite(ctx, way, &was)
+		// After all that can fail. If the app does not start with its settings, visitors keep
+		// what they have. If they see the app already, connect restarts it.
+		if s.mustRestart() && len(s.seen["part"]) == 0 {
+			if err := s.Account.Restart(ctx); err != nil {
+				return "", fmt.Errorf("the app was not restarted, so the web server was not changed. The server says:\n%w", err)
+			}
+		}
+		return s.replaceSite(ctx, name, way)
 	}
 	switch last.status {
+	case 0:
+		return "", errors.New("this account may not set the rights that would protect .htaccess: " + closedAdvice)
 	case http.StatusForbidden:
 		return "", errors.New("the web server cannot read .htaccess unless " + closedAdvice)
 	case http.StatusInternalServerError:
@@ -152,47 +194,77 @@ func (s *Setup) wrongFolder(a answer) error {
 	case a.status == http.StatusUnauthorized:
 		return fmt.Errorf("%s asks visitors for a password: take that off, and run null setup again", s.Target.Address)
 	}
-	return fmt.Errorf("%s does not show the files in %s (it answers %d).\nIs this the folder of that domain, and does the domain already point to this server?", s.Target.Address, s.Account.Web, a.status)
+	return fmt.Errorf("%s does not show the files in %s (it answers %d).\nIs this the folder of that domain, and does the domain already point to this server?\nFor another folder or address, run null setup again and answer no to the question whether deploy.json is right", s.Target.Address, s.Account.Web, a.status)
 }
 
-func (s *Setup) replaceSite(ctx context.Context, w way, was *string) (string, error) {
-	f, err := s.Account.call(ctx, "connect", s.seen.one("htaccess"), w.file, w.group, w.folder, s.files.htaccess, s.files.page)
+func (s *Setup) replaceSite(ctx context.Context, name string, w way) (string, error) {
+	restart := ""
+	if s.mustRestart() && len(s.seen["part"]) > 0 {
+		restart = "restart"
+	}
+	f, err := s.Account.call(ctx, "connect", name, s.seen.one("htaccess"), w.file, w.group, w.folder, s.files.htaccess, s.files.page, restart)
 	if err != nil {
 		return "", err
 	}
-	*was = "" // the web folder keeps its new mode
-	s.connected, s.written = true, f.one("sum")
+	s.written = f
 	text := ".htaccess, mode " + w.file
 	if w.folder != "-" {
 		text += ", web folder " + w.folder
 	}
 	for _, copied := range f["copy"] {
+		what := "start.php"
 		if strings.HasPrefix(path.Base(copied), ".htaccess-") {
-			s.copied = copied
+			what = ".htaccess"
 		}
-		text += "\na copy of the old " + map[bool]string{true: ".htaccess", false: "start.php"}[s.copied == copied] + ": " + copied
+		text += "\na copy of the old " + what + ": " + copied
 	}
 	return text, nil
 }
 
 // checkAddress looks at the result as a visitor. If the web server cannot work with the new
-// .htaccess, the old one comes back.
+// .htaccess, the old state comes back.
 func (s *Setup) checkAddress(ctx context.Context) (string, error) {
+	good, broken, err := s.visit(ctx, 15*time.Second)
+	switch {
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil:
+		return "", err
+	case broken == "":
+		return good, nil
+	case s.written == nil:
+		return "", errors.New(broken + ".\nThe error log in the control panel of the host says why")
+	}
+	f, err := s.Account.call(ctx, "disconnect", s.written.one("sum"), s.written.one("page_sum"), s.written.one("web_mode"), "last")
+	if err != nil {
+		return "", fmt.Errorf("%s, and the old state is not back: %w", broken, err)
+	}
+	if lacking := f["lacking"]; len(lacking) > 0 {
+		return "", errors.New(broken + ", so the app is not connected any more. Not all is as before, because these copies are missing:\n" + strings.Join(lacking, "\n"))
+	}
+	return "", errors.New(broken + ", so the old state is back.\nThe error log in the control panel of the host says why")
+}
+
+// visit asks the address once the web server is connected, again for a while if the answer
+// is not good, because an app may just start. broken says that the web server cannot work
+// with .htaccess. What else a person should know is in s.address after it.
+func (s *Setup) visit(ctx context.Context, patience time.Duration) (good, broken string, err error) {
+	s.address, s.refuses = nil, false
+	const starting = "<p>Starting"
 	place := "/"
-	if s.seen.yes("running") {
+	if s.Live() != "" {
 		place = "/health"
+	} else if _, err := s.Account.call(ctx, "unstart"); err != nil {
+		return "", "", err
 	}
 	var a answer
-	var err error
-	for deadline := time.Now().Add(15 * time.Second); ; {
+	healthy := func() bool { return a.status == http.StatusOK && strings.Contains(a.body, `"ok":true`) }
+	for deadline := time.Now().Add(patience); ; {
 		a, err = s.get(ctx, place)
-		if ctx.Err() != nil {
-			return "", ctx.Err()
+		if err == nil && place == "/health" && healthy() {
+			s.refuses, err = s.refused(ctx)
 		}
-		if err == nil && (a.status == http.StatusOK && strings.Contains(a.body, `"ok":true`) || place == "/" && a.status == http.StatusServiceUnavailable) || time.Now().After(deadline) {
-			break
-		}
-		if err == nil && place == "/" {
+		if err == nil && (place == "/" || healthy() && !s.refuses) || ctx.Err() != nil || time.Now().After(deadline) {
 			break
 		}
 		select {
@@ -200,45 +272,58 @@ func (s *Setup) checkAddress(ctx context.Context) (string, error) {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	const starting = "<p>Starting"
+	warn := func(what, text, fix string) { s.address = append(s.address, Note{Warning, what, text, fix}) }
 	switch {
+	case ctx.Err() != nil:
+		return "", "", ctx.Err()
 	case err != nil:
-		return "", s.unreachable(err)
-	case place == "/health" && a.status == http.StatusOK && strings.Contains(a.body, `"ok":true`):
-		return s.Target.Address + " shows the app", nil
+		return "", "", s.unreachable(err)
+	case s.refuses:
+		warn("Address", "visitors get 403: the app that runs has another PROXY_SECRET than the web server", "null restart")
+		return "answers, but refuses visitors", "", nil
+	case place == "/health" && healthy():
+		return s.Target.Address + " shows the app", "", nil
 	case strings.Contains(a.body, "<?php"):
-		s.todo = append(s.todo, Note{Warning, "PHP", "the web server does not run PHP for this domain. So visitors see the text of start.php when the app does not run", "switch PHP on for the domain in the control panel of the host"})
-		return s.Target.Address + " leads to null", nil
+		warn("PHP", "the web server does not run PHP for this domain. So visitors see the text of start.php when the app does not run", "switch PHP on for the domain in the control panel of the host")
+		return s.Target.Address + " leads to null", "", nil
 	case a.status == http.StatusServiceUnavailable && strings.Contains(a.body, starting):
-		return s.Target.Address + " is ready for the first deploy", s.checkPHP(ctx)
+		if place == "/health" {
+			warn("Address", "the app does not answer, so visitors see \"Starting, one moment.\"", "null logs says why")
+			return "answers, but the app does not", "", nil
+		}
+		return s.Target.Address + " is ready for the first deploy", "", s.checkPHP(ctx)
 	}
 	switch a.status {
 	case http.StatusForbidden, http.StatusNotFound, http.StatusInternalServerError:
-		if !s.connected {
-			break
-		}
-		if _, err := s.Account.call(ctx, "disconnect", s.written, s.copied); err != nil {
-			return "", fmt.Errorf("the web server answers %d with the new .htaccess, and %w", a.status, err)
-		}
-		return "", fmt.Errorf("the web server answers %d with the new .htaccess, so the old state is back.\nThe error log in the control panel of the host says why", a.status)
+		return "", fmt.Sprintf("the web server answers %d with the .htaccess of null", a.status), nil
 	}
 	text := fmt.Sprintf("%s answers %d, and not with the app", s.Target.Address, a.status)
 	if a.location != "" {
 		text = s.Target.Address + " sends visitors on to " + a.location
 	}
-	s.todo = append(s.todo, Note{Warning, "Address", text, "look for the reason in your own lines in .htaccess, or in the control panel of the host"})
-	return "answers, but not yet as it should", nil
+	warn("Address", text, "look for the reason in your own lines in .htaccess, or in the control panel of the host")
+	return "answers, but not yet as it should", "", nil
 }
 
-// checkPHP finds out whether start.php can start the app. If the app has run before, the
-// server cannot tell who started it.
+// refused reports whether the app turns visitors away because the web server does not send
+// the right secret; /health does not need one. A page of the app may answer 403 for a reason
+// of its own, but not also an address that does not exist.
+func (s *Setup) refused(ctx context.Context) (bool, error) {
+	for _, place := range []string{"/", "/null-" + token()} {
+		if a, err := s.get(ctx, place); err != nil || a.status != http.StatusForbidden {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// checkPHP finds out whether start.php can start the app. visit has made sure that nobody
+// else has started it before.
 func (s *Setup) checkPHP(ctx context.Context) error {
-	if s.seen.yes("started") {
-		return nil
-	}
 	f, err := s.Account.call(ctx, "started")
-	if err == nil && !f.yes("started") {
-		s.todo = append(s.todo, Note{Warning, "PHP", "start.php cannot start the app: PHP runs as another user here, or may not start programs. Then only cron does, within 30 minutes", "ask the host to allow exec in PHP, for your own user"})
+	if err != nil || f.yes("started") {
+		return err
 	}
-	return err
+	s.address = append(s.address, Note{Warning, "PHP", "start.php cannot start the app: PHP runs as another user here, or may not start programs. Then only cron does, within 30 minutes", "ask the host to allow exec in PHP, for your own user"})
+	return nil
 }

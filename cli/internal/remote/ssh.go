@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,8 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zf201/nullstack/cli/internal/server"
@@ -26,14 +29,59 @@ const alias = "nullstack"
 // common are the options of every call. Nothing of the person's ssh config can open a way
 // from the server to this computer, and only the key that a person confirmed counts.
 func common(knownHosts string) []string {
-	return []string{"-T",
+	options := []string{"-T", "-o", "VerifyHostKeyDNS=no", "-o", "Tunnel=no",
 		"-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes",
 		"-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none", "-o", "RequestTTY=no",
 		"-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
 		"-o", "HostKeyAlias=" + alias, "-o", "CheckHostIP=no", "-o", "UpdateHostKeys=no",
 		"-o", "UserKnownHostsFile=" + knownHosts, "-o", "GlobalKnownHostsFile=/dev/null",
 		"-o", "LogLevel=ERROR"}
+	if knowsHostsCommand() {
+		options = append(options, "-o", "KnownHostsCommand=none")
+	}
+	return options
 }
+
+// knowsHostsCommand reports whether ssh has this option, which came with 8.5: an older one
+// would refuse to start.
+var knowsHostsCommand = sync.OnceValue(func() bool {
+	out, _ := exec.Command("ssh", "-V").CombinedOutput()
+	m := regexp.MustCompile(`OpenSSH\D*(\d+)\.(\d+)`).FindSubmatch(out)
+	if m == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(string(m[1]))
+	minor, _ := strconv.Atoi(string(m[2]))
+	return major > 8 || major == 8 && minor >= 5
+})
+
+// Limited keeps what a server sends, up to 1 MB. One that sends more is broken or means
+// harm, so writing then fails, which ends ssh.
+type Limited struct {
+	text strings.Builder
+	most int    // another limit; 0 is 1 MB
+	stop func() // called at the limit: ssh goes on if only its standard error is closed
+	over bool
+}
+
+// ErrTooMuch says that a server has sent more than Limited keeps.
+var ErrTooMuch = errors.New("the server sends far more than null has asked for, so null has stopped listening")
+
+func (l *Limited) Write(p []byte) (int, error) {
+	if l.text.Len()+len(p) > cmp.Or(l.most, 1<<20) {
+		l.over = true
+		if l.stop != nil {
+			l.stop()
+		}
+		return 0, ErrTooMuch
+	}
+	return l.text.Write(p)
+}
+
+func (l *Limited) String() string { return l.text.String() }
+
+// Over reports whether something is missing.
+func (l *Limited) Over() bool { return l.over }
 
 // config is the ssh config of the person, which only their normal access uses.
 func config() []string {
@@ -190,8 +238,11 @@ func (c *Connection) Run(ctx context.Context, stdin io.Reader, stdout io.Writer,
 // Ask is Run for a command that says something also if it succeeds: said is its standard
 // error, printable. out is as the server sent it.
 func (c *Connection) Ask(ctx context.Context, stdin io.Reader, command string) (out, said string, err error) {
-	var stdout strings.Builder
+	stdout := Limited{most: 32 << 20} // 5000 lines of a log can be long
 	said, err = c.run(ctx, stdin, &stdout, command)
+	if stdout.Over() {
+		err = ErrTooMuch
+	}
 	return stdout.String(), said, err
 }
 
@@ -203,8 +254,10 @@ func (c *Connection) run(ctx context.Context, stdin io.Reader, stdout io.Writer,
 		args = append(args, "-S", "none")
 	}
 	args = append(append(append(args, c.options...), c.dest...), command)
-	cmd := exec.CommandContext(ctx, "ssh", args...)
-	var stderr strings.Builder
+	limited, stop := context.WithCancel(ctx)
+	defer stop()
+	cmd := exec.CommandContext(limited, "ssh", args...)
+	stderr := Limited{stop: stop}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
 	cmd.WaitDelay = 5 * time.Second
 	err = cmd.Run()
@@ -215,6 +268,8 @@ func (c *Connection) run(ctx context.Context, stdin io.Reader, stdout io.Writer,
 		return text, nil
 	case ctx.Err() != nil:
 		return text, ctx.Err()
+	case stderr.Over():
+		return text, ErrTooMuch
 	case isExit && exit.ExitCode() == 255:
 		return text, &Lost{Said: text}
 	case isExit:
@@ -256,14 +311,68 @@ func (e *Lost) Error() string {
 func (c *Connection) Unlimited(ctx context.Context) (bool, error) {
 	const said = "null-got-past-the-script"
 	args := []string{"-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-S", "none", "-o", "ControlMaster=no", "-o", "SendEnv=BASH_ENV SHLVL"}
-	cmd := exec.CommandContext(ctx, "ssh", append(append(append(args, c.options...), c.dest...), "status")...)
+	limited, stop := context.WithCancel(ctx)
+	defer stop()
+	cmd := exec.CommandContext(limited, "ssh", append(append(append(args, c.options...), c.dest...), "status")...)
 	cmd.Env = append(os.Environ(), "BASH_ENV=$(echo "+said+" >&2)", "SHLVL=5")
-	out, err := cmd.CombinedOutput()
+	cmd.WaitDelay = 5 * time.Second
+	out := Limited{stop: stop}
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 255 {
-		return false, &Lost{Said: strings.TrimSpace(Printable(string(out)))}
+	if out.Over() {
+		return false, ErrTooMuch
 	}
-	return strings.Contains(string(out), said), nil
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 255 {
+		return false, &Lost{Said: strings.TrimSpace(Printable(out.String()))}
+	}
+	return strings.Contains(out.String(), said), nil
+}
+
+// Accepted reports which keys of null the server lets in, and what it says to "status". It
+// is one login that offers both. The deploy key comes first: ssh sees whether the server
+// takes it, but cannot use it without its passphrase, and goes on with the read key. A login
+// with the deploy key alone would fail each time, and servers lock out whoever fails often.
+func Accepted(ctx context.Context, t Target, keys Keys) (accepted map[server.Mode]bool, status string, err error) {
+	c := WithKey(t, keys, server.Read)
+	args := []string{"-o", "LogLevel=DEBUG1", "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-S", "none", "-o", "ControlMaster=no", "-i", keys.File(server.Deploy)}
+	limited, stop := context.WithCancel(ctx)
+	defer stop()
+	cmd := exec.CommandContext(limited, "ssh", append(append(append(args, c.options...), c.dest...), "status")...)
+	out, log := Limited{stop: stop}, Limited{stop: stop}
+	cmd.Stdout, cmd.Stderr = &out, &log
+	cmd.WaitDelay = 5 * time.Second
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		return nil, "", ctx.Err()
+	}
+	if out.Over() || log.Over() {
+		return nil, "", ErrTooMuch
+	}
+	accepted = map[server.Mode]bool{}
+	var offered server.Mode
+	last := ""
+	for line := range strings.Lines(log.String()) {
+		if line = strings.TrimSpace(Printable(line)); !strings.HasPrefix(line, "debug1: ") {
+			last = line
+		}
+		switch {
+		case strings.Contains(line, "Offering ") && strings.Contains(line, keys.File(server.Read)):
+			offered = server.Read
+		case strings.Contains(line, "Offering ") && strings.Contains(line, keys.File(server.Deploy)):
+			offered = server.Deploy
+		case strings.Contains(line, "Server accepts key"):
+			accepted[offered] = true
+		}
+	}
+	exit, failed := errors.AsType[*exec.ExitError](err)
+	switch {
+	case !failed || strings.Contains(last, "Permission denied"):
+		return accepted, out.String(), nil
+	case exit.ExitCode() == 255:
+		return nil, "", &Lost{Said: last}
+	}
+	return nil, "", &Failed{Code: exit.ExitCode(), Said: last}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zf201/nullstack/cli/internal/deploy"
+	"github.com/zf201/nullstack/cli/internal/remote"
 )
 
 func rollbackCommand(args []string, stdout, stderr io.Writer) int {
@@ -142,6 +143,22 @@ func (s *session) showWhatStays(live, target string) error {
 	return nil
 }
 
+// restartProblem says what a failed restart means for visitors.
+func restartProblem(err error) error {
+	failed, ok := errors.AsType[*remote.Failed](err)
+	switch {
+	case !ok:
+		return err
+	case isBusy(err):
+		return errors.New("another deploy is running, so the app was not restarted. When it is done: null restart")
+	case nothingRuns(err):
+		return fmt.Errorf("the app does not work with its settings, and nothing runs now. The server goes on trying to start it. It says:\n%w\n\nTo change a setting: null env set <NAME>, and then null restart", err)
+	case failed.Code == 2:
+		return fmt.Errorf("the server did not restart the app. What runs goes on. It says:\n%w", err)
+	}
+	return fmt.Errorf("the app does not work with its settings, so the one that runs goes on with the old ones. The server says:\n%w\n\nTo change a setting: null env set <NAME>", err)
+}
+
 func restartCommand(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		return refuse(stderr, "restart", args[0])
@@ -193,7 +210,7 @@ func (c *serverCommand) restart() error {
 		if isLost(err) {
 			return fmt.Errorf("%w\n\nThe server finishes a restart alone. null status shows how the app is, and null restart can be repeated", err)
 		}
-		return fmt.Errorf("the app does not work with its settings, or could not be restarted. The server says:\n%w\n\nnull status shows what runs now. To change a setting: null env set <NAME>", err)
+		return restartProblem(err)
 	}
 	finished(c.out, "Restart", live, begin).write(c.out)
 	return s.addressShows(live, false)

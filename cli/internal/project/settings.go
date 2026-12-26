@@ -1,6 +1,7 @@
 package project
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -103,6 +104,7 @@ func (s Settings) Constants() (names []string) {
 
 var (
 	envName    = regexp.MustCompile(`(?m)^([A-Z_][A-Z0-9_]*)=`)
+	usual      = regexp.MustCompile(`^[A-Za-z0-9._~/-]*[A-Za-z0-9]$`)
 	moduleLine = regexp.MustCompile(`(?m)^module\s+"?([^\s"]+)`)
 )
 
@@ -128,6 +130,9 @@ func Module(root string) (path, name string, err error) {
 	m := moduleLine.FindStringSubmatch(string(content))
 	if m == nil {
 		return "", "", fmt.Errorf("go.mod in %s has no line with module", root)
+	}
+	if !usual.MatchString(m[1]) {
+		return "", "", errors.New("the line with module in go.mod has characters that the path of a module cannot have")
 	}
 	return m[1], m[1][strings.LastIndex(m[1], "/")+1:], nil
 }

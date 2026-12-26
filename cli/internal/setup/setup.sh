@@ -6,7 +6,8 @@
 # Everything that null should read is printed with tell. Whatever else appears, such as from
 # a .bashrc, is ignored. Values of settings are never printed.
 #
-# Exit codes: 0 good, 1 failed, 2 somebody else has changed something since null looked.
+# Exit codes: 0 good, 1 failed, 2 somebody else has changed something since null looked, 3
+# this account may not set a group or a mode. restart ends with the codes of remote.sh.
 #
 # shellcheck disable=SC2015 # in "a && b || fail", fail ends the script, which is what is meant
 set -u
@@ -15,10 +16,13 @@ export LC_ALL=C PATH=/usr/local/bin:/usr/bin:/bin
 unset HOME BASH_ENV ENV
 HOME=~ # of the account, whatever the caller had set
 
+TRY_SECONDS=45 # without a word from null, a try is given up; it asks the web server twice in between
+
 fail() { echo "$*" >&2; exit 1; }
 moved() { echo "$* has changed since null looked at it, so nothing was done there" >&2; exit 2; }
 tell() { printf '@null %s %s\n' "$1" "$(printf %s "$2" | base64 -w 0)"; }
 has() { command -v "$1" > /dev/null; }
+denied() { echo "$*" >&2; exit 3; }
 sum() { if [ -f "$1" ]; then sha256sum < "$1" | cut -d ' ' -f 1; else echo none; fi; }
 
 # trim sets REPLY to a text without the spaces around it.
@@ -34,11 +38,25 @@ replace() {
   local next
   next=$(mktemp "${1%/*}/.htaccess-null-XXXXXX") || fail "cannot write to ${1%/*}; is the disk full?"
   if printf %s "$3" > "$next" 2>/dev/null && [ "$(stat -c %s "$next")" = "${#3}" ] &&
-    { [ -z "${4-}" ] || [ "$(stat -c %g "$next")" = "$4" ] || chgrp "$4" "$next" 2>/dev/null; } && chmod "$2" "$next" && mv -f "$next" "$1"; then
-    return
+    chmod "$2" "$next"; then
+    if [ -n "${4-}" ] && [ "$(stat -c %g "$next")" != "$4" ] && ! chgrp "$4" "$next" 2>/dev/null; then
+      rm -f "$next"
+      denied "this account may not give $1 the group $4"
+    fi
+    mv -f "$next" "$1" && return
   fi
   rm -f "$next"
   fail "cannot write $1; is the disk full?"
+}
+
+# slurp <file> sets CONTENT to a file, or to nothing if there is none. What cannot be read
+# completely must never count as empty: null would then write it without what was there.
+slurp() {
+  CONTENT=''
+  [ -e "$1" ] || return 0
+  { CONTENT=$(cat -- "$1" && echo x); } 2>/dev/null || fail "cannot read $1, so nothing was changed there. Look at its rights: ls -l"
+  CONTENT=${CONTENT%x}
+  [ "$(stat -L -c %s "$1")" = "${#CONTENT}" ] || fail "cannot read all of $1, so nothing was changed there. Does it have zero bytes, or does somebody write to it?"
 }
 
 # split <begin> <end> reads a file and sets $before, $part and $after. $part is what lies
@@ -81,34 +99,43 @@ setting() {
 # value sets REPLY to a setting, or to nothing.
 value() {
   local line found=''
-  [ ! -f "$base/.env" ] || while IFS= read -r line || [ -n "$line" ]; do
+  slurp "$base/.env"
+  while IFS= read -r line || [ -n "$line" ]; do
     setting "$line" && [ "$NAME" = "$1" ] && found=$VALUE
-  done < "$base/.env"
+  done < <(printf %s "$CONTENT")
   REPLY=$found
 }
 
 # put <name> <line>: the line takes the place of the setting. Without a line it is removed.
 put() {
   local line content='' placed=''
-  [ ! -f "$base/.env" ] || while IFS= read -r line || [ -n "$line" ]; do
+  [ ! -L "$base/.env" ] || fail "$base/.env is a link: put the file itself there, so that null does not take its place"
+  slurp "$base/.env"
+  while IFS= read -r line || [ -n "$line" ]; do
     if setting "$line" && [ "$NAME" = "$1" ]; then
       [ -n "$placed" ] || [ -z "$2" ] || content+=$2$'\n'
       placed=1
     else
       content+=$line$'\n'
     fi
-  done < "$base/.env"
+  done < <(printf %s "$CONTENT")
   [ -n "$placed" ] || [ -z "$2" ] || content+=$2$'\n'
   replace "$base/.env" 600 "$content"
 }
+
+# due notes that the app has to start again to read its settings. It comes before a change of
+# .env, so that a cut in between is only a restart too many. The text is new each time:
+# remote.sh deletes the note after a good start, but not one that came while it worked.
+due() { replace "$base/restart-due" 600 "$(date +%s)-$$-$RANDOM"; }
 
 # tell_settings says for each setting whether it is set.
 tell_settings() {
   local line
   local -A known=()
-  [ ! -f "$base/.env" ] || while IFS= read -r line || [ -n "$line" ]; do
+  slurp "$base/.env"
+  while IFS= read -r line || [ -n "$line" ]; do
     setting "$line" && [ -n "$NAME" ] && known[$NAME]=${VALUE:+set}
-  done < "$base/.env"
+  done < <(printf %s "$CONTENT")
   for line in "${!known[@]}"; do tell setting "$line ${known[$line]:-empty}"; done
 }
 
@@ -249,6 +276,7 @@ look() {
   local remote=$1 run=$2 page=$3 call=$4 template=$5 cron=$6 address=$7 name port='' mount options
   shift 7
   local names=()
+  repair ''
 
   # The disk.
   tell free "$(df -Pk "$HOME" | awk 'NR == 2 { print $4 }')"
@@ -276,11 +304,12 @@ look() {
   fi
   [ "$(sum "$base/remote.sh")" = "$remote" ] && [ "$(sum "$base/run.sh")" = "$run" ] && tell scripts same
   tell live "$(live)"
-  if running; then tell running yes; fi
-  [ -e "$base/run.lock" ] && tell started yes
+  [ ! -e "$base/restart-due" ] || tell restart_due yes
 
   # Settings.
-  if [ -e "$base/.env" ]; then
+  if [ -L "$base/.env" ]; then
+    tell env_link yes
+  elif [ -e "$base/.env" ]; then
     tell env_mode "$(stat -L -c %a "$base/.env")"
     tell_settings
     value ENV
@@ -310,6 +339,8 @@ look() {
   fi
   web_real=$(cd -P -- "$web" && pwd)
   tell web "$web_real"
+  tell web_mode "$(stat -c %a "$web_real")"
+  tell page_sum "$(sum "$web/start.php")"
   [[ "$base_real/" != "$web_real/"* && "$web_real/" != "$base_real/"* ]] || tell nested yes
   [ -w "$web" ] || tell web_closed yes
   while IFS= read -r -d '' name; do names+=("$name"); done < <(find "$web_real" -mindepth 1 -maxdepth 1 \
@@ -321,17 +352,24 @@ look() {
       tell page same
     elif grep -qF -- "$call" "$web/start.php"; then
       tell page old
-    elif grep -q '^// The web server shows this page when the app does not answer' "$web/start.php"; then
+    elif own_page; then
       tell page neighbour # of another app that null has set up
     else
       tell page other
     fi
   fi
-  tell htaccess "$(sum "$web/.htaccess")"
+  [ "$(cat "$base/proven" 2>/dev/null)" = "$address $web" ] && tell proven yes
   if [ -L "$web/.htaccess" ]; then
     tell htaccess_link yes
-  elif [ -e "$web/.htaccess" ]; then
-    split "$begin" "$end" < "$web/.htaccess"
+    return
+  elif [ -e "$web/.htaccess" ] && ! cat "$web/.htaccess" > /dev/null 2>&1; then
+    tell htaccess_unreadable yes
+    return
+  fi
+  tell htaccess "$(sum "$web/.htaccess")"
+  if [ -e "$web/.htaccess" ]; then
+    slurp "$web/.htaccess"
+    split "$begin" "$end" < <(printf %s "$CONTENT")
     [ -z "$broken" ] || tell htaccess_broken yes
     [ -z "$part" ] || tell part yes
     if [[ $before$after == *[![:space:]]* ]]; then
@@ -357,8 +395,13 @@ look() {
   fi
 
   # Keys.
+  if [ -L "$HOME/.ssh/authorized_keys" ] && [ ! -e "$HOME/.ssh/authorized_keys" ]; then
+    tell keys_link yes
+    return
+  fi
+  slurp "$HOME/.ssh/authorized_keys"
   for name in "$@"; do
-    [ -n "$name" ] && grep -qxF -- "$name" "$HOME/.ssh/authorized_keys" 2>/dev/null && tell key "$name"
+    [ -n "$name" ] && [[ $'\n'$CONTENT$'\n' == *$'\n'"$name"$'\n'* ]] && tell key "$name"
   done
 }
 
@@ -391,8 +434,9 @@ random() { head -c 32 /dev/urandom; }
 # settings <address> <port>: what is missing or empty in .env. The two secrets are made
 # here, and never leave the server.
 settings() {
-  local name line
+  local name line noted=''
   lock
+  [ ! -L "$base/.env" ] || fail "$base/.env is a link: put the file itself there, so that null does not take its place"
   [ ! -e "$base/.env" ] || chmod 600 "$base/.env" || fail "cannot protect $base/.env"
   for name in ENV BASE_URL PORT APP_KEY PROXY_SECRET; do
     value "$name"
@@ -405,6 +449,8 @@ settings() {
       PROXY_SECRET) line=$(random | sha256sum | cut -d ' ' -f 1) ;;
     esac
     [ -n "$line" ] || fail "cannot make a value for $name"
+    [ -n "$noted" ] || due
+    noted=1
     put "$name" "$name=$line"
   done
 }
@@ -422,87 +468,270 @@ block() {
   BLOCK=${BLOCK//@SECRET@/"$secret"}
 }
 
-# keep <file>: a copy in the folder of the app, where nobody else can read it.
+# keep <file>: a copy in the folder of the app, where nobody else can read it. It sets COPY
+# to its path, or to - if there is no such file.
 keep() {
+  COPY=-
   [ -f "$1" ] || return 0
-  local copy
   mkdir -p "$base/before-setup" || fail "cannot make a copy of $1"
-  copy=$base/before-setup/${1##*/}-$(date -u +%Y%m%d-%H%M%S)-$$
-  cp -p "$1" "$copy" && cmp -s "$1" "$copy" || fail "cannot make a copy of $1; is the disk full?"
-  tell copy "$copy"
+  COPY=$base/before-setup/${1##*/}-$(date -u +%Y%m%d-%H%M%S)-$$
+  cp -p "$1" "$COPY" && cmp -s "$1" "$COPY" || fail "cannot make a copy of $1; is the disk full?"
 }
 
-# try_begin <token> and try_end <token>: a folder that is only there to ask the web server.
-# It is below .well-known, which .htaccess leaves alone, also the one of null.
+# ---- Trying ----
+#
+# A try is a folder that is only there to ask the web server. It is below .well-known, which
+# .htaccess leaves alone, also the one of null. The file tries/<token> says in which web
+# folder, and which mode that had if the try has changed it. As long as the file is there, a
+# process on the server watches it and ends the try if null says nothing any more. If that
+# process was killed too, the next look ends the try.
+
+# note_mode <token> <mode or nothing>
+note_mode() {
+  printf '%s\n%s\n' "$web" "$2" > "$base/tries/$1" 2>/dev/null &&
+    [ "$(tail -n 1 "$base/tries/$1")" = "$2" ] || fail "cannot write to $base; is the disk full?"
+}
+
 try_begin() {
-  local dir=$web/.well-known
+  local dir=$web/.well-known file=$base/tries/$1
+  # Two at once would each take the mode of the other for the one of before.
+  repair all
+  lock
+  [ -z "$(find "$base/tries" -type f 2>/dev/null | head -n 1)" ] || fail "another null setup is trying this web folder: wait until it is done"
+  mkdir -p "$base/tries" || fail "cannot write to $base; is the disk full?"
+  note_mode "$1" ''
+  exec 7< "$file"
+  flock -n 7
+  (
+    trap '' HUP INT TERM PIPE
+    exec 8>&-
+    idle=0 seen=''
+    while [ -e "$file" ] && ((idle < TRY_SECONDS)); do
+      sleep 1 7>&-
+      now=$(stat -c %y "$file" 2>/dev/null)
+      if [ "$now" = "$seen" ]; then ((++idle)); else idle=0 seen=$now; fi
+    done
+    [ ! -e "$file" ] || { lock && settle "$1"; }
+  ) < /dev/null > /dev/null 2>&1 &
+  exec 7>&-
   umask 022 # and not chmod, which can take away that new files get the group of the folder
-  [ -d "$dir" ] || { mkdir "$dir" && touch "$dir/.null-made"; } || fail "cannot write to $web"
-  find "$dir" -mindepth 1 -maxdepth 1 -type d -name 'null-*' -mmin +60 -exec rm -rf {} +
+  [ -d "$dir" ] || { mkdir -p "$dir" && : > "$dir/.null-made"; } || fail "cannot write to $web"
   mkdir -p "$dir/$1" && printf %s "$1" > "$dir/$1/plain.txt" || fail "cannot write to $web"
 }
-try_end() {
-  rm -rf "$web/.well-known/$1"
-  if [ -e "$web/.well-known/.null-made" ]; then
-    rm -f "$web/.well-known/.null-made"
-    rmdir "$web/.well-known" 2>/dev/null
+
+# give_back <token>: the web folder gets the mode that it had before the try.
+give_back() {
+  local where mode
+  { read -r where; read -r mode; } < "$base/tries/$1"
+  [ -n "$mode" ] && [ -d "$where" ] || return 0
+  chmod "$mode" "$where" || fail "cannot give $where its mode $mode back: chmod $mode $where"
+  web=$where note_mode "$1" ''
+}
+
+# settle <token>: nothing is left of a try.
+settle() {
+  local where
+  [ -e "$base/tries/$1" ] || return 0
+  give_back "$1"
+  read -r where < "$base/tries/$1"
+  where=$where/.well-known
+  rm -rf "${where:?}/$1"
+  if [ -e "$where/.null-made" ] && [ -z "$(find "$where" -mindepth 1 -maxdepth 1 -name 'null-*')" ]; then
+    rm -f "$where/.null-made"
+    rmdir "$where" 2>/dev/null
   fi
-  [ -z "${2-}" ] || chmod "$2" "$web"
+  rm -f "$base/tries/$1"
+  rmdir "$base/tries" 2>/dev/null
+  return 0
+}
+
+try_end() { lock; settle "$1"; }
+try_back() { lock; still_trying "$1"; give_back "$1"; }
+
+# still_trying <token>: the server has not given up the try.
+still_trying() { [ -e "$base/tries/$1" ] && [ -d "$web/.well-known/$1" ] || fail "the try took too long, so the server has ended it. Is the connection slow? Run null setup again"; }
+
+# repair <all or nothing> ends the tries that nobody watches any more. For one that has
+# changed the mode of the web folder it waits, because what is seen meanwhile is not how the
+# account is. With all it waits for the others too.
+repair() {
+  local file mode
+  for file in "$base/tries/"*; do
+    [ -f "$file" ] || continue
+    mode=$(tail -n 1 "$file" 2>/dev/null)
+    exec 7< "$file" || continue
+    if flock -n 7 || { [ -n "$mode$1" ] && flock -w "$((TRY_SECONDS + 5))" 7; }; then
+      (lock && settle "${file##*/}") || exit 1
+      [ -z "$mode" ] || tell repaired "$mode"
+    fi
+    exec 7>&-
+  done
 }
 
 # try_way <token> <mode> <group> <mode of the web folder> <content>: puts an .htaccess with
-# these rights there. It tells the mode that the web folder had, if it changed it.
+# these rights there.
 try_way() {
+  local mode
+  lock
+  still_trying "$1"
+  touch "$base/tries/$1"
   if [ "$4" != - ]; then
-    tell was "$(stat -L -c %a "$web")"
-    chmod "$4" "$web" || fail "cannot change the mode of $web"
+    [ -O "$web" ] || denied "this account may not change the mode of $web"
+    mode=$(stat -L -c %a "$web")
+    note_mode "$1" "$mode"
+    chmod "$4" "$web" || denied "this account may not change the mode of $web"
   fi
   replace "$web/.well-known/$1/.htaccess" "$2" "$5" "${3#-}"
 }
 
-# connect <expected sum> <mode> <group> <mode of the web folder> <template> <start.php>:
-# from here on the visitors get the app.
+# proven <address>: the address shows this web folder.
+proven() { lock; replace "$base/proven" 600 "$1 $web"; }
+
+# ---- The web server ----
+
+# own_page: start.php is from null, for this or another app.
+own_page() { grep -q '^// The web server shows this page when the app does not answer' "$web/start.php" 2>/dev/null; }
+
+# connect <token> <expected sum> <mode> <group> <mode of the web folder> <template>
+# <start.php> <restart or nothing>: from here on the visitors get the app. What was there before is written down
+# first: before-setup/last has the copy of .htaccess (or -), that of start.php (or -, or null
+# if it was from null), and the mode of the web folder. before-setup/first is the same from
+# the last time when null was not connected. Until connect is done it is called first.next:
+# if connect stops half way, the next one takes from it what the first one has changed.
+#
+# With restart, an app that visitors see gets new settings, perhaps another secret or port.
+# Then .htaccess changes in the moment in which remote.sh switches, and not at all if the app
+# does not start with them. Both are in one call, so a lost connection cannot part them.
 connect() {
   lock
-  local old='' new
+  local token=$1 new page='' state mode old_page='' old_mode='' notes=$base/before-setup
+  shift
   [ "$(sum "$web/.htaccess")" = "$1" ] || moved "$web/.htaccess"
   block "$5"
-  [ ! -f "$web/.htaccess" ] || old=$(cat "$web/.htaccess" && echo x)
-  old=${old%x}
-  split "$begin" "$end" < <(printf %s "$old")
+  slurp "$web/.htaccess"
+  split "$begin" "$end" < <(printf %s "$CONTENT")
   [ -z "$broken" ] || fail "the part of null in $web/.htaccess is damaged"
   # In front of other lines: rules before it could catch the requests.
   if [ -n "$part" ]; then new=$before$BLOCK$after
   elif [ -n "$before" ]; then new=$BLOCK$'\n'$before
   else new=$BLOCK; fi
-  if [ "$(sum "$web/start.php")" != "$(printf %s "$6" | sha256sum | cut -d ' ' -f 1)" ]; then
-    grep -q '^// The web server shows this page when the app does not answer' "$web/start.php" 2>/dev/null || keep "$web/start.php"
-    replace "$web/start.php" 644 "$6"
+
+  mode=$(tail -n 1 "$base/tries/$token" 2>/dev/null)
+  [ -n "$mode" ] || mode=$(stat -L -c %a "$web")
+  if own_page; then
+    page=null
+  else
+    keep "$web/start.php"
+    page=$COPY
+    [ "$page" = - ] || tell copy "$page"
   fi
   keep "$web/.htaccess"
-  if [ "$4" != - ]; then chmod "$4" "$web" || fail "cannot change the mode of $web"; fi
+  [ "$COPY" = - ] || tell copy "$COPY"
+  mkdir -p "$notes" || fail "cannot write to $base; is the disk full?"
+  if [ -z "$part" ] && { read -r _ && read -r old_page && read -r old_mode; } 2>/dev/null < "$notes/first.next"; then
+    [ "$page" != null ] || page=$old_page
+    [ "$mode" != 750 ] || mode=$old_mode
+  fi
+  state=$COPY$'\n'$page$'\n'$mode$'\n'
+  replace "$notes/last" 600 "$state"
+  [ -n "$part" ] || replace "$notes/first.next" 600 "$state"
+
+  if [ "$4" != - ]; then
+    chmod "$4" "$web" || fail "cannot change the mode of $web"
+  fi
+  # Now the mode stays, also if this is the last thing that happens: the web server can work
+  # with it, and with the old one others could read the file that comes next.
+  [ ! -e "$base/tries/$token" ] || note_mode "$token" ''
+  [ "$(sum "$web/start.php")" = "$(printf %s "$6" | sha256sum | cut -d ' ' -f 1)" ] || replace "$web/start.php" 644 "$6"
+  local link code=0 pid=''
+  if [ "${7-}" = restart ]; then
+    link=$(stat -c '%i %z' "$base/app")
+    (restart) 8>&- &
+    pid=$!
+    while [ "$(stat -c '%i %z' "$base/app" 2>/dev/null)" = "$link" ]; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep .05
+    done
+    if [ "$(stat -c '%i %z' "$base/app" 2>/dev/null)" = "$link" ]; then
+      wait "$pid"
+      code=$?
+      exit "$((code == 0 ? 1 : code))"
+    fi
+  fi
   replace "$web/.htaccess" "$2" "$new" "${3#-}"
+  [ -z "$pid" ] || wait "$pid" || exit
+  [ ! -e "$notes/first.next" ] || mv -f "$notes/first.next" "$notes/first"
   tell sum "$(sum "$web/.htaccess")"
+  tell page_sum "$(sum "$web/start.php")"
+  tell web_mode "$(stat -L -c %a "$web")"
 }
 
-# disconnect <sum> <copy>: puts the .htaccess of before back, or none.
+# back <copy or -> <file>
+back() {
+  if [ "$1" = - ]; then
+    rm -f "$2"
+  else
+    cp -p "$1" "$web/.htaccess-null-back" && mv -f "$web/.htaccess-null-back" "$2"
+  fi || fail "cannot put the old $2 back${1:+ from $1}"
+}
+
+# disconnect <sum of .htaccess> <sum of start.php> <mode of the web folder> <last or first>:
+# everything in the web folder as it was, if it still is as null has seen it. What goes is
+# kept, because somebody may have changed their own lines since. If a copy is missing, at
+# least the part of null goes.
 disconnect() {
   lock
+  local copy page mode note=$base/before-setup/$4
   [ "$(sum "$web/.htaccess")" = "$1" ] || moved "$web/.htaccess"
-  if [ -n "$2" ]; then
-    cp -p "$2" "$web/.htaccess-null-back" && mv -f "$web/.htaccess-null-back" "$web/.htaccess"
+  [ "$(sum "$web/start.php")" = "$2" ] || moved "$web/start.php"
+  [ "$(stat -L -c %a "$web")" = "$3" ] || moved "the mode of $web"
+  [ "$4" != first ] || [ ! -e "$note.next" ] || note=$note.next # connect was cut off at its very end
+  { read -r copy && read -r page && read -r mode; } 2>/dev/null < "$note" && [[ $mode =~ ^[0-7]{3,4}$ ]] ||
+    fail "there is no note of how the web folder was before. To disconnect the app, delete the lines from $begin to $end in $web/.htaccess"
+  if [ "$4" = first ]; then
+    own_page || keep "$web/start.php"
+    keep "$web/.htaccess"
+    tell copy "$COPY"
+  fi
+  if [ "$copy" = - ] || [ -f "$copy" ]; then
+    back "$copy" "$web/.htaccess"
   else
-    rm -f "$web/.htaccess"
-  fi || fail "cannot put the old $web/.htaccess back"
+    tell lacking "$copy"
+    slurp "$web/.htaccess"
+    split "$begin" "$end" < <(printf %s "$CONTENT")
+    [ -z "$broken" ] || fail "the part of null in $web/.htaccess is damaged, and the copy of before is missing: $copy"
+    if [ -n "$before$after" ]; then replace "$web/.htaccess" 644 "$before${after#$'\n'}"; else rm -f "$web/.htaccess"; fi
+  fi
+  if [ "$page" = - ] || [ -f "$page" ]; then
+    back "$page" "$web/start.php"
+  elif [ "$page" != null ]; then
+    tell lacking "$page"
+    back - "$web/start.php"
+  fi
+  # Last, because it can let others in again, and the secret is gone only now.
+  [ "$3" = "$mode" ] || chmod "$mode" "$web" || fail "cannot give $web its mode $mode back"
+  rm -f "$base/before-setup/first.next"
+}
+
+# unstart: makes sure that the next visitor starts run.sh, and that started can tell. Only
+# while no version is live, and if nobody has the lock. The second file is that of start.php,
+# which starts nothing for two seconds after a visit.
+unstart() {
+  [ -z "$(live)" ] || return 0
+  [ ! -e "$base/run.lock" ] || flock -n "$base/run.lock" rm -f "$base/run.lock"
+  rm -f "$base/start.lock"
 }
 
 # started: start.php has started run.sh, which makes its lock.
 started() {
-  for _ in {1..30}; do
+  for _ in {1..20}; do
     [ -e "$base/run.lock" ] && tell started yes && return
     sleep .1
   done
 }
+
+# kept <name>: there is a copy from before the first change.
+kept() { [ -n "$(find "$base/before-setup" -name "$1-*" 2>/dev/null | head -n 1)" ]; }
 
 schedule() {
   local wanted new
@@ -510,6 +739,10 @@ schedule() {
   read_crontab || fail "the crontab cannot be read"
   split "$cron_begin" "$cron_end" < <([ -z "$crontab" ] || printf '%s\n' "$crontab")
   [ -z "$broken" ] || fail "the part of null in the crontab is damaged"
+  if [ -n "$crontab" ] && ! kept crontab; then
+    mkdir -p "$base/before-setup" || fail "cannot make a copy of the crontab"
+    replace "$base/before-setup/crontab-$(date -u +%Y%m%d-%H%M%S)-$$" 600 "$crontab"$'\n'
+  fi
   wanted=$(mktemp "$base/.htaccess-null-XXXXXX") || fail "cannot write to $base; is the disk full?"
   new=$before$1$after
   printf %s "$new" > "$wanted" && crontab "$wanted"
@@ -522,18 +755,24 @@ schedule() {
 # keys <add or drop> <line>...: adds lines to authorized_keys, or takes them out. A line
 # with the same key goes in any case, because it may allow something else.
 keys() {
-  local file=$HOME/.ssh/authorized_keys line new content='' blob mode=600 what=$1
+  local file=$HOME/.ssh/authorized_keys line new content='' blob='' mode=600 what=$1
   shift
   lock
   mkdir -p "$HOME/.ssh" || fail "cannot make the folder $HOME/.ssh"
+  [ -e "$file" ] || [ ! -L "$file" ] || fail "$file is a link to a file that does not exist: delete the link or make the file"
   [ ! -e "$file" ] || { file=$(realpath "$file") && mode=$(stat -c %a "$file"); } # may be a link
-  [ ! -f "$file" ] || while IFS= read -r line || [ -n "$line" ]; do
+  slurp "$file"
+  if [ -n "$CONTENT" ] && ! kept authorized_keys; then
+    mkdir -p "$base/before-setup" || fail "cannot make a copy of $file"
+    replace "$base/before-setup/authorized_keys-$(date -u +%Y%m%d-%H%M%S)-$$" 600 "$CONTENT"
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
     for new in "$@"; do
       [[ ${new##*\" } =~ ^[^\ ]+\ ([^\ ]+) ]] && blob=${BASH_REMATCH[1]}
       [[ $line != *"$blob"* ]] || continue 2
     done
     content+=$line$'\n'
-  done < "$file"
+  done < <(printf %s "$CONTENT")
   [ "$what" = drop ] || for new in "$@"; do content+=$new$'\n'; done
   replace "$file" "$mode" "$content"
 }
@@ -544,7 +783,10 @@ restart() {
   local version
   version=$(live)
   [ -n "$version" ] || fail "no version is live"
-  SSH_ORIGINAL_COMMAND="activate $version" bash "$base/remote.sh" deploy >&2 || exit 1
+  SSH_ORIGINAL_COMMAND="activate $version" bash "$base/remote.sh" deploy >&2
+  local code=$?
+  ((code <= 3)) || code=1
+  ((code == 0)) || exit "$code"
 }
 
 # database: whether the database fits. The password is only in the environment of psql,
@@ -564,8 +806,19 @@ database() {
   decode "$name" && name=$REPLY
   host=${host#[} host=${host%]}
   answer=$(PGUSER=$user PGPASSWORD=$password PGHOST=$host PGPORT=${port:-5432} PGDATABASE=$name PGSSLMODE=${ssl:-prefer} PGCONNECT_TIMEOUT=10 PGPASSFILE=/dev/null \
-    psql -X -w -A -t -F ' ' -c "SELECT current_setting('server_version_num'), pg_encoding_to_char(encoding), datcollate FROM pg_database WHERE datname = current_database()" 2>/dev/null)
-  if [[ $answer =~ ^[0-9]+\ [^\ ]+ ]]; then tell database "$answer"; else tell database silent; fi
+    psql -X -w -A -t -F ' ' -c "SELECT current_setting('server_version_num'), pg_encoding_to_char(encoding), datcollate FROM pg_database WHERE datname = current_database()" 2>&1)
+  # What psql says can have the address and the name, so only its kind is passed on.
+  case $answer in
+    [0-9]*\ *) tell database "$answer" ;;
+    *'password authentication failed'* | *'no password supplied'*) tell database password ;;
+    *'role "'*'" does not exist'*) tell database user ;;
+    *'database "'*'" does not exist'*) tell database name ;;
+    *'could not translate host name'*) tell database host ;;
+    *'onnection refused'*) tell database refused ;;
+    *'no pg_hba.conf entry'* | *'permission denied for database'*) tell database forbidden ;;
+    *SSL*) tell database ssl ;;
+    *) tell database silent ;;
+  esac
   value BACKUP_PG_DUMP
   [ -z "$REPLY" ] || file=$REPLY
   tell pg_dump "$("$file" --version 2>/dev/null | grep -o '[0-9][0-9.]*' | head -n 1)"
@@ -586,9 +839,11 @@ main() {
   begin='# BEGIN nullstack' end='# END nullstack'
   cron_begin="# BEGIN nullstack $base" cron_end="# END nullstack $base"
   case $what in
-    look | folder | settings | try_begin | try_way | try_end | connect | disconnect | started | schedule | keys | restart | database | hello) "$what" "$@" ;;
-    list) [ -e "$base/remote.sh" ] || fail "there is no app of null in $base"; tell live "$(live)"; tell_settings ;;
-    set) lock; put "$1" "$2"; tell live "$(live)" ;;
+    look | folder | settings | try_begin | try_way | try_back | try_end | proven | connect | disconnect | unstart | started | schedule | keys | restart | database | hello) "$what" "$@" ;;
+    list) [ -e "$base/remote.sh" ] || fail "there is no app of null in $base"; tell live "$(live)"
+      [ ! -e "$base/restart-due" ] || tell restart_due yes
+      tell_settings ;;
+    set) lock; due; put "$1" "$2"; tell live "$(live)" ;;
     *) fail "unknown: $what" ;;
   esac
   exit 0 # what goes wrong ends in fail

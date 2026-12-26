@@ -48,13 +48,19 @@ func (f facts) yes(name string) bool { return f.one(name) == "yes" }
 
 // call runs a function of setup.sh. The script and its arguments are the input of bash.
 func (a *Account) call(ctx context.Context, what string, args ...string) (facts, error) {
-	var input, out strings.Builder
-	input.WriteString(script + "\nmain")
+	var input strings.Builder
+	var out remote.Limited
+	// Between { and }, bash runs nothing before it has all of it. So a value that a broken
+	// connection has cut is never saved.
+	input.WriteString(script + "\n{\nmain")
 	for _, arg := range append([]string{a.Folder, a.Web, what}, args...) {
 		input.WriteString(" " + server.ShellQuote(arg))
 	}
-	input.WriteString(" < /dev/null; exit\n")
+	input.WriteString(" < /dev/null\nexit\n}\n")
 	err := a.Conn.Run(ctx, strings.NewReader(input.String()), &out, "bash --noprofile --norc -s")
+	if out.Over() {
+		return nil, remote.ErrTooMuch
+	}
 	found := facts{}
 	for line := range strings.Lines(out.String()) {
 		// What a .bashrc prints without an end of line may come before.
@@ -67,12 +73,17 @@ func (a *Account) call(ctx context.Context, what string, args ...string) (facts,
 		if err != nil {
 			return nil, errors.New("the answer of the server is damaged")
 		}
-		found[name] = append(found[name], remote.Printable(string(value)))
+		found[name] = append(found[name], oneLine(string(value)))
 	}
 	if failed, ok := errors.AsType[*remote.Failed](err); ok && failed.Code == 127 {
 		return nil, errors.New("this server has no bash, which null needs")
 	}
 	return found, err
+}
+
+// oneLine makes a value of the server safe to show inside a line of null.
+func oneLine(s string) string {
+	return strings.NewReplacer("\n", "?", "\t", " ").Replace(remote.Printable(s))
 }
 
 // Greeting is what the server says before anybody has named a folder.
@@ -151,8 +162,25 @@ func (a *Account) Remove(ctx context.Context, name string) (live string, err err
 	return f.one("live"), err
 }
 
+// Database says what is wrong with the database at the DATABASE_URL on the server. Empty is
+// good, or not known.
+func (a *Account) Database(ctx context.Context) ([]Note, error) {
+	f, err := a.call(ctx, "database")
+	if err != nil || len(f["pg_dump"]) == 0 { // nothing was asked
+		return nil, err
+	}
+	return databaseNotes(f.one("database"), f.one("pg_dump")), nil
+}
+
+// RestartDue reports whether the live version still runs with settings from before a change.
+func (a *Account) RestartDue(ctx context.Context) (bool, error) {
+	f, err := a.call(ctx, "list")
+	return f.one("live") != "" && f.yes("restart_due"), err
+}
+
 // Restart starts the live version again without a break. If it does not work with its
-// settings, the one that runs goes on, and the error says why.
+// settings, the one that runs goes on, and the error says why. In it is a *remote.Failed with
+// the exit code of remote.sh: 2 is refused, 3 is that nothing runs.
 func (a *Account) Restart(ctx context.Context) error {
 	_, err := a.call(ctx, "restart")
 	return err

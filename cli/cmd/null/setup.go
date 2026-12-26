@@ -80,14 +80,18 @@ func onServer(name string, stdout, stderr io.Writer, needsPerson bool, run func(
 	case ctx.Err() != nil:
 		complain(stderr, "stopped")
 		return 130 // as a shell reports Ctrl+C
+	}
+	// The error can repeat what a server or a file of the project says.
+	message := remote.Printable(err.Error())
+	switch {
 	case errors.Is(err, remote.ErrNoTerminal):
-		complain(stderr, "null "+name+": "+err.Error())
+		complain(stderr, "null "+name+": "+message)
 		return 2
 	case errors.Is(err, project.ErrOutside):
-		complain(stderr, err.Error())
+		complain(stderr, message)
 		return 2
 	}
-	complain(stderr, err.Error())
+	complain(stderr, message)
 	return 1
 }
 
@@ -160,6 +164,17 @@ func (c *serverCommand) setup(dryRun bool) error {
 		return errors.New("the server is not ready for null, so nothing was changed. Solve what has a ✗, and run null setup again")
 	}
 
+	if s.Broken() != "" && !dryRun {
+		if back, err := c.offerOld(s); err != nil || back {
+			return err
+		}
+	}
+	if s.ShowsSite() {
+		if s.Later, err = c.askLater(s); err != nil {
+			return err
+		}
+	}
+
 	steps, err := s.Steps()
 	if err != nil {
 		return err
@@ -193,6 +208,50 @@ func (c *serverCommand) setup(dryRun bool) error {
 	return c.finish(s)
 }
 
+// offerOld asks whether what visitors saw before null setup should come back.
+func (c *serverCommand) offerOld(s *setup.Setup) (back bool, err error) {
+	fmt.Fprintf(c.out, "\nVisitors see an error now: %s.\nnull can put everything in the web folder back as it was before null setup.\nThe app is then not connected.\n\n", s.Broken())
+	if back, err = c.terminal.Yes(c.ctx, "Put the old state back?"); err != nil || !back {
+		return false, err
+	}
+	text, err := s.Restore(c.ctx)
+	if err != nil {
+		return false, err
+	}
+	finding{mark: fine, what: "Web folder", text: text}.write(c.out)
+	fmt.Fprintf(c.out, "\nWhen the reason for the error is gone, %s connects the app again.\n", paint(c.out, cyan, "null setup"))
+	return true, nil
+}
+
+// askLater asks whether a site that visitors see stays until there is an app to show.
+func (c *serverCommand) askLater(s *setup.Setup) (bool, error) {
+	fmt.Fprintf(c.out, `
+This folder already shows a site: %s.
+It can stay visible until the app is live. Then null setup prepares everything else now,
+and connects the web server when you run it again after the first null deploy.
+If you connect it now, visitors see "Starting, one moment." until that deploy.
+
+`, s.Site())
+	now, err := c.yesOrNo("Connect the web server now? yes or no", "no")
+	return !now, err
+}
+
+// yesOrNo asks until the answer is one of the two.
+func (c *serverCommand) yesOrNo(question, preset string) (bool, error) {
+	for {
+		text, err := c.terminal.Ask(c.ctx, question, preset)
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(text) {
+		case "yes", "y":
+			return true, nil
+		case "no", "n":
+			return false, nil
+		}
+	}
+}
+
 // askTarget returns what deploy.json has, or asks. known is false if somebody still has to
 // name the folders.
 func (c *serverCommand) askTarget() (t remote.Target, known bool, err error) {
@@ -202,21 +261,33 @@ func (c *serverCommand) askTarget() (t remote.Target, known bool, err error) {
 	case err != nil:
 		return t, false, err
 	default:
-		fmt.Fprintf(c.out, "%s says:\n  %s\n  %s@%s, port %d\n  web folder %s\n  app folder %s\n\n", remote.TargetFile, t.Address, t.User, t.Host, t.Port, t.WebFolder, t.Folder)
-		for {
-			text, err := c.terminal.Ask(c.ctx, "Is this right? yes or no", "yes")
-			if err != nil {
-				return t, false, err
-			}
-			switch strings.ToLower(text) {
-			case "yes", "y":
-				fmt.Fprintln(c.out)
-				return t, true, nil
-			case "no", "n":
-			default:
-				continue
-			}
-			break
+		hostName, _, _, err := remote.Resolve(c.ctx, t.Host)
+		if err != nil {
+			return t, false, err
+		}
+		host, leads := t.Host, t.HostName
+		if leads == "" {
+			leads = t.Host
+		} else {
+			host += " (" + leads + ")"
+		}
+		fmt.Fprintf(c.out, "%s says:\n  %s\n  %s@%s, port %d\n  web folder %s\n  app folder %s\n\n", remote.TargetFile, t.Address, t.User, host, t.Port, t.WebFolder, t.Folder)
+		preset := "yes"
+		if !strings.EqualFold(hostName, leads) {
+			finding{mark: warn, text: fmt.Sprintf("Your ssh config leads %s to %s, and not to %s. If that is right, answer no,\n  and then take what is suggested", t.Host, remote.Printable(hostName), leads)}.brief(c.out)
+			preset = ""
+		}
+		if setup.Tracked(c.root) {
+			finding{mark: warn, text: remote.TargetFile + " is in the git repository, so it may be from somebody else. Is this your server?\n  To take it out: git rm --cached " + remote.TargetFile}.brief(c.out)
+			preset = ""
+		}
+		right, err := c.yesOrNo("Is this right? yes or no", preset)
+		if err != nil {
+			return t, false, err
+		}
+		if right {
+			fmt.Fprintln(c.out)
+			return t, true, nil
 		}
 	}
 
@@ -418,7 +489,7 @@ func (c *serverCommand) do(step setup.Step) error {
 	begin := time.Now()
 	done := func() {}
 	if step.Asks {
-		fmt.Fprintf(c.out, "\nThink of a passphrase for the deploy key, and keep it where you keep passwords.\nEach deploy asks for it, so that no program can deploy in your name.\n\n")
+		fmt.Fprintf(c.out, "\nThink of a passphrase for the deploy key, and keep it where you keep passwords.\nEach deploy asks for it, so that no program can deploy in your name.\nIt cannot be empty, whatever ssh-keygen says.\n\n")
 	} else {
 		done = during(c.out, strings.ToLower(step.Name[:1])+step.Name[1:])
 	}
@@ -516,7 +587,7 @@ func (c *serverCommand) offerRestart(a *setup.Account, live string) error {
 		return err
 	}
 	if !agreed {
-		fmt.Fprintln(c.out, "Not restarted. The next deploy or restart will use it.")
+		fmt.Fprintln(c.out, "Not restarted. The next null deploy, null restart or null setup does it.")
 		return nil
 	}
 	begin := time.Now()
@@ -524,7 +595,10 @@ func (c *serverCommand) offerRestart(a *setup.Account, live string) error {
 	err = a.Restart(c.ctx)
 	done()
 	if err != nil {
-		return fmt.Errorf("the new settings are saved, but the app does not work with them.\nThe server says:\n%w", err)
+		if isLost(err) {
+			return fmt.Errorf("%w\nThe settings are saved. The server finishes a restart alone; null status shows how the app is", err)
+		}
+		return fmt.Errorf("the settings are saved, but %w", restartProblem(err))
 	}
 	finished(c.out, "Restart", live, begin).write(c.out)
 	return nil
@@ -539,6 +613,7 @@ func (c *serverCommand) finish(s *setup.Setup) error {
 	}
 	if len(todo) == 0 {
 		fmt.Fprintf(c.out, "\n%s\n\n  %s\n", paint(c.out, bold, "The server is ready."), paint(c.out, cyan, "null deploy"))
+		c.afterDeploy(s)
 		return nil
 	}
 	fmt.Fprintf(c.out, "\n%s\n\n", paint(c.out, bold, "The server is prepared. This is still missing:"))
@@ -546,5 +621,13 @@ func (c *serverCommand) finish(s *setup.Setup) error {
 		c.note(note)
 	}
 	fmt.Fprintf(c.out, "\nThen: %s\n", paint(c.out, cyan, "null deploy"))
+	c.afterDeploy(s)
 	return nil
+}
+
+// afterDeploy says that visitors do not see the app before another null setup.
+func (c *serverCommand) afterDeploy(s *setup.Setup) {
+	if s.Later {
+		fmt.Fprintf(c.out, "\nThe site stays visible. After the first null deploy, run %s again: it connects the\nweb server, and from then on visitors see the app.\n", paint(c.out, cyan, "null setup"))
+	}
 }

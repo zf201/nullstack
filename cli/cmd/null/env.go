@@ -13,6 +13,9 @@ import (
 	"github.com/zf201/nullstack/cli/internal/setup"
 )
 
+// inHistory is for a value that somebody has typed as an argument.
+const inHistory = "If that was a real value, it is now in the history of your shell. If it is secret, change it where it comes from"
+
 func envCommand(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) == 0:
@@ -24,7 +27,10 @@ func envCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	case len(args) > 2:
 		// Perhaps the value itself, so it is not repeated. It is in the history of the shell.
-		complain(stderr, "null env "+args[0]+" takes only a name. A value does not belong on the command line, where other programs can see it: null asks for it")
+		complain(stderr, "null env "+args[0]+" takes only a name. A value does not belong on the command line, where other programs can see it: null asks for it.\n"+inHistory)
+		return 2
+	case strings.Contains(args[1], "="):
+		complain(stderr, "null env "+args[0]+" takes only the name of a setting, without = and a value: null asks for the value.\n"+inHistory)
 		return 2
 	}
 	return onServer("env "+args[0], stdout, stderr, true, func(c *serverCommand) error {
@@ -113,6 +119,10 @@ func (c *serverCommand) listSettings() error {
 	defer end()
 	done := during(c.out, "asking the server")
 	present, _, err := account.List(c.ctx)
+	due := false
+	if err == nil {
+		due, err = account.RestartDue(c.ctx)
+	}
 	done()
 	if err != nil {
 		return err
@@ -149,6 +159,10 @@ func (c *serverCommand) listSettings() error {
 	for _, name := range unknown {
 		c.setting(warn, name, "is on the server, but this version of the app does not know it")
 	}
+	if due {
+		fmt.Fprintln(c.out)
+		finding{mark: warn, text: "The app still runs with settings from before the last change: null restart"}.brief(c.out)
+	}
 	return nil
 }
 
@@ -159,9 +173,13 @@ func (c *serverCommand) setting(m mark, name, text string) {
 func (c *serverCommand) setSetting(name string) error {
 	value := ""
 	if !isTerminal(os.Stdin) { // from a pipe or a file
-		content, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
+		const most = 64 << 10
+		content, err := io.ReadAll(io.LimitReader(os.Stdin, most+1))
 		if err != nil {
 			return err
+		}
+		if len(content) > most {
+			return fmt.Errorf("the value of %s is longer than 64 KB, so it was not saved: is it the right file?", name)
 		}
 		// echo and most files have one end of line behind the value.
 		value = strings.TrimSuffix(strings.TrimSuffix(string(content), "\n"), "\r")
@@ -181,6 +199,17 @@ func (c *serverCommand) setSetting(name string) error {
 		finding{mark: fine, text: name + " is saved on the server"}.brief(c.out)
 	} else if _, err := c.askSetting(account, name, false); err != nil {
 		return err
+	}
+	if name == "DATABASE_URL" || name == "BACKUP_PG_DUMP" {
+		done := during(c.out, "asking the database")
+		notes, err := account.Database(c.ctx)
+		done()
+		if err != nil {
+			return err
+		}
+		for _, note := range notes {
+			c.note(note)
+		}
 	}
 	_, live, err := account.List(c.ctx)
 	if err != nil {

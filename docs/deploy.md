@@ -38,17 +38,27 @@ null setup
 
 A person has to do this, in a terminal. It goes like this:
 
-1. **It asks where the server is:** the address of the app, the server, the user, the port of ssh, and the folder of the domain. In brackets stands what it suggests; press Enter to take it.
+1. **It asks where the server is:** the address of the app, the server, the user, the port of ssh, and the folder of the domain. In brackets stands what it suggests; press Enter to take it. If `deploy.json` is there already, it shows what is in it, and you say whether that is right.
 2. **It shows the key of the server.** Compare the fingerprint with the one of the host, and type `yes` only if it is the same. After that, `null` talks to no other server.
-3. **It looks at the account**, and says what it found. A `✗` has to be solved first.
+3. **It looks at the account**, and says what it found. A `✗` has to be solved first. If the folder of the domain already shows a site, it asks [whether that should stay for now](#if-the-domain-already-has-a-site).
 4. **It lists everything that it would change.** Nothing has changed so far. Only when you type `yes`, it begins. To see the list and stop there, use `null setup --dry-run`.
 5. **It does what is on the list**, and at one point `ssh-keygen` asks you for a passphrase, [see below](#two-keys).
 6. **It asks for the settings that only you know**, such as `DATABASE_URL`. You do not see what you type. Press Enter to leave one for later.
 7. **It says what is still missing**, and how to solve it.
 
-If the connection breaks or you stop it, run it again: it looks again, and only does the rest.
+If the connection breaks or you stop it, run it again: it looks again, and does the rest. It also tries again what was done, so it notices keys that the server does not accept or does not limit, and an address that shows an error.
 
-**Is there a site in this folder already?** Its files stay, but visitors no longer see them: from the moment in which the web server is connected, all addresses lead to the app. Until the first deploy they see "Starting, one moment." So for a domain that people use, first try everything with another one, such as `new.shop.example.com`.
+To find out how the web server works, `null setup` makes a small folder for a moment in `.well-known/`, in the web folder. On some servers it also has to close the web folder to others for this. If the connection breaks just then, the site may show an error, and the server itself takes both back within a minute.
+
+### If the domain already has a site
+
+Its files stay, but from the moment in which the web server is connected, all addresses lead to the app, and visitors no longer see them. So `null setup` suggests to wait with that:
+
+1. The first `null setup` prepares everything else, and only looks whether the address leads to this folder and has a certificate. The site stays visible.
+2. `null deploy` puts the first version on the server. Visitors do not see it yet.
+3. The second `null setup` connects the web server. From then on visitors see the app.
+
+You can also connect it at once. Then visitors see "Starting, one moment." until the first deploy. An empty folder is always connected at once.
 
 ## What it makes
 
@@ -63,7 +73,8 @@ If the connection breaks or you stop it, run it again: it looks again, and only 
 | `.env` | the settings, readable only by your account |
 | `remote.sh` | the only script that the two keys may run |
 | `run.sh` | keeps the app running |
-| `before-setup/` | copies of an `.htaccess` or a `start.php` that was changed |
+| `restart-due` | only there while the app runs with settings from before a change |
+| `before-setup/` | how things were before: copies of `.htaccess`, `start.php`, the crontab and `authorized_keys`, each if there was one |
 
 **In the web folder:** a part of `.htaccess` between the lines `# BEGIN nullstack` and `# END nullstack`, and `start.php`, which starts the app if it does not run. Your own lines in `.htaccess` stay, below that part. Do not change anything between the two lines: the next `null setup` writes it again.
 
@@ -84,7 +95,7 @@ To take the access of somebody away, delete their two lines in `~/.ssh/authorize
 
 ### The secret of the web server
 
-The web server proves to the app [who it is](sign-in.md#what-the-web-server-has-to-send), with a secret in `.htaccess`. On a shared server other customers must not be able to read it. So `null setup` tries, in a folder of its own, which rights are enough for the web server and too few for all others, and uses those. If there are none, it changes nothing and says what to ask the host for.
+The web server proves to the app [who it is](sign-in.md#what-the-web-server-has-to-send), with a secret in `.htaccess`. On a shared server other customers must not be able to read it. So `null setup` tries which rights are enough for the web server and too few for all others, and uses those. If there are none, it leaves your site as it is and says what to ask the host for.
 
 Which people share the server, and whether one of them is in a group with you, is only visible as far as the host shows it. Some hosts also use access lists in addition to the usual rights, and `null` does not read those.
 
@@ -101,7 +112,7 @@ null env set SMTP_URL
 null env remove REDIS_URL
 ```
 
-`set` asks for the value without showing it. A long one can come from a file or another program: `null env set BACKUP_SECRET_KEY < secret.txt`. The app reads its settings only when it starts, so both offer to restart it. Visitors do not notice that: the app is first tried with the new settings, and if it does not start with them, the one that runs goes on.
+`set` asks for the value without showing it. A long one can come from a file or another program: `null env set BACKUP_SECRET_KEY < secret.txt`. After a new `DATABASE_URL`, it also tries whether the database answers. The app reads its settings only when it starts, so both offer to restart it. Visitors do not notice that: the app is first tried with the new settings, and if it does not start with them, the one that runs goes on. If you say no, the server remembers that a restart is due: `null env` says so, and the next `null setup` does it.
 
 [Settings](settings.md) explains each of them. `PORT` and `PROXY_SECRET` have to be the same for the app and for the web server, so `null setup` makes them. For another secret:
 
@@ -110,7 +121,7 @@ null env remove PROXY_SECRET
 null setup
 ```
 
-Until the app has restarted, about ten seconds, visitors see an error.
+This restarts the app and changes `.htaccess` in the same moment, in which visitors can see an error. If the connection breaks in the middle, run `null setup` again: it finishes the work.
 
 ## Deploy
 
@@ -140,7 +151,7 @@ The old version answers until the new one does, so visitors notice nothing, exce
 
 While `null deploy` runs, the old version works with the new tables. `null check` refuses migrations for which that is not safe; [those take two deploys](add-a-field.md#remove-or-change-a-field).
 
-**The first deploy** works the same. If the web server does not lead to the app yet, it says so at the end; run `null setup` again, which connects it.
+**The first deploy** works the same. If the web server does not lead to the app yet, it says so at the end; run `null setup` again, which connects it. That is always so if [a site stayed visible](#if-the-domain-already-has-a-site).
 
 **The name of a version** is the time of its commit, in UTC, and the commit: `20270131-140509-3f2a91c4b5d6`. So the same commit is always the same version, and a second try goes on with what is already there.
 
@@ -199,6 +210,8 @@ The app reads its settings only when it starts. `null env set` offers a restart 
 
 - after `null update`, to bring the scripts on the server up to date,
 - when the domain moves: answer `no` to the question whether `deploy.json` is right, and afterwards run `null env set BASE_URL`,
+- after the first deploy, if the domain [had a site before](#if-the-domain-already-has-a-site),
+- if a restart is due, or somebody changed `PORT` or `PROXY_SECRET` in `.env` by hand,
 - on the computer of a colleague,
 - if somebody changed `.htaccess`, its rights or the crontab.
 
@@ -211,8 +224,23 @@ The app reads its settings only when it starts. `null env set` offers a restart 
 | the address has no valid certificate, or does not show the files in the web folder | look in the control panel of the host whether the domain leads to this folder and has HTTPS. A new domain can take some hours |
 | the web server does not pass requests on, or refuses what null needs | ask the host for the modules that the message names |
 | other customers could read `.htaccess` | ask the host for one of the two things that the message names. If it offers neither, this account is not safe for the app |
-| the server does not accept the new keys | some hosts want each key approved in their control panel; the message names the file to add there |
-| the web server answers 500 with the new `.htaccess` | the old one is back already. Look into its error log, in the control panel, and at your own lines in the file |
+| the server does not accept a key | some hosts want each key approved in their control panel; the message names the folder with the files to add there. Then run `null setup` again |
+| null could not find out whether both keys work | the connection broke, or the server lets nobody in for a while after failed logins. The keys stay. Run `null setup` again in some minutes |
+| another null setup is trying this web folder | wait until it is done, or a minute after it was broken off |
+| visitors get 403, because the app has another `PROXY_SECRET` | `null restart` |
+| the server does not limit a key, or lets it set `BASH_ENV` | the keys are taken out again, because they would open the whole account. Ask the host for what the message says |
+| the web server answers 500 with the `.htaccess` of null | right after a change, the old state is back already. Later, `null setup` offers to put the web folder back as it was. Look into the error log, in the control panel, and at your own lines in the file |
+| this account cannot read a file | nothing was changed there. Look at its rights with `ls -l` |
+| `deploy.json` is in the git repository | it may come from somebody else. Look closely whether it is your server before you say yes |
 | start.php cannot start the app | the app works, but after a crash of its starter it waits for cron, up to 30 minutes. Ask the host to allow `exec` in PHP |
 
-To take everything back: delete the part between the two lines in `.htaccess`, `start.php`, the two lines in `~/.ssh/authorized_keys`, and those in the crontab (`crontab -e`). Then the old site is visible again. The folder of the app has your settings and backups, so delete it last.
+A server that you only reach through another one (`ProxyJump` or `ProxyCommand` in your ssh config) does not work: the two keys use no ssh config, and go straight to the server.
+
+### Take everything back
+
+1. In the web folder, delete the part between the two lines in `.htaccess` and the file `start.php`. If you had a `start.php` of your own, copy it back from `before-setup/`.
+2. Look at the file `before-setup/first` in the folder of the app. Its third line is the mode that the web folder had, such as `755`. If it has another one now, give it back: `chmod 755 ~/public_html`. If `.htaccess` stays, for your own lines, it needs its old mode too: `ls -l` shows it at the copy in `before-setup/`. Do this only after step 1, because until then the secret is in that file.
+3. Delete the two lines with `null-` in `~/.ssh/authorized_keys`, and in the crontab (`crontab -e`) the part between its two lines.
+4. Stop the app: `pkill -f apps/shop/run.sh; pkill -xf './app serve'`. The second command stops every app of null in this account.
+
+Then the old site is visible again. The folder of the app has your settings and backups, so delete it last.

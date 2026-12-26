@@ -130,6 +130,7 @@ func TestTarget(t *testing.T) {
 		"no port":           func(t *Target) { t.Port = 0 },
 		"a relative folder": func(t *Target) { t.Folder = "apps" },
 		"a line break":      func(t *Target) { t.WebFolder = "/a\nb" },
+		"a path that turns": func(t *Target) { t.WebFolder = "/home/\u202ex" },
 		"the whole disk":    func(t *Target) { t.WebFolder = "/" },
 		"http":              func(t *Target) { t.Address = "http://shop.example.com" },
 		"a path":            func(t *Target) { t.Address = "https://shop.example.com/x" },

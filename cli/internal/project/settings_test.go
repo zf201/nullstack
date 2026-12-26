@@ -67,4 +67,14 @@ func TestSettingsOfAProject(t *testing.T) {
 	if path, name, err := Module(root); path != "github.com/ana/shop" || name != "shop" || err != nil {
 		t.Errorf("Module = %q, %q, %v", path, name, err)
 	}
+	for _, name := range []string{"example.com/\x1b[31mshop", "example.com/\u202eshop", "example.com/shop/"} {
+		if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+name+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if path, _, err := Module(root); err == nil {
+			t.Errorf("accepts the module %q", path)
+		} else if strings.Contains(err.Error(), "shop") {
+			t.Errorf("the error repeats the name: %q", err)
+		}
+	}
 }
