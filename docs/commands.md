@@ -105,7 +105,7 @@ Goes back to the version before, after showing which one that is and which migra
 
 ### `null restart`
 
-Starts the live version again, so that it reads its settings. It is tried first, and if it does not start, the one that runs goes on.
+Starts the live version again, so that it reads its settings. It asks for `yes`, and uses your own access with ssh. It is tried first, and if it does not start, the one that runs goes on.
 
 ### `null status`
 
@@ -117,6 +117,7 @@ Shows the live version, how long it runs, whether the address shows it, and what
 
 | Name in the JSON | Meaning |
 |---|---|
+| `error` | why the state is not known, such as a server that does not answer; then it is the only name, and the exit code is not 0. Empty if the state is known |
 | `address`, `addressProblem` | the address of the app, and why it does not show the live version; empty if it does |
 | `live`, `previous`, `releases` | versions: the one that is live, the one of a rollback, and all on the server. Empty if there is none |
 | `running`, `uptimeSeconds`, `memoryBytes` | of the app |

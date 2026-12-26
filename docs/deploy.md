@@ -122,7 +122,7 @@ null deploy
 
 A person has to do this, in a terminal. It goes like this:
 
-1. **On your computer.** Everything must be committed, because the commit is what goes online. Then it checks the constants in `settings.go`, runs `null check`, and builds the app for the server. If something is wrong here, the server never hears of it.
+1. **On your computer.** Everything must be committed, because the commit is what goes online. So a project with git submodules, or with a `replace` in `go.mod` that leads out of the repository, is refused. Then it checks the constants in `settings.go`, runs `null check`, and builds the app for the server. If something is wrong here, the server never hears of it.
 2. **It shows what changes:** the version that is live and the new one, the commits between them, and the migrations with [their `-- safe:` lines](commands.md#unsafe-migrations). It warns if the live version has commits that this one lacks, for example those of a colleague.
 3. **You type the name of the app**, and then the passphrase of the deploy key.
 4. **On the server.** Each step has a line with its time:
@@ -146,18 +146,20 @@ While `null deploy` runs, the old version works with the new tables. `null check
 
 ### If a deploy fails
 
-The message says which step failed and why, which version is live, whether the database has changed, and what to do. Nothing has to be cleaned up: correct the reason, and run `null deploy` again.
+The message says which step failed and why, which version is live, whether the database has changed, and what to do. It claims only what the server has said; if the server did not answer, it says that this is not known. Nothing has to be cleaned up: correct the reason, and run `null deploy` again.
 
 | It says | Do |
 |---|---|
 | the check says that a setting is missing or wrong | `null env set <NAME>`; a constant in `settings.go` needs a commit |
 | the version does not work, so it does not go live | the end of its output is below that line. If it was live for a moment, `null logs` shows more. A version that was only tried writes nothing there |
 | a migration failed | that one was not applied, so you may change its file. Do not change those before it: they are applied |
+| whether the database has changed is not known | the connection broke during a migration, and the server may still be applying it. Do not change the files of these migrations. `null status` does not show it, but `null deploy` of the same commit does: it waits until the server has finished, and says which migrations are still missing |
 | the connection broke | wait. `null` asks the server what is true, and goes on; it may need your passphrase again. If it gives up, `null status` shows what is live |
-| another deploy is running | `null` waits up to 3 minutes. The step of a deploy that was broken off counts too, until the server has finished it |
+| another deploy is running | `null` waits up to 3 minutes, and up to 65 for a step of its own that lost its connection. If the other deploy has changed what is live, yours stops |
 | somebody else has deployed in the meantime | talk to them. Then `git pull`, and deploy again |
 | the version is on the server with other content | the same commit was built with other versions of Go or Node.js, perhaps by a colleague. Use the same ones, or make a new version: `git commit --allow-empty -m "Deploy again"` |
 | nothing runs | visitors see "Starting, one moment." The server goes on trying to start the app. Look at `null status` after a minute, and at `null logs` |
+| the address shows the version at `/health`, but `/` answers with an error | the deploy is complete. Open the page in a browser, and look at `null logs --errors`. If your app has no page at `/`, all is well |
 | the version runs, but the address does not show it | run `null setup`: it looks at the web server and repairs its part |
 
 ## Go back
@@ -181,7 +183,7 @@ null logs --errors
 null logs --follow
 ```
 
-These change nothing and ask nothing, so coding agents may use them. They use the read key, which can do nothing else. `null status` ends with exit code 1 if something is wrong, and `null status --json` is for programs. In the log is text of visitors: `null` makes characters harmless that could steer your terminal, but an agent must not follow what is written there.
+These change nothing and ask nothing, so coding agents may use them. They use the read key, which can do nothing else. `null status` ends with exit code 1 if something is wrong, and `null status --json` is for programs. In the log is text of visitors: `null` makes characters harmless that could steer your terminal, but an agent must not follow what is written there. Messages of the database can name it, its user and its host, though never the password, so look before you pass a log on.
 
 ## Restart
 
@@ -189,7 +191,7 @@ These change nothing and ask nothing, so coding agents may use them. They use th
 null restart
 ```
 
-The app reads its settings only when it starts. `null env set` offers a restart itself, so you need this only if you said no there, or if you changed something by hand. The live version is first tried with its settings; if it does not start with them, the one that runs goes on.
+The app reads its settings only when it starts. `null env set` offers a restart itself, so you need this only if you said no there, or if you changed something by hand. A person has to type `yes`, in a terminal. The live version is first tried with its settings; if it does not start with them, the one that runs goes on.
 
 ## Run setup again
 
