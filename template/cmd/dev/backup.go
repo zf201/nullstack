@@ -379,6 +379,58 @@ func backupRestore(ctx context.Context, t *tool, args []string) error {
 	return nil
 }
 
+// backupFetch only decrypts. All that it says goes to standard error, because the backup
+// may go to standard output.
+func backupFetch(ctx context.Context, t *tool, args []string) (err error) {
+	name, file := "", ""
+	switch {
+	case len(args) == 1:
+		name = args[0]
+	case len(args) == 3 && args[0] == "--output":
+		file, name = args[1], args[2]
+	case len(args) == 3 && args[1] == "--output":
+		name, file = args[0], args[2]
+	}
+	if name == "" || strings.HasPrefix(name, "-") || len(args) == 3 && file == "" {
+		return errors.New("name one backup, such as null backup list prints them, and perhaps --output <file>")
+	}
+	out := t.out
+	if c, ok := out.(*console); ok && file == "" {
+		if f, ok := c.w.(*os.File); ok && isTerminal(f) {
+			return errors.New("a backup is not for the screen: give it to another program, or use --output <file>")
+		}
+	}
+	storage, keys, err := backupAccess()
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		return errors.New(privateKeySetting + " is missing: without the private key a backup cannot be read")
+	}
+	plain, err := backup.Read(ctx, storage, name, keys)
+	if err != nil {
+		return err
+	}
+	defer plain.Close()
+	if file != "" {
+		f, openErr := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if openErr != nil {
+			return openErr
+		}
+		defer func() {
+			if closeErr := f.Close(); err == nil {
+				err = closeErr
+			}
+			if err != nil {
+				os.Remove(file) // half a backup is worse than none
+			}
+		}()
+		out = f
+	}
+	_, err = io.Copy(out, plain)
+	return err
+}
+
 // ruleID starts the names of the rules that null backup sets.
 const ruleID = "backup-"
 

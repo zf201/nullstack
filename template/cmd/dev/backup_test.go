@@ -218,6 +218,43 @@ func TestRestoreThatFailsLeavesNothing(t *testing.T) {
 	refused(1, "another key", name)
 }
 
+func TestBackupFetch(t *testing.T) {
+	r := newBackupRig(t)
+	name := r.backup(t)
+	project := t.TempDir()
+	code, plain, stderr := runIn(t, project, "backup", "fetch", name)
+	if code != 0 || !strings.HasPrefix(plain, "PGDMP") || stderr != "" {
+		t.Fatalf("fetch = %d, %.20q, %q; want the plain backup", code, plain, stderr)
+	}
+	file := filepath.Join(project, "shop.dump")
+	for _, args := range [][]string{{name, "--output", file}, {"--output", file, name}} {
+		if code, stdout, stderr := runIn(t, project, append([]string{"backup", "fetch"}, args...)...); code != 0 || stdout != "" {
+			t.Errorf("fetch %q = %d, %.20q, %q", args, code, stdout, stderr)
+		}
+		if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 || read(t, "/", file) != plain {
+			t.Errorf("fetch %q: %v, %v; want the same in a file that only its owner can read", args, info, err)
+		}
+		os.Remove(file)
+	}
+	if err := os.WriteFile(file, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runIn(t, project, "backup", "fetch", name, "--output", file); code != 1 || read(t, "/", file) != "mine" {
+		t.Errorf("fetch = %d, and the file has %.20q; want that it is not replaced", code, read(t, "/", file))
+	}
+	os.Remove(file)
+	for _, args := range [][]string{{}, {"--output", name}, {name, "--output"}, {name, "--output", ""}, {name, "--force"}} {
+		if code, stdout, stderr := runIn(t, project, append([]string{"backup", "fetch"}, args...)...); code != 1 || stdout != "" || !strings.Contains(stderr, "name one backup") {
+			t.Errorf("fetch %q = %d, %.20q, %q", args, code, stdout, stderr)
+		}
+	}
+	content := r.storage.File(name)
+	r.storage.Save(name, content[:len(content)-30])
+	if code, _, stderr := runIn(t, project, "backup", "fetch", name, "--output", file); code != 1 || !strings.Contains(stderr, "is damaged") || isFile(file) {
+		t.Errorf("fetch of a damaged one = %d, %q, and the file is there: %t", code, stderr, isFile(file))
+	}
+}
+
 func TestVerifyNoticesWhatIsOdd(t *testing.T) {
 	old := []backup.Table{{Name: "goose_db_version"}, {Name: "cache_entries", Rows: 2}}
 	if odd := oddTables(old); len(odd) != 2 {

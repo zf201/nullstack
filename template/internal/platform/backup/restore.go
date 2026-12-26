@@ -32,22 +32,48 @@ func ParsePrivateKeys(keys string) (all []age.Identity, err error) {
 	return all, nil
 }
 
+// Read opens a backup and decrypts it while it is read: what a pg_restore understands. A
+// backup that is damaged or was cut off gives an error, but often only near its end.
+func Read(ctx context.Context, storage *s3.Client, name string, keys []age.Identity) (io.ReadCloser, error) {
+	file, err := storage.Get(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	plain, err := age.Decrypt(file, keys...)
+	if err == nil {
+		return &opened{name, plain, file}, nil
+	}
+	file.Close()
+	if _, wrong := errors.AsType[*age.NoIdentityMatchError](err); wrong {
+		return nil, fmt.Errorf("%s was made for another key than the private key here", name)
+	}
+	return nil, fmt.Errorf("%s cannot be decrypted: %w", name, err)
+}
+
+// opened is the plain backup, whose errors say what they mean.
+type opened struct {
+	name string
+	io.Reader
+	io.Closer
+}
+
+func (o *opened) Read(p []byte) (int, error) {
+	n, err := o.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		err = fmt.Errorf("%s is damaged, or was cut off on its way: %w", o.name, err)
+	}
+	return n, err
+}
+
 // Restore loads a backup into an empty database with the command, which has to be a
 // pg_restore that reads standard input and is all or nothing. The plain backup is
 // never on the disk.
 func Restore(ctx context.Context, storage *s3.Client, name string, keys []age.Identity, cmd *exec.Cmd) error {
-	file, err := storage.Get(ctx, name)
+	plain, err := Read(ctx, storage, name, keys)
 	if err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+		return err
 	}
-	defer file.Close()
-	plain, err := age.Decrypt(file, keys...)
-	if _, wrong := errors.AsType[*age.NoIdentityMatchError](err); wrong {
-		return fmt.Errorf("%s was made for another key than the private key here", name)
-	}
-	if err != nil {
-		return fmt.Errorf("%s cannot be decrypted: %w", name, err)
-	}
+	defer plain.Close()
 
 	source := &failingReader{r: plain}
 	said := &tail{}
@@ -69,7 +95,7 @@ func Restore(ctx context.Context, storage *s3.Client, name string, keys []age.Id
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case source.err != nil: // which is why pg_restore failed, if it did
-		return fmt.Errorf("%s is damaged, or was cut off on its way: %w", name, source.err)
+		return source.err
 	case err != nil && strings.Contains(said.String(), "unsupported version"):
 		return fmt.Errorf("%s was made by a newer pg_dump than the Postgres here can read: use the version of the server "+
 			"for the image in compose.yaml, or the one of its pg_dump if that is newer (%s)", name, said)

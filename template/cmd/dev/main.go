@@ -155,6 +155,15 @@ and says how to use it and how to delete it.
   --keep-jobs   keep the jobs that were waiting, such as mails not yet sent
 
   null backup restore daily/<file>`},
+	{group: "Backups of the app on the server", name: "backup fetch", summary: "decrypt a backup, for a pg_restore", takes: "<name>",
+		flags: []string{"--output"}, parses: true, run: backupFetch, help: `
+Writes the plain backup to standard output, for another program; null restore
+uses it so. It holds the data of real people: delete the file of --output when
+you do not need it any more.
+
+  --output <file>   write a new file that only you can read
+
+  null backup fetch daily/<file> --output shop.dump`},
 	{group: "Backups of the app on the server", name: "backup rules", summary: "show when the storage removes old backups", flags: []string{"--set"}, run: backupRules, help: `
 The bucket removes old backups itself, by its rules. This needs a key that may
 read and change them, which the app's key must not.
@@ -270,7 +279,7 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 	name := strings.Join(args[:words], " ")
 	i := slices.IndexFunc(commands, func(c command) bool { return c.name == name })
 	if i < 0 {
-		names := []string{"new", "setup", "env", "deploy", "rollback", "restart", "status", "logs", "update", "version"} // those of null itself
+		names := []string{"new", "setup", "env", "deploy", "rollback", "restart", "stop", "restore", "status", "logs", "update", "version"} // those of null itself
 		for _, c := range commands {
 			names = append(names, c.name)
 		}
