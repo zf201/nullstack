@@ -3,6 +3,7 @@ import { useField } from "./Field";
 import { Icon } from "./Icon";
 import { controlLook } from "./Input";
 
+/** One choice: what the API calls it, and what people read. */
 export type Option<Value extends string = string> = { value: Value; label: string };
 
 type SelectProps<Value extends string> = {

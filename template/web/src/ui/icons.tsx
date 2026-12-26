@@ -180,4 +180,5 @@ export const icons = {
   ),
 };
 
+/** The names above, so that tsc reports one that does not exist. */
 export type IconName = keyof typeof icons;

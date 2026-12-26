@@ -7,6 +7,11 @@ import { Button } from "../../ui/Button";
 import { confirm } from "../../ui/Confirm";
 import { toast } from "../../ui/Toast";
 
+/**
+ * The end of the profile page: deletes the account of whoever is signed in, after a
+ * question, and leads to the sign-in. What the texts promise is what the foreign keys
+ * of the tables do: change both together.
+ */
 export function DeleteAccount() {
   const queryClient = useQueryClient();
   const { mutate, isPending } = useMutation({

@@ -6,6 +6,7 @@ import type { IconName } from "./icons";
 import { Kbd } from "./Kbd";
 import { keepPlaced } from "./place";
 
+/** An action or a link, a line between groups, a title above some, or a choice of which one is on. */
 export type MenuItem =
   | { label: string; icon?: IconName; onSelect?: () => void; href?: string; danger?: boolean; disabled?: boolean; shortcut?: string }
   | { separator: true }
