@@ -32,7 +32,7 @@ func TestFilledIn(t *testing.T) {
 		t.Errorf("AuthorizedKey = %q, %v; want %q", key, err, want)
 	}
 	cron, err := Crontab("/home/site/50%")
-	if want := `*/5 * * * * bash '/home/site/50\%/run.sh' > /dev/null 2>&1` + "\n"; !strings.HasSuffix(cron, "\n"+want) || err != nil {
+	if want := `*/30 * * * * bash '/home/site/50\%/run.sh' > /dev/null 2>&1` + "\n"; !strings.HasSuffix(cron, "\n"+want) || err != nil {
 		t.Errorf("Crontab = %q, %v; want the line %q", cron, err, want)
 	}
 	page, err := StartPHP(oddBase)

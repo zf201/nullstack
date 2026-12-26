@@ -90,14 +90,15 @@ func Htaccess(port int, secret string) (string, error) {
 }
 
 // Crontab returns the lines that start the app after a restart of the server, and if
-// nothing else did.
+// nothing else did. Every 30 minutes and not more often: the terms of some hosts allow
+// no more, and run.sh and start.php are quicker anyway.
 func Crontab(base string) (string, error) {
 	if err := checkBase(base); err != nil {
 		return "", err
 	}
 	// cron ends a command at a %, also inside quotes.
 	run := "bash " + strings.ReplaceAll(shellQuote(base+"/run.sh"), "%", `\%`) + " > /dev/null 2>&1"
-	return "@reboot " + run + "\n*/5 * * * * " + run + "\n", nil
+	return "@reboot " + run + "\n*/30 * * * * " + run + "\n", nil
 }
 
 // keyType is the start of a line with a public key. Options, which could allow more, come
