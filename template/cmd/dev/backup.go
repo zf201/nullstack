@@ -107,6 +107,7 @@ func backupAccess() (storage *s3.Client, keys []age.Identity, err error) {
 	return s3.New(c), keys, nil
 }
 
+// backupKeygen never drops a key: backups that were made for it can be read with no other.
 func backupKeygen(_ context.Context, t *tool, args []string) error {
 	path, err := backupFile()
 	if err != nil {

@@ -37,6 +37,10 @@ export function useListbox(id: string, isOpen: boolean, options: readonly unknow
 
 type OptionProps = { id: string; isActive: boolean; isChosen?: boolean; onPoint: () => void; onChoose: () => void; children: ComponentChildren };
 
+/**
+ * One option of the list. It never gets the focus, which stays in the field: useListbox
+ * says which one is highlighted, and it scrolls into view then.
+ */
 export function Option({ id, isActive, isChosen = false, onPoint, onChoose, children }: OptionProps) {
   const element = useRef<HTMLDivElement>(null);
   useEffect(() => {
