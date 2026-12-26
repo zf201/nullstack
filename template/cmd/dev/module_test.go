@@ -188,15 +188,17 @@ func TestShownOnAPhone(t *testing.T) {
 	}
 }
 
-// The line below the name ends where the columns for tablets begin.
-func TestWhatAPhoneShowsHasAColumnOnATablet(t *testing.T) {
+// The line below the name ends where the columns for tablets begin. More columns than it
+// has facts would leave no room for the name there.
+func TestATabletHasColumnsForWhatAPhoneShows(t *testing.T) {
 	for fields, want := range map[string]string{
-		"title:string dueOn:date? done:bool":                    "dueOn done",
-		"title:string startOn:date dueOn:date done:bool n:int":  "startOn done",
-		"title:string label:string other:string":                "label",
-		"title:string state:on|off total:money due:date b:bool": "state total due",
+		"title:string dueOn:date? done:bool":                                    "dueOn done machine",
+		"title:string startOn:date dueOn:date done:bool n:int":                  "startOn done machine",
+		"title:string label:string other:string":                                "label machine",
+		"title:string state:on|off total:money due:date b:bool":                 "state total due",
+		"title:string state:on|off kind:a|b total:money? due:date other:string": "state total", // no room for the day, on any screen
 	} {
-		m, err := newModule("sprockets", "", fields, nil)
+		m, err := newModule("sprockets", "", fields, &parent{JSON: "machine", NameJSON: "machineName"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,6 +207,9 @@ func TestWhatAPhoneShowsHasAColumnOnATablet(t *testing.T) {
 			if strings.Contains(m.InColumn(f), `hideBelow: "sm"`) {
 				got = append(got, f.JSON)
 			}
+		}
+		if m.HideBelow("") == "sm" {
+			got = append(got, "machine")
 		}
 		if strings.Join(got, " ") != want {
 			t.Errorf("%s has %q from 640 px on, want %q", fields, got, want)

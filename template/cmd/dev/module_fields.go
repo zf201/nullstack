@@ -44,35 +44,35 @@ type fieldKind struct {
 
 // fieldKinds are few on purpose: everything else is a change by hand afterwards.
 var fieldKinds = map[string]fieldKind{
-	"string": shortText(200, `text.Line("$json", in.$Go, 1, 200)`, "<Input", `, muted: true, hideBelow: "md"`),
+	"string": shortText(200, `text.Line("$json", in.$Go, 1, 200)`, "<Input", `, muted: true, hideBelow: "$below"`),
 	"text":   shortText(2000, `text.Lines("$json", in.$Go, 1, 2000)`, "<Textarea", ""),
 	"email": {
 		sql: "text NOT NULL CHECK (char_length($col) BETWEEN 1 AND 254)", goType: "string", tag: `format:"email" maxLength:"254"`,
 		clean: `text.Email("$json", in.$Go)`, control: `<Input {...form.field("$json")} type="email" maxLength={254} />`,
-		show: "<Link email={$it.$json} />", column: `, muted: true, hideBelow: "sm"`,
+		show: "<Link email={$it.$json} />", column: `, muted: true, hideBelow: "$below"`,
 		each: `fmt.Sprintf("ana%d@example.com", r.count)`, other: `"eva@example.com"`, sqlOne: "'ana@example.com'", sqlEach: "'ana' || n || '@example.com'", typed: "$mail@example.com", tsOne: `"$mail@example.com"`, shown: `"$mail@example.com"`,
 		badInput: `"ana"`, badJSON: `"ana"`, badSQL: []string{"$col = ''", "$col = repeat('a', 255)"},
 	},
 	"int": {
 		sql: "integer NOT NULL", goType: "int32", tag: `minimum:"-1000000000" maximum:"1000000000"`, control: `<Input {...form.field("$json")} inputMode="numeric" />`,
-		formType: "string", toForm: "String($json)", toAPI: `parseWhole("$json", values.$json)`, column: `, align: "end", hideBelow: "md", width: "w-24"`,
+		formType: "string", toForm: "String($json)", toAPI: `parseWhole("$json", values.$json)`, column: `, align: "end", hideBelow: "$below", width: "w-24"`,
 		each: "int32(r.count)", other: "7", fromInput: "float64(in.$Go)", sqlOne: "5", sqlEach: "n", tsOne: "5", typed: "5", shown: `"5"`, badJSON: "1000000001",
 	},
 	"bool": {
 		sql: "boolean NOT NULL", goType: "bool", control: `<Checkbox label="$label" error={form.errors.$json} {...form.field("$json")} />`, blank: "false",
-		show: `$it.$json ? "Yes" : "No"`, column: `, hideBelow: "md", width: "w-24"`,
+		show: `$it.$json ? "Yes" : "No"`, column: `, hideBelow: "$below", width: "w-24"`,
 		one: "false", other: "true", sqlOne: "false", shown: `"No"`, badJSON: `"maybe"`,
 	},
 	"date": {
 		sql: "date NOT NULL", goType: "string", tag: `format:"date"`, clean: `day.Parse("$json", in.$Go)`, fromRow: "row.$Go.Format(time.DateOnly)",
-		control: `<Input {...form.field("$json")} type="date" />`, show: "<Time value={$it.$json} />", column: `, hideBelow: "md", width: "w-30"`,
+		control: `<Input {...form.field("$json")} type="date" />`, show: "<Time value={$it.$json} />", column: `, hideBelow: "$below", width: "w-30"`,
 		each: "time.Date(2027, 1, r.count, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)", other: `"2028-02-29"`, sqlOne: "'2027-01-31'", sqlEach: "date '2027-01-31' + n", tsOne: `"2027-01-31"`, typed: "2027-01-31", shown: `formatDay("2027-01-31")`,
 		badInput: `"2027-02-29"`, badJSON: `"2027-02-29"`,
 	},
 	"money": {
 		sql: "bigint NOT NULL CHECK ($col BETWEEN 0 AND 999999999999)", goType: "int64", tag: `minimum:"0" maximum:"999999999999" doc:"In the smallest unit of the currency, such as cents"`,
 		control:  `<Input {...form.field("$json")} inputMode="decimal" />`,
-		formType: "string", toForm: "moneyText($json)", toAPI: `parseMoney("$json", values.$json)`, show: "formatMoney($it.$json)", column: `, align: "end", hideBelow: "sm", width: "w-32"`,
+		formType: "string", toForm: "moneyText($json)", toAPI: `parseMoney("$json", values.$json)`, show: "formatMoney($it.$json)", column: `, align: "end", hideBelow: "$below", width: "w-32"`,
 		each: "int64(r.count)", other: "990", fromInput: "float64(in.$Go)", sqlOne: "1250", sqlEach: "n", tsOne: "1250", typed: "12,50", shown: "formatMoney(1250)",
 		badJSON: "-1", badSQL: []string{"$col = -1", "$col = 1000000000000"},
 	},
@@ -129,7 +129,7 @@ func choiceKind(values []string) fieldKind {
 		sql:    "text NOT NULL CHECK ($col IN ('" + strings.Join(values, "', '") + "'))",
 		goType: "$Go", tag: `enum:"` + strings.Join(values, ",") + `"`, clean: "", fromRow: "$Go(row.$Go)",
 		control: `<Select {...form.field("$json")} options={$jsonOptions} />`, blank: `"` + values[0] + `"`,
-		show: "<$GoBadge $json={$it.$json} />", column: `, hideBelow: "sm", width: "` + width + `"`,
+		show: "<$GoBadge $json={$it.$json} />", column: `, hideBelow: "$below", width: "` + width + `"`,
 		one: "$pkg.$Go" + pascal(words(values[0])), other: "$pkg.$Go" + pascal(words(values[1])),
 		fromInput: "string(in.$Go)", jsonOther: `"` + values[1] + `"`, sqlOne: "'" + values[0] + "'", shown: `"` + sentence(words(values[0])) + `"`, tsOne: `"` + values[0] + `"`,
 		badJSON: `"?"`, badSQL: []string{"$col = '?'"},

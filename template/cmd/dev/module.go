@@ -822,15 +822,19 @@ func (m *module) Secondary() (parts []string) {
 	return parts
 }
 
-// InColumn is the rest of the column of a field. What a phone shows below the label gets
-// its column where that line ends, and not only on larger screens: otherwise it would be
-// nowhere in between.
+// InColumn is the rest of the column of a field.
 func (m *module) InColumn(f field) string {
-	more := f.names.Replace(f.column)
-	if slices.ContainsFunc(m.facts(), func(shown fact) bool { return shown.field == f.JSON }) {
-		more = strings.Replace(more, `hideBelow: "md"`, `hideBelow: "sm"`, 1)
+	return strings.Replace(f.names.Replace(f.column), "$below", m.HideBelow(f.JSON), 1)
+}
+
+// HideBelow is where a column leaves; the one of the parent has no field. What a phone
+// shows below the label has its column, if there is one, from where that line ends, or it
+// would be nowhere in between. All others wait for more room, so that the label keeps enough.
+func (m *module) HideBelow(field string) string {
+	if slices.ContainsFunc(m.facts(), func(f fact) bool { return f.field == field }) {
+		return "sm"
 	}
-	return more
+	return "md"
 }
 
 // Note is the choice shown next to the title, and Details are the fields below it.
