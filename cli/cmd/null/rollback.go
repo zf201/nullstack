@@ -9,6 +9,7 @@ import (
 
 	"github.com/zf201/nullstack/cli/internal/deploy"
 	"github.com/zf201/nullstack/cli/internal/remote"
+	"github.com/zf201/nullstack/cli/internal/setup"
 )
 
 func rollbackCommand(args []string, stdout, stderr io.Writer) int {
@@ -148,20 +149,38 @@ func (s *session) showWhatStays(live, target string) error {
 	return nil
 }
 
-// restartProblem says what a failed restart means for visitors.
+// restartProblem says what a failed restart means for visitors, as far as the server has said
+// it. A restart never makes another version live.
 func restartProblem(err error) error {
 	failed, ok := errors.AsType[*remote.Failed](err)
+	const correct = "To correct a setting: null env set <NAME>, and then null restart"
 	switch {
 	case !ok:
 		return err
 	case isBusy(err):
 		return errors.New("another deploy is running, so the app was not restarted. When it is done: null restart")
 	case nothingRuns(err):
-		return fmt.Errorf("the app does not work with its settings, and nothing runs now. The server goes on trying to start it. It says:\n%w\n\nTo change a setting: null env set <NAME>, and then null restart", err)
+		return fmt.Errorf("the app does not start, and nothing runs now. The server says:\n%w\n\n"+
+			"Visitors get no app until this is corrected. The same version stays live, and the server goes on trying to start it.\n%s", err, correct)
 	case failed.Code == 2:
 		return fmt.Errorf("the server did not restart the app. What runs goes on. It says:\n%w", err)
+	case failedWith(err, 1, "does not work, so it does not go live") && !failedWith(err, 1, "No space left on device"):
+		return fmt.Errorf("the app does not work with its settings, so it was not restarted. What runs goes on. The server says:\n%w\n\n%s", err, correct)
+	case failedWith(err, 1, "did not get ready beside the one that runs"):
+		return fmt.Errorf("the restart did not work. What runs goes on. The server says:\n%w\n\nWhen the reason is solved: null restart", err)
 	}
-	return fmt.Errorf("the app does not work with its settings, so the one that runs goes on with the old ones. The server says:\n%w\n\nTo change a setting: null env set <NAME>", err)
+	return fmt.Errorf("the restart did not work. The server says:\n%w\n\nnull status shows whether the app runs. When the reason is solved: null restart", err)
+}
+
+// restarted returns the version that a restart has started. It is that of a colleague, if they
+// have deployed since null looked.
+func (c *serverCommand) restarted(a *setup.Account, live string) string {
+	_, now, err := a.List(c.ctx)
+	if err != nil || now == "" || now == live {
+		return live
+	}
+	finding{mark: warn, text: "Somebody else has deployed in the meantime: " + now + " is live now, and not " + live + ". That one was restarted"}.brief(c.out)
+	return now
 }
 
 func restartCommand(args []string, stdout, stderr io.Writer) int {
@@ -207,10 +226,7 @@ func (c *serverCommand) restart() error {
 	}
 	fmt.Fprintln(c.out)
 	begin := time.Now()
-	err = s.patient(func() error {
-		defer during(c.out, "restarting the app")()
-		return account.Restart(c.ctx)
-	})
+	err = s.patient(func() func() { return during(c.out, "restarting the app") }, func() error { return account.Restart(c.ctx) })
 	if err != nil {
 		if c.ctx.Err() != nil {
 			s.warn("If the restart had begun, the server finishes it. null status shows how the app is.")
@@ -221,6 +237,7 @@ func (c *serverCommand) restart() error {
 		}
 		return restartProblem(err)
 	}
+	live = c.restarted(account, live)
 	finished(c.out, "Restart", live, begin).write(c.out)
 	return s.addressShows(live, false)
 }

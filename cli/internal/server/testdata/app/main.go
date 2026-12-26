@@ -27,6 +27,9 @@ var version, broken = "dev", ""
 // each version has one, with its own name. The tests of null deploy change this line.
 var migrations = ""
 
+// onlyOnTrial is a setting with which a version passes the trial, but ends when it has jobs.
+var onlyOnTrial bool
+
 const database = "database.txt" // its lines are the applied migrations
 
 func main() {
@@ -99,6 +102,7 @@ func settings() (port, secret string) {
 			values[name] = v
 		}
 	}
+	onlyOnTrial = values["SMTP_URL"] == "smtp://only-on-trial"
 	if len(values["PROXY_SECRET"]) < 32 {
 		fail("PROXY_SECRET must have at least 32 characters")
 	}
@@ -166,6 +170,9 @@ func serve(jobs bool) {
 	port, secret := settings()
 	if _, err := os.Stat("database-is-down"); err == nil && jobs { // so that it works on trial
 		fail("the database does not answer")
+	}
+	if onlyOnTrial && jobs {
+		fail("the mail server refuses the password")
 	}
 	switch {
 	case broken == "crash", broken == "crash-jobs-at-once" && jobs:

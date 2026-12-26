@@ -124,6 +124,11 @@ func TestLogForPeople(t *testing.T) {
 			entry(`"level":"INFO","msg":"a      b","x":"c     17:00:02"`),
 			head + `a<6 spaces>b x="c<5 spaces>17:00:02"` + "\n",
 		},
+		"many spaces in further lines": {
+			entry(`"level":"INFO","msg":"hi","x":"a\n    b     17:00:02\n\t\tc\t\td  e\n` + strings.Repeat(" ", 40) + `17:00:03"`),
+			head + "hi\n                 │ x:\n                 │ a\n                 │     b<5 spaces>17:00:02\n" +
+				"                 │ \t\tc<2 spaces>d  e\n                 │ <40 spaces>17:00:03\n",
+		},
 		"a detail":  {entry(`"level":"DEBUG","msg":"cache"`), head + "debug cache\n"},
 		"a warning": {entry(`"level":"WARN","msg":"slow"`), head + "! slow\n"},
 		"an error with a stack": {

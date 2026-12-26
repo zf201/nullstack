@@ -161,7 +161,7 @@ func (c *serverCommand) listSettings() error {
 	}
 	why := needsSetup(now.Scripts, now.WebDiffers)
 	if why == "" && now.Due {
-		why = "the app still runs with settings from before the last change: null restart"
+		why = "the settings have changed since the last good start of the app: null restart"
 	}
 	if why != "" {
 		fmt.Fprintln(c.out)

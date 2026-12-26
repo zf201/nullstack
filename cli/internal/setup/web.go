@@ -136,7 +136,7 @@ func (s *Setup) connect(ctx context.Context) (text string, err error) {
 	// it waits. If they see the app already, connect restarts it.
 	if s.mustRestart() && len(s.seen["part"]) == 0 {
 		if err := s.Account.Restart(ctx); err != nil {
-			return "", fmt.Errorf("the app was not restarted, so the web server was not changed. The server says:\n%w", err)
+			return "", fmt.Errorf("the restart did not work, so the web server was not changed. The server says:\n%w", err)
 		}
 	}
 	name, end, err := s.try(ctx)

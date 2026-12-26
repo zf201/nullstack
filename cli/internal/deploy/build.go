@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,11 +35,15 @@ func (r Repo) Build(ctx context.Context, c Commit, arch, work string) (b Binary,
 	if err != nil {
 		return b, err
 	}
-	workspace, err := onlyFromRepo(ctx, root, filepath.Join(work, "code"))
+	top := filepath.Join(work, "code")
+	if err := noLinksOut(top); err != nil {
+		return b, err
+	}
+	workspace, err := onlyFromRepo(ctx, root, top)
 	if err != nil {
 		return b, err
 	}
-	if err := r.buildWeb(ctx, root); err != nil {
+	if err := r.buildWeb(ctx, root, top); err != nil {
 		return b, err
 	}
 	b.File = filepath.Join(work, "app")
@@ -58,6 +63,34 @@ func (r Repo) Build(ctx context.Context, c Commit, arch, work string) (b Binary,
 	b.Size, err = io.Copy(sum, file)
 	b.Sum = fmt.Sprintf("%x", sum.Sum(nil))
 	return b, err
+}
+
+// leadsOut reports whether a path ends outside of the folder top, also through links.
+func leadsOut(top, path string) bool {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	below, err := filepath.Rel(top, path)
+	return err != nil || below == ".." || strings.HasPrefix(below, "../")
+}
+
+// noLinksOut refuses links in the commit that lead out of it: the commit has only their
+// names, and the build would take what is there on this computer.
+func noLinksOut(top string) error {
+	return filepath.WalkDir(top, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.Type()&fs.ModeSymlink == 0 {
+			return err
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return err
+		}
+		if filepath.IsAbs(target) || leadsOut(top, path) || leadsOut(top, filepath.Join(filepath.Dir(path), target)) {
+			name, _ := filepath.Rel(top, path)
+			return fmt.Errorf("%s is a link to %s, which is outside of this repository and so not in the commit.\nPut the file itself into the repository", remote.Printable(name), remote.Printable(target))
+		}
+		return nil
+	})
 }
 
 // onlyFromRepo refuses Go code from a folder outside of the repository: it is not in the
@@ -88,7 +121,7 @@ func onlyFromRepo(ctx context.Context, root, top string) (workspace string, err 
 		if real, err := filepath.EvalSymlinks(full); err == nil {
 			full = real
 		}
-		if below, err := filepath.Rel(top, full); filepath.IsAbs(folder) || err != nil || below == ".." || strings.HasPrefix(below, "../") {
+		if filepath.IsAbs(folder) || leadsOut(top, full) {
 			return "", fmt.Errorf("%s takes code from %s, which is outside of this repository and so not in the commit.\nMove it into the repository, or use a published version", filepath.Base(from), remote.Printable(folder))
 		}
 		return full, nil
@@ -149,7 +182,7 @@ func isFile(name string) bool {
 
 // buildWeb builds the web app, which the binary then has in it. The packages are those of
 // the person, since installing them again takes long and needs the network.
-func (r Repo) buildWeb(ctx context.Context, root string) error {
+func (r Repo) buildWeb(ctx context.Context, root, top string) error {
 	if _, err := os.Stat(filepath.Join(root, "web", "package.json")); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -157,10 +190,52 @@ func (r Repo) buildWeb(ctx context.Context, root string) error {
 	if err := samePackages(filepath.Join(root, "web", "package-lock.json"), filepath.Join(packages, ".package-lock.json")); err != nil {
 		return err
 	}
+	if err := r.ownPackages(ctx, filepath.Join(root, "web"), top); err != nil {
+		return err
+	}
 	if err := os.Symlink(packages, filepath.Join(root, "web", "node_modules")); err != nil {
 		return err
 	}
 	return run(ctx, root, nil, "npm", "run", "build", "--prefix", "web")
+}
+
+// ownPackages refuses packages that are links to a folder outside of the repository, as npm
+// makes them for "file:../../lib" and with npm link. Those inside, such as of a workspace,
+// are in the commit.
+func (r Repo) ownPackages(ctx context.Context, web, top string) error {
+	refuse := func(name string) error {
+		return fmt.Errorf("the package %s of the web app is a link to a folder outside of this repository, which is not in the commit.\nMove it into the repository, or use a published version", remote.Printable(name))
+	}
+	var lock struct {
+		Packages map[string]struct {
+			Resolved string
+			Link     bool
+		}
+	}
+	content, err := os.ReadFile(filepath.Join(web, "package-lock.json"))
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(content, &lock); err != nil {
+		return fmt.Errorf("web/package-lock.json: %w", err)
+	}
+	here, err := r.git(ctx, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return err
+	}
+	if here, err = filepath.EvalSymlinks(strings.TrimSuffix(here, "\n")); err != nil {
+		return err
+	}
+	for name, p := range lock.Packages {
+		if p.Link && (filepath.IsAbs(p.Resolved) || leadsOut(top, filepath.Join(web, p.Resolved))) {
+			return refuse(name)
+		}
+		installed := filepath.Join(r.Root, "web", name)
+		if info, err := os.Lstat(installed); name != "" && err == nil && info.Mode()&fs.ModeSymlink != 0 && leadsOut(here, installed) {
+			return refuse(name)
+		}
+	}
+	return nil
 }
 
 // samePackages compares the lock file of the commit with the one that npm keeps of what it

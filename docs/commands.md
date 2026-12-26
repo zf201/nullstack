@@ -105,7 +105,7 @@ Goes back to the version before, after showing which one that is and which migra
 
 ### `null restart`
 
-Starts the live version again, so that it reads its settings. It asks for `yes`, and uses your own access with ssh. It is tried first, and if it does not start, the one that runs goes on.
+Starts the live version again, so that it reads its settings. It asks for `yes`, and uses your own access with ssh. It is tried first, and if it does not start, the one that runs goes on. If it only fails after the trial, [visitors get no app](deploy.md#restart) until the setting is corrected; another version never takes its place.
 
 ### `null status`
 

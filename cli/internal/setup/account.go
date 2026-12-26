@@ -175,7 +175,7 @@ func (a *Account) Database(ctx context.Context) ([]Note, error) {
 // Standing is what decides whether a restart is needed, and whether it would do harm.
 type Standing struct {
 	Live       string // the version, or ""
-	Due        bool   // it still runs with settings from before a change
+	Due        bool   // the settings have changed since the last good start
 	WebDiffers bool   // the web server has another PORT or PROXY_SECRET than .env
 	Scripts    string // compare with server.Scripts
 }
@@ -187,7 +187,7 @@ func (a *Account) Standing(ctx context.Context) (Standing, error) {
 }
 
 // Restart starts the live version again without a break. If it does not work with its
-// settings, the one that runs goes on, and the error says why. In it is a *remote.Failed with
+// settings on trial, the one that runs goes on, and the error says why. In it is a *remote.Failed with
 // the exit code of remote.sh: 2 is refused, such as when the web server has other settings
 // than .env, and 3 is that nothing runs.
 func (a *Account) Restart(ctx context.Context) error {

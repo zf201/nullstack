@@ -880,6 +880,38 @@ func TestNothingRuns(t *testing.T) {
 	s.wantLive(version(2), "")
 }
 
+// A restart is about the settings, so it must not bring old code back, whatever happens.
+func TestRestartKeepsTheVersion(t *testing.T) {
+	s := newSite(t, "/home/site/app", quick)
+	first, second := version(1), version(2)
+	s.runs(second, first)
+	s.Write(s.base+"/restart-due", "one", "600")
+	s.Shell(`cp -p "$1/.env" "$1/good"; echo SMTP_URL=smtp://only-on-trial >> "$1/.env"`, s.base)
+	for _, command := range []string{"activate " + second, "activate " + second + " " + second} { // it runs, and it does not
+		if stderr := s.failing(3, command); !strings.Contains(stderr, "refuses the password") || !strings.Contains(stderr, second+" is started again and again") || strings.Contains(stderr, "put back") {
+			t.Errorf("%s:\n%s", command, stderr)
+		}
+		if st := s.status(); st.Live == nil || *st.Live != second || st.Previous == nil || *st.Previous != first {
+			t.Errorf("%s: status = %+v, want %s live and %s before it", command, st, second, first)
+		}
+		if got := s.Shell(`cat "$1/restart-due"`, s.base); got != "one" {
+			t.Errorf("%s: the note of the restart is %q", command, got)
+		}
+	}
+	s.Shell(`mv "$1/good" "$1/.env"`, s.base)
+	s.want(0, "live: "+second, nil, "activate "+second)
+	s.wantLive(second, first)
+	if got := s.Shell(`ls "$1"`, s.base); strings.Contains(got, "restart-due") {
+		t.Error("after a good restart the note is still there")
+	}
+
+	// The same for a version that needs longer than the script waits, but then works.
+	s.script(replaceOnce(t, s.Shell(`cat "$1/remote.sh"`, s.base), "  started \"$1\" \"$before\"", "  false && started \"$1\" \"$before\""))
+	s.Shell(`until pgrep -xf './app serve' > /dev/null; do sleep .1; done`)
+	s.want(0, "live: "+second, nil, "activate "+second)
+	s.wantLive(second, first)
+}
+
 // A version that ran well and does not start for a reason that passes is started again.
 func TestStartsWhenTheReasonIsGone(t *testing.T) {
 	s := newSite(t, "/home/site/app", quick)
@@ -1134,8 +1166,11 @@ func TestScriptIsKilled(t *testing.T) {
 				}
 				switch {
 				case broken != "" && next == "activate": // it is still bad
-					s.failing(1, "activate "+v)
+					stop() // nothing answers now: it is live, so the script does not choose another one
+					s.failing(3, "activate "+v)
+					s.want(0, "live: "+live, nil, "rollback")
 					s.wantLive(live, "")
+					stop = s.traffic(7 + resets)
 				case next == "activate":
 					s.want(0, "live: "+v, nil, "activate "+v)
 					s.wantLive(v, live)
