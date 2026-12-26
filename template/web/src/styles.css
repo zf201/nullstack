@@ -12,7 +12,7 @@
      for the light theme and one for the dark theme, so nothing needs "dark:". */
   --color-*: initial;
 
-  /* surfaces */
+  /* surfaces: light first, then dark. A class uses them by name: bg-page, text-ink */
   --color-page: light-dark(#ffffff, #0b0f11);
   --color-panel: light-dark(#f6f8f9, #0f1416); /* sidebar, table head */
   --color-raised: light-dark(#ffffff, #151b1e); /* dialog, menu, toast */
@@ -84,14 +84,16 @@
 
 :root {
   color-scheme: light dark; /* the system decides, until public/theme.js sets data-theme */
-  --control-h: 32px;
+  /* Measures and durations. Some change below on touch screens or with reduced motion,
+     so they are not in @theme. A class uses them as h-(--control-h). */
+  --control-h: 32px; /* buttons and inputs */
   --control-h-sm: 28px;
-  --row-h: 40px;
+  --row-h: 40px; /* of a table */
   --sidebar-w: 224px;
-  --rail-w: 56px;
-  --fast: 120ms;
-  --enter: 160ms;
-  --slow: 200ms;
+  --rail-w: 56px; /* the sidebar with icons only */
+  --fast: 120ms; /* colours, and what closes */
+  --enter: 160ms; /* menus */
+  --slow: 200ms; /* dialogs, toasts, the sidebar */
 }
 :root[data-theme="light"] {
   color-scheme: light;

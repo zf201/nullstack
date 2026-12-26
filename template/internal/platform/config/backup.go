@@ -2,58 +2,46 @@ package config
 
 import (
 	"errors"
-	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"example.com/app/internal/platform/backup"
 	"example.com/app/internal/platform/s3"
 )
 
-// backupSettings are those that a backup needs, besides BACKUP_PG_DUMP.
-var backupSettings = []string{
-	"BACKUP_ENDPOINT", "BACKUP_REGION", "BACKUP_BUCKET", "BACKUP_ACCESS_KEY", "BACKUP_SECRET_KEY", "BACKUP_PUBLIC_KEY",
-}
+// storageSettings are those of the bucket. BACKUP_PG_DUMP may be missing.
+var storageSettings = []string{"BACKUP_ENDPOINT", "BACKUP_REGION", "BACKUP_BUCKET", "BACKUP_ACCESS_KEY", "BACKUP_SECRET_KEY"}
 
-// loadBackup returns nil if there are to be no backups: with BACKUP=off, or if no
-// setting is there, which production does not allow.
-func loadBackup(getenv func(string) string, baseURL string, production bool, problem func(setting, msg string)) *backup.Config {
-	switch strings.TrimSpace(getenv("BACKUP")) {
-	case "off":
-		return nil
-	case "":
-	default:
-		problem("BACKUP", "BACKUP must be off, or empty")
-		return nil
-	}
-	var missing []string
-	for _, name := range backupSettings {
-		if getenv(name) == "" {
-			missing = append(missing, name)
+// loadBackup returns nil if there is no bucket in the settings, which production does
+// not allow. The constants are checked all the same: a mistake in them should show
+// where it is made, and not only on the server.
+func loadBackup(found *problems, getenv func(string) string, choice choices, baseURL string, production bool) *backup.Config {
+	noBucket := !slices.ContainsFunc(storageSettings, func(name string) bool { return getenv(name) != "" })
+	needed := production || !noBucket
+
+	c := &backup.Config{Host: hostOf(baseURL), PublicKey: choice.backupPublicKey, PGDump: getenv("BACKUP_PG_DUMP"), AlertEmail: choice.alertEmail}
+	if needed {
+		if noBucket {
+			found.all = append(found.all, errors.New("production needs backups: set what follows, or set UsesBackups in "+settingsFile+" to false"))
 		}
+		c.Storage = loadStorage(getenv, found.setting)
 	}
-	switch {
-	case len(missing) == len(backupSettings) && !production:
+	if c.PublicKey != "" {
+		if err := backup.CheckPublicKey(c.PublicKey); err != nil {
+			found.constant("BackupPublicKey", " "+err.Error())
+		}
+	} else if needed {
+		found.constant("BackupPublicKey", " is empty: null backup keygen makes the key")
+	}
+	if c.AlertEmail != "" {
+		checkAddress(found, "AlertEmail", c.AlertEmail, production)
+	} else if needed {
+		found.constant("AlertEmail", " is empty: it says who hears when a backup fails")
+	}
+	if !needed {
 		return nil
-	case len(missing) == len(backupSettings):
-		problem("BACKUP", "production needs backups: set "+strings.Join(backupSettings, ", ")+" and ALERT_EMAIL, or switch them off with BACKUP=off")
-		return nil
-	}
-
-	c := &backup.Config{
-		Storage: loadStorage(getenv, problem), Host: hostOf(baseURL), PublicKey: getenv("BACKUP_PUBLIC_KEY"),
-		PGDump: getenv("BACKUP_PG_DUMP"), AlertEmail: getenv("ALERT_EMAIL"),
-	}
-	if c.PublicKey == "" {
-		problem("BACKUP_PUBLIC_KEY", "BACKUP_PUBLIC_KEY is required for backups")
-	} else if err := backup.CheckPublicKey(c.PublicKey); err != nil {
-		problem("BACKUP_PUBLIC_KEY", "BACKUP_PUBLIC_KEY "+err.Error())
-	}
-	if c.AlertEmail == "" {
-		problem("ALERT_EMAIL", "ALERT_EMAIL is required for backups: who hears when one fails")
-	} else if _, err := mail.ParseAddress(c.AlertEmail); err != nil {
-		problem("ALERT_EMAIL", "ALERT_EMAIL must be an email address, alone or as Name <address>")
 	}
 	return c
 }
@@ -69,12 +57,12 @@ func hostOf(address string) string {
 
 var notInHost = regexp.MustCompile(`[^a-z0-9._-]+`)
 
-func loadStorage(getenv func(string) string, problem func(setting, msg string)) s3.Config {
+func loadStorage(getenv func(string) string, problem func(name, msg string)) s3.Config {
 	c := s3.Config{
 		Endpoint: getenv("BACKUP_ENDPOINT"), Region: getenv("BACKUP_REGION"), Bucket: getenv("BACKUP_BUCKET"),
 		AccessKey: getenv("BACKUP_ACCESS_KEY"), SecretKey: getenv("BACKUP_SECRET_KEY"),
 	}
-	for _, name := range backupSettings[:5] {
+	for _, name := range storageSettings {
 		if getenv(name) == "" {
 			problem(name, name+" is required for backups")
 		}
@@ -91,7 +79,7 @@ func loadStorage(getenv func(string) string, problem func(setting, msg string)) 
 // LoadStorage reads and checks only the settings of the storage, which the commands on
 // a person's computer keep apart from the app's.
 func LoadStorage(getenv func(string) string) (s3.Config, error) {
-	var problems []error
-	c := loadStorage(getenv, func(setting, msg string) { problems = append(problems, invalid{setting, msg}) })
-	return c, errors.Join(problems...)
+	var found problems
+	c := loadStorage(getenv, found.setting)
+	return c, errors.Join(found.all...)
 }

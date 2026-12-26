@@ -210,8 +210,7 @@ func TestMigrateSaysWhatWasEdited(t *testing.T) {
 	}
 
 	testkit.Exec(t, pool, "DROP TABLE null_dev_migrations")
-	t.Setenv("ENV", "production")
-	t.Setenv("BASE_URL", "https://app.example.com")
+	inProduction(t)
 	if code, _, stderr := runIn(t, root, "db", "migrate"); code != 0 {
 		t.Fatalf("migrate = %d, %s", code, stderr)
 	}

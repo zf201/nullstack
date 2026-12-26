@@ -135,6 +135,7 @@ func clean(in NewCustomer) (db.CreateCustomerParams, error) {
 	return db.CreateCustomerParams{Name: name, Email: email, Notes: notes}, cmp.Or(nameErr, emailErr, notesErr)
 }
 
+// fromRow makes what the API shows of a row. A new column shows up only once it is here.
 func fromRow(row db.Customer) Customer {
 	return Customer{
 		ID:        row.ID,

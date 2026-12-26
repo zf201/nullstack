@@ -27,13 +27,30 @@ func setEnv(t *testing.T, name, value string) {
 		"DATABASE_URL": "postgres://app:s3cret@127.0.0.1:1/app?sslmode=disable",
 		"BASE_URL":     "http://app.localhost",
 		"APP_KEY":      testKey,
-		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "smtp://mail.example.com",
-		"BACKUP":       "off",
+		"MAIL_API_KEY": "key",
+		"REDIS_URL":    "redis://127.0.0.1:1",
 	} {
 		t.Setenv(k, v)
 	}
+	// Without a bucket there are no backups. An empty one would win over the file of null backup.
+	for _, k := range []string{"BACKUP_ENDPOINT", "BACKUP_REGION", "BACKUP_BUCKET", "BACKUP_ACCESS_KEY", "BACKUP_SECRET_KEY"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k) // restored after the test by Setenv
+	}
 	t.Setenv(name, value)
+}
+
+// inProduction makes the settings of a test those of production, which may need more of
+// settings.go than a project has set.
+func inProduction(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() { loadConfig = config.Load })
+	loadConfig = func(getenv func(string) string) (config.Config, error) {
+		cfg, err := config.Load(getenv)
+		cfg.Env = "production"
+		return cfg, err
+	}
 }
 
 func TestResetRefusesRemote(t *testing.T) {
@@ -195,10 +212,10 @@ func TestDatabaseIsTheSameEverywhere(t *testing.T) {
 }
 
 func TestResetRefusesProduction(t *testing.T) {
-	setEnv(t, "ENV", "production")
-	t.Setenv("BASE_URL", "https://app.example.com")
+	setEnv(t, "DATABASE_URL", testkit.EmptyDatabase(t))
+	inProduction(t)
 	code, _, stderr := runIn(t, t.TempDir(), "db", "reset", "--yes")
-	if code != 1 || !strings.Contains(stderr, "production") {
+	if code != 1 || !strings.Contains(stderr, "with ENV=production") {
 		t.Errorf("run = %d, %q; want 1 and a refusal", code, stderr)
 	}
 }
@@ -251,10 +268,10 @@ func TestDotEnvIsMadeFromTheExample(t *testing.T) {
 	setEnv(t, "ENV", "")
 	os.Unsetenv("ENV") // restored after the test by setEnv
 	root := t.TempDir()
-	write(t, root, ".env.example", "ENV=production\nAPP_KEY=\nMAIL_FROM=\n")
+	write(t, root, ".env.example", "ENV=production\nAPP_KEY=\nSMTP_URL=\n")
 	t.Setenv("BASE_URL", "https://app.example.com")
 	_, stdout, _ := runIn(t, root, "db", "reset", "--yes")
-	made := regexp.MustCompile(`^ENV=production\nAPP_KEY=[A-Za-z0-9+/]{43}=\nMAIL_FROM=\n$`)
+	made := regexp.MustCompile(`^ENV=production\nAPP_KEY=[A-Za-z0-9+/]{43}=\nSMTP_URL=\n$`)
 	if got := read(t, root, ".env"); !made.MatchString(got) || !strings.Contains(stdout, ".env.example") {
 		t.Errorf(".env = %q after %q, want the example with a key, and a word about it", got, stdout)
 	}

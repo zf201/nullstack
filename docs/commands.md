@@ -19,7 +19,7 @@ null new shop --module github.com/you/shop
 ```
 
 ```text
-✓ Template         nullstack 0.3.0
+✓ Template         nullstack 0.3.1
 ✓ Names            app Shop, Go module github.com/you/shop
 ✓ Database         its own, on port 23592, password in .env
 ✓ Git              first commit 35e28ee
@@ -71,7 +71,7 @@ Runs the database, the API and the web app. It applies new migrations and reload
 Shop · development
 
 ✓ Database         shop on 127.0.0.1:23592                          0.0 s
-✓ Migrations       5 of the app, 8 of the job queue                 0.5 s
+✓ Migrations       6 of the app, 8 of the job queue                 0.5 s
 ✓ Sample data      13 rows added to shop on 127.0.0.1:23592
 ✓ API              built                                            1.3 s
 ✓ Web              ready                                            1.3 s
@@ -169,7 +169,7 @@ The name is a plural, such as `projects` or `order-lines`.
 
 A `?` at the end means that the field may be empty. `bool` and choices always have a value.
 
-The list shows the name of the record and up to four more columns, or there would be no room: what it belongs to, each choice, then amounts, days and the others. A `text` is only on the page of the record. Change this in `columns` of the list.
+The list shows the name of the record and up to four more columns, or there would be no room: what it belongs to, each choice, then amounts, days and the others. A `text` is only on the page of the record. Change this in `columns` of the list. A phone has room for the name only, and for a line below it with up to three facts: the first choice, day, amount and yes or no, and what the record belongs to. That line is `secondary`.
 
 For a number that the app gives, such as 2026-001, leave it out and [add it afterwards](add-a-field.md#a-number-that-the-app-gives).
 
@@ -322,7 +322,7 @@ null job run customers.created
 
 ### `null backup keygen`
 
-Makes the key pair for the [backups](backups.md). It saves the private key in a file outside the project that only you can read, and prints the public one for the server. The first time, it also puts empty lines for the access to the bucket into that file.
+Makes the key pair for the [backups](backups.md). It saves the private key in a file outside the project that only you can read, and prints the public one, for `BackupPublicKey` in `internal/settings/settings.go`. That one is in the file too, as a comment. The first time, it also puts empty lines for the access to the bucket into that file.
 
 **If you lose the private key, you lose the backups.** Copy the file to two safe places.
 
@@ -397,12 +397,12 @@ Applies the migrations that the database does not have yet.
 
 ### `app backup`
 
-Makes a [backup](backups.md) now, into the folder `other/`, and prints its name. It uses the settings of the app.
+Makes a [backup](backups.md) now, into the folder `other/`, and prints its name. It uses the settings of the app, and refuses if `UsesBackups` is `false`.
 
 | Flag | Meaning |
 |---|---|
 | `--status` | only show the last good backup of this app at this address, and its age; it fails if there is none, or if it is older than 48 hours |
-| `--test-alarm` | only send a test mail to [`ALERT_EMAIL`](settings.md#alert_email), as a failed backup would |
+| `--test-alarm` | only send a test mail to [`AlertEmail`](settings.md#what-production-needs), as a failed backup would |
 
 ### `app job`
 

@@ -44,6 +44,7 @@ export function losesUnsaved(url: string): boolean {
   return isOtherPage(url) && hasUnsaved();
 }
 
+/** Asks for everything unsaved, one after the other, and stops at the first no. Returns whether the page may be left. */
 export async function askToLeave(): Promise<boolean> {
   for (const { isUnsaved, ask } of open) if (isUnsaved() && !(await ask())) return false;
   return true;

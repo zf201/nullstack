@@ -50,6 +50,8 @@ BACKUP_SECRET_KEY=
 # A replaced key stays behind the new one, for the backups that were made for it.
 ` + privateKeySetting + "=\n"
 
+// backupFile returns where the private key is: outside the project, so that it gets
+// neither into git nor to the server.
 func backupFile() (string, error) {
 	dir := os.Getenv("XDG_CONFIG_HOME")
 	if !filepath.IsAbs(dir) {
@@ -105,6 +107,7 @@ func backupAccess() (storage *s3.Client, keys []age.Identity, err error) {
 	return s3.New(c), keys, nil
 }
 
+// backupKeygen never drops a key: backups that were made for it can be read with no other.
 func backupKeygen(_ context.Context, t *tool, args []string) error {
 	path, err := backupFile()
 	if err != nil {
@@ -123,6 +126,7 @@ func backupKeygen(_ context.Context, t *tool, args []string) error {
 		content = append(content, "\n"+privateKeySetting+"=\n"...)
 		found = [][]byte{nil, nil}
 	}
+	content = regexp.MustCompile(`(?m)^# BackupPublicKey = .*\n`).ReplaceAll(content, nil) // of the replaced key
 	older := strings.TrimSpace(string(found[1]))
 	if older != "" && !slices.Contains(args, "--replace") {
 		return fmt.Errorf("there is a key already, in %s. To make a new one and keep the old one for the backups there are, add --replace", path)
@@ -131,7 +135,9 @@ func backupKeygen(_ context.Context, t *tool, args []string) error {
 	if err != nil {
 		return err
 	}
-	content = line.ReplaceAllLiteral(content, []byte(strings.TrimSpace(privateKeySetting+"="+key.String()+" "+older)))
+	// In the file too, because what the terminal shows is soon gone.
+	public := fmt.Sprintf("# BackupPublicKey = %q", key.Recipient())
+	content = line.ReplaceAllLiteral(content, []byte(strings.TrimSpace(public+"\n"+privateKeySetting+"="+key.String()+" "+older)))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -140,18 +146,21 @@ func backupKeygen(_ context.Context, t *tool, args []string) error {
 	}
 	fmt.Fprintf(t.out, `%s the private key is in %s, which only you can read
 
-The public key is for the settings of the app on the server:
+The public key is no secret. Put it into internal/settings/settings.go, and commit:
 
-  BACKUP_PUBLIC_KEY=%s
+	BackupPublicKey = "%s"
+
+It is in that file too, as a comment.
 
 If you lose the private key, you lose the backups: nobody can read them without
-it. Copy that file to two safe places now, such as the team's password manager
+it. Copy the file to two safe places now, such as the team's password manager
 and a disk that is not in this computer. Never put it on the server or into the
 project.
 `, fine.on(t.out), path, key.Recipient())
 	return nil
 }
 
+// backupList fails if the newest backup is too old, after it has listed them.
 func backupList(ctx context.Context, t *tool, _ []string) error {
 	storage, _, err := backupAccess()
 	if err != nil {
@@ -178,6 +187,8 @@ func size(bytes int64) string {
 	return fmt.Sprintf("%.1f MB", float64(bytes)/(1<<20))
 }
 
+// backupVerify restores a backup, and looks for what is odd. Without a name it takes the
+// newest, which then must not be too old either. Its database is dropped in any case.
 func backupVerify(ctx context.Context, t *tool, args []string) error {
 	cfg, _, err := localDatabase(t.out)
 	if err != nil {
@@ -328,6 +339,8 @@ func restoreNew(ctx context.Context, out io.Writer, storage *s3.Client, keys []a
 	return r, nil
 }
 
+// backupRestore leaves the app's own database and .env alone: whoever runs it decides
+// when to use the other one.
 func backupRestore(ctx context.Context, t *tool, args []string) error {
 	const keepJobs = "--keep-jobs"
 	names := slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == keepJobs })
@@ -385,6 +398,8 @@ func wantedRules(versions bool) (rules []s3.Rule) {
 	return rules
 }
 
+// backupRules shows the rules as the storage has them, after setting them if asked to,
+// and fails if they do not keep the backups as long as settings.go says.
 func backupRules(ctx context.Context, t *tool, args []string) error {
 	storage, _, err := backupAccess()
 	if err != nil {
@@ -435,6 +450,8 @@ func backupRules(ctx context.Context, t *tool, args []string) error {
 	return checkRules(rules, versions)
 }
 
+// checkRules looks at all rules that hold for a folder, also those for the whole bucket,
+// because the one with the fewest days wins.
 func checkRules(rules []s3.Rule, versions bool) error {
 	const set = "to set the rules: null backup rules --set"
 	for _, want := range wantedRules(versions) {

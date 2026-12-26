@@ -66,7 +66,7 @@ func New(c Config, databaseURL, version string) *Maker {
 // the message follows the name of the setting.
 func CheckPublicKey(key string) error {
 	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(key)), "AGE-SECRET-KEY-") {
-		return errors.New("holds a private key, which must never be on the server: set the public one, which starts with age1pq1")
+		return errors.New("holds a private key, which must never be on the server or in the project: set the public one, which starts with age1pq1")
 	}
 	_, err := recipient(key)
 	return err

@@ -1,8 +1,8 @@
-// Package config reads the app's settings from the environment.
+// Package config reads the app's settings from the environment, and checks them
+// together with what settings.go decides.
 package config
 
 import (
-	"cmp"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -16,6 +16,7 @@ import (
 
 	"example.com/app/internal/platform/backup"
 	"example.com/app/internal/platform/cache"
+	"example.com/app/internal/settings"
 )
 
 // Config holds every setting of the app.
@@ -24,6 +25,7 @@ type Config struct {
 	DatabaseURL string
 	BaseURL     string
 	SMTPURL     string
+	MailKey     string // for the API of a mail service, unless settings.UsesSMTP
 	MailFrom    string
 	Port        int
 	// AppKey is the secret for the hashes that only this app can make.
@@ -34,34 +36,85 @@ type Config struct {
 	// LogFile is where serve writes the log. Empty: standard output.
 	LogFile string
 
-	CacheURL string // memory, postgres, or a redis:// or rediss:// address
+	CacheStore string // postgres, memory or redis
+	RedisURL   string // only for redis
 
 	Backup *backup.Config // nil if backups are off
 }
 
-// invalid is what is wrong with one setting.
-type invalid struct{ setting, problem string }
+// choices are the constants of settings.go that have to fit together with the
+// environment. The tests try them all, whatever a project has chosen.
+type choices struct {
+	usesSMTP        bool
+	usesBackups     bool
+	cacheStore      string
+	mailFrom        string
+	alertEmail      string
+	backupPublicKey string
+	allowedOrigins  []string
+}
+
+func fromSettings() choices {
+	return choices{
+		usesSMTP:        settings.UsesSMTP,
+		usesBackups:     settings.UsesBackups,
+		cacheStore:      settings.CacheStore,
+		mailFrom:        settings.MailFrom,
+		alertEmail:      settings.AlertEmail,
+		backupPublicKey: settings.BackupPublicKey,
+		allowedOrigins:  settings.AllowedOrigins,
+	}
+}
+
+// settingsFile is where the constants are, for the messages.
+const settingsFile = "internal/settings/settings.go"
+
+// invalid is what is wrong with one setting, or with a constant of settings.go.
+type invalid struct {
+	name, problem string
+	constant      bool
+}
 
 func (i invalid) Error() string { return i.problem }
 
-// InvalidSettings names the settings that an error of Load is about.
-func InvalidSettings(err error) (names []string) {
+// problems collects what is wrong, without the values, because errors end up in logs.
+type problems struct{ all []error }
+
+// setting takes the whole message, which names the setting.
+func (p *problems) setting(name, msg string) {
+	p.all = append(p.all, invalid{name: name, problem: msg})
+}
+
+// constant takes the rest of the message, which follows the name and the file.
+func (p *problems) constant(name, rest string) {
+	p.all = append(p.all, invalid{name: name, problem: name + " in " + settingsFile + rest, constant: true})
+}
+
+// InvalidSettings names the settings of the environment that an error of Load is about.
+func InvalidSettings(err error) []string { return invalidNames(err, false) }
+
+// InvalidConstants names the constants of settings.go that an error of Load is about.
+func InvalidConstants(err error) []string { return invalidNames(err, true) }
+
+func invalidNames(err error, constant bool) (names []string) {
 	var all interface{ Unwrap() []error }
 	if errors.As(err, &all) {
 		for _, err := range all.Unwrap() {
-			if i, ok := errors.AsType[invalid](err); ok {
-				names = append(names, i.setting)
+			if i, ok := errors.AsType[invalid](err); ok && i.constant == constant {
+				names = append(names, i.name)
 			}
 		}
 	}
 	return names
 }
 
-// Load reads and checks the settings. It reports all problems at once, and never
-// includes a setting's value, because errors end up in logs.
-func Load(getenv func(string) string) (Config, error) {
-	var problems []error
-	problem := func(setting, msg string) { problems = append(problems, invalid{setting, msg}) }
+// Load reads the settings, and checks them and the constants of settings.go that have
+// to fit. It reports all problems at once, and never includes a value.
+func Load(getenv func(string) string) (Config, error) { return load(getenv, fromSettings()) }
+
+func load(getenv func(string) string, choice choices) (Config, error) {
+	var found problems
+	problem := found.setting
 	required := func(name string) string {
 		v := getenv(name)
 		if v == "" {
@@ -75,7 +128,8 @@ func Load(getenv func(string) string) (Config, error) {
 		DatabaseURL: required("DATABASE_URL"),
 		BaseURL:     required("BASE_URL"),
 		SMTPURL:     getenv("SMTP_URL"),
-		MailFrom:    required("MAIL_FROM"),
+		MailKey:     getenv("MAIL_API_KEY"),
+		MailFrom:    choice.mailFrom,
 		Port:        8080,
 	}
 
@@ -93,7 +147,11 @@ func Load(getenv func(string) string) (Config, error) {
 			problem("BASE_URL", "BASE_URL must be on this computer, such as http://127.0.0.1:5173, because ENV="+c.Env+" has fewer checks; a server needs ENV=production")
 		}
 	case "production":
-		required("SMTP_URL")
+		if choice.usesSMTP {
+			required("SMTP_URL")
+		} else {
+			required("MAIL_API_KEY")
+		}
 		if c.BaseURL != "" && !strings.HasPrefix(c.BaseURL, "https://") {
 			problem("BASE_URL", "BASE_URL must start with https:// in production")
 		}
@@ -111,12 +169,6 @@ func Load(getenv func(string) string) (Config, error) {
 		c.AppKey = key
 	}
 
-	if c.MailFrom != "" {
-		if _, err := mail.ParseAddress(c.MailFrom); err != nil {
-			problem("MAIL_FROM", "MAIL_FROM must be an email address, alone or as Name <address>")
-		}
-	}
-
 	if v := getenv("PORT"); v != "" {
 		port, err := strconv.Atoi(v)
 		if err != nil || port < 1 || port > 65535 {
@@ -125,31 +177,63 @@ func Load(getenv func(string) string) (Config, error) {
 		c.Port = port
 	}
 
-	if v := strings.TrimSpace(getenv("ALLOWED_ORIGINS")); v != "" {
-		for i, entry := range strings.Split(v, ",") {
-			origin, ok := parseOrigin(entry)
-			switch {
-			case !ok:
-				problem("ALLOWED_ORIGINS", fmt.Sprintf("ALLOWED_ORIGINS: entry %d must be one exact origin, such as https://app.example.com, with no path and no *", i+1))
-			case c.Env == "production" && !strings.HasPrefix(origin, "https://"):
-				problem("ALLOWED_ORIGINS", fmt.Sprintf("ALLOWED_ORIGINS: entry %d must start with https:// in production", i+1))
-			}
-			c.AllowedOrigins = append(c.AllowedOrigins, origin)
-		}
-	}
-
 	c.LogFile = strings.TrimSpace(getenv("LOG_FILE"))
-	c.CacheURL = cmp.Or(getenv("CACHE_URL"), "postgres")
-	if err := cache.CheckURL(c.CacheURL); err != nil {
-		problem("CACHE_URL", "CACHE_URL "+err.Error())
+
+	production := c.Env == "production"
+	checkAddress(&found, "MailFrom", c.MailFrom, production)
+	c.AllowedOrigins = loadOrigins(&found, choice.allowedOrigins, production)
+
+	switch c.CacheStore = choice.cacheStore; c.CacheStore {
+	case "postgres", "memory":
+	case "redis":
+		c.RedisURL = required("REDIS_URL")
+		if err := cache.CheckRedisURL(c.RedisURL); err != nil && c.RedisURL != "" {
+			problem("REDIS_URL", "REDIS_URL "+err.Error())
+		}
+	default:
+		found.constant("CacheStore", " must be postgres, memory or redis")
 	}
 
-	c.Backup = loadBackup(getenv, c.BaseURL, c.Env == "production", problem)
+	if choice.usesBackups {
+		c.Backup = loadBackup(&found, getenv, choice, c.BaseURL, production)
+	}
 
-	if len(problems) > 0 {
-		return Config{}, errors.Join(problems...)
+	if len(found.all) > 0 {
+		return Config{}, errors.Join(found.all...)
 	}
 	return c, nil
+}
+
+// exampleAddress matches the domains that nobody can have, and those under them.
+var exampleAddress = regexp.MustCompile(`(?i)[@.]example(\.(com|org|net))?$`)
+
+// checkAddress checks a constant that holds an email address. Only production needs a
+// real one.
+func checkAddress(found *problems, name, value string, production bool) {
+	address, err := mail.ParseAddress(value)
+	switch {
+	case err != nil:
+		found.constant(name, " must be an email address, alone or as Name <address>")
+	case production && exampleAddress.MatchString(address.Address):
+		found.constant(name, " is still an example: production needs an address of yours")
+	}
+}
+
+// loadOrigins leaves out in production what is only for a developer's own computer.
+func loadOrigins(found *problems, all []string, production bool) (origins []string) {
+	for i, entry := range all {
+		origin, ok := parseOrigin(entry)
+		local := ok && strings.HasPrefix(origin, "http://")
+		switch {
+		case !ok:
+			found.constant("AllowedOrigins", fmt.Sprintf(": entry %d must be one exact origin, such as https://app.example.com, with no path and no *", i+1))
+		case local && !onThisComputer(origin):
+			found.constant("AllowedOrigins", fmt.Sprintf(": entry %d must start with https://, because only this computer may do without, such as http://localhost:5173", i+1))
+		case !local || !production:
+			origins = append(origins, origin)
+		}
+	}
+	return origins
 }
 
 // onThisComputer reports whether an address always means the computer that asks:

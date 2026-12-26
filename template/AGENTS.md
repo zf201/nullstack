@@ -31,17 +31,15 @@ One web test, by a part of its file name: `npm test --prefix web -- FormDialog`.
 cmd/app/                 the binary; app.go connects all modules
 cmd/dev/                 the commands above
 db/migrations/           goose migrations, numbered
-internal/settings/       settings.go: limits, sizes and times
+internal/settings/       settings.go: what the app uses, limits, times
 internal/platform/       shared technical code, no business rules
 internal/modules/<name>/ one business area each; users is how people sign in
   <name>.go                its types
   service.go               its rules
   http.go                  its API operations
   jobs.go                  its background work
-  queries.sql              its SQL
-  internal/db/             generated from queries.sql
-api/openapi.json         generated from the operations
-web/src/api/             generated from openapi.json
+  queries.sql              its SQL, from which internal/db/ is generated
+api/openapi.json         generated from the operations, and web/src/api/ from it
 web/src/pages/           one per address, listed in App.tsx and nav.ts
 web/src/features/<name>/ the parts of the pages
 web/src/layouts/         whole pages and dialogs: ListPage, DetailPage, FormDialog
@@ -68,6 +66,8 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
 ## Recipes
 
 - **Update:** PUT with the `version` that the user saw and every field, all required.
+- **Change one field**, such as "mark as done": `PUT /api/tasks/{id}/done` with `done` and
+  `version`. As `Update`, but its SQL sets only `done`, and `version = version + 1`.
 - **Delete:** `httpx.ByID` in, `httpx.NoContent` out, `db.UsedBy` if rows refer to it.
 - **A choice:** a string type with constants, `enum:"a,b"` in each tag, a `CHECK` in the
   table. A new value needs all three, with a migration that replaces the `CHECK`.
@@ -108,9 +108,9 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
 - Do not write these again: `text.Line`, `text.Lines` and `text.Email` for what
   people type; `db.OrNotFound`, `db.IsDuplicate`, `db.EscapeLike` for a search,
   `db.After` and `db.Page` for pages, all in `internal/platform`.
-- Save data and its job in one transaction, with `db.InTx` and `InsertTx`. A job
-  holds IDs only, because it stays in the database and its backups. It may run
-  twice, which must do no harm, and its data may be gone by then.
+- Save data and its job in one transaction, with `db.InTx` and `InsertTx`, or `InsertOnceTx`
+  with a key, such as user and day, to save it only once. A job holds only IDs, because it
+  stays in the backups. It may run twice, without harm, and its data may be gone by then.
 
 ## Database
 
@@ -139,9 +139,9 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
 
 ## Rules
 
-- Values that are the same on every server: `internal/settings/settings.go`. Others, and
-  secrets: the environment, read in `internal/platform/config`, with a line in
-  `.env.example`. Locally they are in `.env`, which is never committed.
+- The environment holds only secrets and what differs per server, read in
+  `internal/platform/config`, with a line in `.env.example`; locally `.env`, never
+  committed. All else, also a switch: `internal/settings/settings.go`. No test depends on it.
 - Never edit a generated file. Change its source and run `null gen`.
 - A new dependency, Go or npm, needs a good reason. An npm package must be at least 7
   days old, also one that another brings along. Install scripts stay off.

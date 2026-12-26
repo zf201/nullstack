@@ -25,6 +25,8 @@ type Rule struct {
 	Off         bool
 }
 
+// lifecycle and lifecycleRule are the XML in which S3 has the rules. Others are the
+// parts that this package does not know.
 type lifecycle struct {
 	XMLName xml.Name        `xml:"LifecycleConfiguration"`
 	Rules   []lifecycleRule `xml:"Rule"`

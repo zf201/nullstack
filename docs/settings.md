@@ -2,14 +2,27 @@
 
 This page explains every setting of the app, and where to put a new one.
 
-There are two places:
+## What production needs
+
+| Set | Where | What |
+|---|---|---|
+| [`ENV`](#env), [`BASE_URL`](#base_url), [`APP_KEY`](#app_key), [`DATABASE_URL`](#database_url) | environment | `production`, the address, a new secret, the database |
+| [`SMTP_URL`](#smtp_url) | environment | the mail server; or [`MAIL_API_KEY`](#mail_api_key), if `UsesSMTP` is `false` |
+| the five [`BACKUP_`](#backups) settings of the bucket | environment | where the backups go, unless `UsesBackups` is `false` |
+| [`REDIS_URL`](#redis_url) | environment | only if `CacheStore` is `"redis"` |
+| `MailFrom` | `settings.go` | the sender of the app's mail; an address at example.com, .org or .net is refused |
+| `AlertEmail`, `BackupPublicKey` | `settings.go` | who hears when a backup fails, and the key from `null backup keygen`; unless `UsesBackups` is `false` |
+
+If something is missing or wrong, the app does not start, and lists all of it at once. On your computer everything works as it comes.
+
+## Two places
 
 | The value | Goes to |
 |---|---|
-| is different on each server, or is secret | the environment, see below |
-| is the same everywhere, and worth tuning | [`internal/settings/settings.go`](#constants-in-settingsgo) |
+| is a secret, or is different on each server | the environment, see below |
+| is anything else that you may want to change | [`internal/settings/settings.go`](#constants-in-settingsgo) |
 
-Anything else stays next to the code that uses it.
+So the environment of a server stays short, and what the app does is in git. A value that nobody would change stays next to the code that uses it.
 
 ## How the environment is read
 
@@ -19,9 +32,9 @@ On your computer the settings are in `.env`. `null new` makes it from `.env.exam
 - One exception protects your data: if `DATABASE_URL` in the environment names another database than `.env`, `null dev` and the `null db` commands refuse to run. It is often left over from another project. Run `unset DATABASE_URL`, or change `.env`.
 - Each line is `NAME=value`. The value may be in quotes. A `#` starts a comment only at the start of a line.
 - `.env` is never committed. `.env.example` is, so it holds no secrets.
-- If a setting is missing or wrong, the app does not start. It says what is wrong, and never shows a password. If the database does not answer, the message has its user, name, host and port.
+- A message about a wrong setting never shows a password. If the database does not answer, the message has its user, name, host and port.
 
-`DATABASE_URL`, `SMTP_URL` and `CACHE_URL` can hold a password. Percent-encode special characters in it, such as `/` as `%2F` and `@` as `%40`.
+`DATABASE_URL`, `SMTP_URL` and `REDIS_URL` can hold a password. Percent-encode special characters in it, such as `/` as `%2F` and `@` as `%40`.
 
 ## Required
 
@@ -49,10 +62,6 @@ If you change it, codes that were just sent stop working, and people ask for a n
 
 The Postgres database, such as `postgres://user:password@127.0.0.1:5432/shop?sslmode=disable`. Only this form works. Postgres 13 is the oldest version that is supported.
 
-### `MAIL_FROM`
-
-The sender of the app's mail, such as `Shop <app@example.com>`. The app also sends a mail to this address when a customer is added.
-
 ### `SMTP_URL`
 
 The mail server. Required in production only; without it, mail is printed.
@@ -60,13 +69,13 @@ The mail server. Required in production only; without it, mail is printed.
 - `smtp://user:password@host:587` switches to TLS with STARTTLS. Only a mail server on the same machine, such as `smtp://localhost:25`, is used without TLS.
 - `smtps://user:password@host:465` uses TLS from the start.
 
+### `MAIL_API_KEY`
+
+The key for the API of a mail service. It takes the place of `SMTP_URL` if `UsesSMTP` in `internal/settings/settings.go` is `false`: see [Use a mail service](jobs-and-mail.md#use-a-mail-service).
+
 ## Backups
 
-Production needs these, or `BACKUP=off`. On your computer leave them empty, and there are none. As soon as one is set, all but `BACKUP_PG_DUMP` are required. [Backups](backups.md) shows how to get the values.
-
-### `BACKUP`
-
-`off` switches the backups off. Otherwise leave it empty. In production the log then warns at each start.
+Production needs these, unless `UsesBackups` in `internal/settings/settings.go` is `false`. On your computer leave them empty, and there are none. As soon as one is set, all but `BACKUP_PG_DUMP` are required, and `AlertEmail` and `BackupPublicKey` in `settings.go` too. [Backups](backups.md) shows how to get the values.
 
 ### `BACKUP_ENDPOINT`
 
@@ -88,17 +97,9 @@ The name of the app's key for the bucket. It should be allowed to [add and list 
 
 The secret of that key.
 
-### `BACKUP_PUBLIC_KEY`
-
-The public key that [`null backup keygen`](commands.md#null-backup-keygen) printed. It starts with `age1pq1` and has about 2000 characters. The app refuses to start if it finds the private key here.
-
 ### `BACKUP_PG_DUMP`
 
 The path of `pg_dump`, such as `/usr/lib/postgresql/19/bin/pg_dump`. Default: the one in `PATH`. It must not be older than the database server.
-
-### `ALERT_EMAIL`
-
-Who gets a mail when a backup fails for good, or when the last good one is older than 48 hours.
 
 ## Optional
 
@@ -106,15 +107,9 @@ Who gets a mail when a backup fails for good, or when the last good one is older
 
 The port of the API. `null new` chooses one for each project. Default: `8080`.
 
-### `ALLOWED_ORIGINS`
+### `REDIS_URL`
 
-Other sites whose pages may call the API with the user's cookies, with commas between them: `https://app.example.com,https://b.example.com`. In production each must start with `https://`. Default: none.
-
-Browsers send the cookie of the session only from sites under the same domain: `https://app.example.com` can call `https://api.example.com` for a user who is signed in, but `https://app.example.net` can call only public operations.
-
-### `CACHE_URL`
-
-Where cached values are kept: `postgres`, `memory`, or the address of a Redis. Default: `postgres`. See [Cache](cache.md#choose-where-values-are-kept).
+The address of a Redis: `redis://:password@host:6379/0`, or `rediss://` for TLS. Required if `CacheStore` in `internal/settings/settings.go` is `"redis"`, and ignored if not. See [Cache](cache.md#choose-where-values-are-kept).
 
 ### `LOG_FILE`
 
@@ -136,7 +131,33 @@ The tests of the backups need `pg_dump` and `pg_restore` in the version of the t
 
 ## Constants in settings.go
 
-`internal/settings/settings.go` holds limits, sizes and times, each with a comment. To change one, edit it, run `null check` and commit.
+`internal/settings/settings.go` holds what the app uses, and limits, sizes and times, each with a comment. To change one, edit it, run `null check` and commit.
+
+These decide what the app uses, and have to fit the environment. You can change them without changing a test; those of a part that you switch off are skipped.
+
+| Constant | As it comes | Meaning |
+|---|---|---|
+| `UsesSMTP` | `true` | mail goes through a mail server; if `false`, through the [API of a mail service](jobs-and-mail.md#use-a-mail-service) |
+| `MailFrom` | an example | the sender of the app's mail, such as `Shop <app@shop.example>`; the mail about each new customer goes to it too |
+| `CacheStore` | `"postgres"` | [where cached values are kept](cache.md#choose-where-values-are-kept): `"postgres"`, `"memory"` or `"redis"` |
+| `UsesBackups` | `true` | production makes [backups](backups.md); if `false`, its log warns at each start |
+| `AlertEmail` | empty | who gets a mail when a backup fails for good, or when the last good one is older than 48 hours |
+| `BackupPublicKey` | empty | what [`null backup keygen`](commands.md#null-backup-keygen) printed; it starts with `age1pq1`, has about 2000 characters, and is no secret. The app refuses to start if it finds the private key here |
+| `AllowedOrigins` | none | [other sites](#allowed-origins) that may call the API |
+
+### Allowed origins
+
+`AllowedOrigins` lists other sites whose pages may call the API with the user's cookies:
+
+```go
+var AllowedOrigins = []string{"https://app.example.com", "http://localhost:3000"}
+```
+
+Only a site on your own computer may start with `http://`, and production ignores it.
+
+Browsers send the cookie of the session only from sites under the same domain: `https://app.example.com` can call `https://api.example.com` for a user who is signed in, but `https://app.example.net` can call only public operations.
+
+### The other groups
 
 | Group | Holds |
 |---|---|
@@ -144,19 +165,24 @@ The tests of the backups need `pg_dump` and `pg_restore` in the version of the t
 | Web server | the size of a request, the time to finish requests when the app stops |
 | Database | how many connections, how long to wait for them, how long a statement may take, how long a migration waits for a table in use |
 | Jobs | how many run at a time and for how long, and how long finished ones are kept |
-| Cache | limits in memory, time to wait, how often to clean up |
-| Mail | how long sending may take |
-| Backups | the name, when they are made and checked, how long one may take, how long they are kept |
+| Cache | where values are kept, limits in memory, time to wait, how often to clean up |
+| Mail | how mail leaves the app, its sender, how long sending may take |
+| Backups | whether there are any, who hears of failures, the public key, the name, when they are made and checked, how long one may take, how long they are kept |
 | Tables without rows in a backup | what a backup leaves out |
 | Storage | how much is in memory during an upload, how long a request may take |
 | Log file | size, and number of files |
 | Lists | entries on a page |
 | Other addresses | from where the browser may load scripts, styles, fonts and images |
+| Allowed origins | other sites that may call the API |
 | Browser protections | how long browsers insist on HTTPS, what other sites may send |
 | Development | the least age of an npm package |
 
 ## Add a setting
 
+If it is no secret and the same on every server, add a constant with a comment to `internal/settings/settings.go`, and use it. If a value could be wrong, add it to `choices` in `internal/platform/config/config.go`, and check it in `load`.
+
+Else it belongs to the environment:
+
 1. Add a line with a comment to `.env.example`, and one to your own `.env`.
-2. Add a field to `Config` in `internal/platform/config/config.go`, and read it in `Load`. Report a wrong value with `problem`, without showing it.
+2. Add a field to `Config` in `internal/platform/config/config.go`, and read it in `load`. Report a wrong value with `problem`, without showing it.
 3. Pass the value on in `cmd/app/app.go`. Other code does not read the environment.

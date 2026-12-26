@@ -23,6 +23,8 @@ import (
 
 const npmRegistry = "https://registry.npmjs.org"
 
+// tooYoung has the number of days of settings.MinPackageAge. npm itself holds back young
+// packages too: see web/.npmrc.
 const tooYoung = `Packages must come from the npm registry and be at least %d days old. Set an older version in web/package.json,
 under "overrides" if another package brings it, then run: npm install --prefix web`
 
@@ -153,6 +155,7 @@ type release struct {
 	published time.Time
 }
 
+// askOne returns what is wrong with these versions of one package.
 func (p packageAge) askOne(ctx context.Context, client *http.Client, name string, versions []string) (problems []string, err error) {
 	// The whole answer can have many megabytes. If the package did not change
 	// lately, none of its versions is young, and the date alone is enough.
@@ -262,6 +265,8 @@ func (p packageAge) newestOldEnough(releases []release, instead string) string {
 	return cmp.Or(same, best(func(string) bool { return true }))
 }
 
+// compareVersions compares numbers. It is only for versions without a part such as
+// -beta.
 func compareVersions(a, b string) int {
 	numbers := func(version string) (parts []int) {
 		version, _, _ = strings.Cut(version, "+")
@@ -311,6 +316,7 @@ func registryName(address string) (name string, ok bool) {
 	return "", false
 }
 
+// lockedPackages returns each version once, wherever in node_modules it is.
 func lockedPackages(lock []byte) (map[lockedPackage]bool, error) {
 	var file struct {
 		Packages map[string]struct {

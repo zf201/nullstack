@@ -1,7 +1,8 @@
 # 0001: A cache with three drivers
 
 **Decision.** `internal/platform/cache` keeps computed values in Postgres (the
-default), in the app's memory, or in Redis; `CACHE_URL` chooses. The Redis client
+default), in the app's memory, or in Redis; `CacheStore` in
+`internal/settings/settings.go` chooses. The Redis client
 is `github.com/redis/go-redis/v9`. Jobs stay on Postgres.
 
 **Reasons.**

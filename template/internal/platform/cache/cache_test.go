@@ -31,15 +31,15 @@ import (
 
 // stores returns a way to make a store of each kind.
 func stores() map[string]func(*testing.T) cache.Store {
-	open := func(t *testing.T, url string) cache.Store {
+	open := func(t *testing.T, name, redisURL string) cache.Store {
 		t.Helper()
 		var s cache.Store
 		var closer io.Closer
 		var err error
-		if url == "postgres" {
-			s, closer, err = cache.New(url, testkit.Database(t))
+		if name == "postgres" {
+			s, closer, err = cache.New(name, "", testkit.Database(t))
 		} else {
-			s, closer, err = cache.New(url, nil)
+			s, closer, err = cache.New(name, redisURL, nil)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -52,14 +52,14 @@ func stores() map[string]func(*testing.T) cache.Store {
 		return s
 	}
 	return map[string]func(*testing.T) cache.Store{
-		"memory":   func(t *testing.T) cache.Store { return open(t, "memory") },
-		"postgres": func(t *testing.T) cache.Store { return open(t, "postgres") },
+		"memory":   func(t *testing.T) cache.Store { return open(t, "memory", "") },
+		"postgres": func(t *testing.T) cache.Store { return open(t, "postgres", "") },
 		"redis": func(t *testing.T) cache.Store {
 			url := os.Getenv("TEST_REDIS_URL")
 			if url == "" {
 				t.Skip("TEST_REDIS_URL is not set, so Redis is not tested: docker compose --profile redis up -d redis")
 			}
-			return open(t, url)
+			return open(t, "redis", url)
 		},
 	}
 }
@@ -580,29 +580,29 @@ func TestStoreCallsHaveATimeLimit(t *testing.T) {
 	}
 }
 
-func TestCacheURLErrors(t *testing.T) {
-	for _, url := range []string{"", "memory", "postgres", "redis://127.0.0.1:6379/0", "rediss://user:s3cret@redis.example.com:6380",
+func TestRedisURLErrors(t *testing.T) {
+	for _, url := range []string{"redis://127.0.0.1:6379/0", "rediss://user:s3cret@redis.example.com:6380",
 		"redis://:p%40ss%23%3F%2F@host:6379/2?protocol=3&client_name=a%40b", "rediss://redis.example.com/1?dial_timeout=1s",
 	} {
-		if err := cache.CheckURL(url); err != nil {
-			t.Errorf("CheckURL(%q) = %v", url, err)
+		if err := cache.CheckRedisURL(url); err != nil {
+			t.Errorf("CheckRedisURL(%q) = %v", url, err)
 		}
 	}
 	for _, url := range []string{
-		"mysql://x", "Memory", "redis", "unix:///tmp/s3cret.sock", "s3cret",
+		"", "mysql://x", "memory", "redis", "unix:///tmp/s3cret.sock", "s3cret",
 		"redis://user:s3cret/x@host", "redis://:s3cret@host:6379/notanumber", "redis://:s3cret@host?nope=1",
 		"rediss://:s3cret%zz@host",
 		// A password that is not percent-encoded, taken apart in the wrong place.
 		"redis://:48151#s3cret@127.0.0.1:1/0", "redis://:48151/0#s3cret@host", "redis://:48151?client_name=s3cret@host",
 		"redis://:48151/0?client_name=s3cret@host", "redis://:s3@s3cret@host", "redis://:48151#s3cret",
 	} {
-		_, _, newErr := cache.New(url, nil)
-		for _, err := range []error{cache.CheckURL(url), newErr} {
+		_, _, newErr := cache.New("redis", url, nil)
+		for _, err := range []error{cache.CheckRedisURL(url), newErr} {
 			if err == nil {
 				t.Errorf("%q: no error", url)
 				continue
 			}
-			for _, name := range []string{"memory", "postgres", "redis://", "rediss://", "percent-encoded"} {
+			for _, name := range []string{"redis://", "rediss://", "percent-encoded"} {
 				if !strings.Contains(err.Error(), name) {
 					t.Errorf("%q: error = %v, want it to name %q", url, err, name)
 				}
@@ -625,7 +625,7 @@ func TestRedisThatIsDownDoesNotStopTheApp(t *testing.T) {
 	var own printed
 	redis.SetLogger(&own)
 	// Nothing listens on port 1.
-	s, closer, err := cache.New("redis://:s3cret@127.0.0.1:1", nil)
+	s, closer, err := cache.New("redis", "redis://:s3cret@127.0.0.1:1", nil)
 	if err != nil {
 		t.Fatalf("New = %v, want the app to start", err)
 	}
@@ -658,7 +658,7 @@ func TestRedisThatDoesNotAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	s, closer, err := cache.New("redis://"+l.Addr().String(), nil)
+	s, closer, err := cache.New("redis", "redis://"+l.Addr().String(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -701,7 +701,7 @@ func TestRedisConnectionsAreFew(t *testing.T) {
 	}()
 	defer l.Close()
 	// pool_size in the address does not raise the limit.
-	s, closer, err := cache.New("redis://"+l.Addr().String()+"?pool_size=100&max_active_conns=100", nil)
+	s, closer, err := cache.New("redis", "redis://"+l.Addr().String()+"?pool_size=100&max_active_conns=100", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -743,7 +743,7 @@ func TestCheckIsQuietWhenTheStoreWorks(t *testing.T) {
 
 func TestExpiredRowsAreRemovedByAJob(t *testing.T) {
 	pool := testkit.Database(t)
-	s, _, err := cache.New("postgres", pool)
+	s, _, err := cache.New("postgres", "", pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -841,7 +841,7 @@ func TestCleanupStopsAfterTheLastRows(t *testing.T) {
 // cleaner returns the jobs of a postgres cache in pool.
 func cleaner(t *testing.T, pool *pgxpool.Pool) *jobs.Client {
 	t.Helper()
-	s, _, err := cache.New("postgres", pool)
+	s, _, err := cache.New("postgres", "", pool)
 	if err != nil {
 		t.Fatal(err)
 	}

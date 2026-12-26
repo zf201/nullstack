@@ -13,6 +13,7 @@ import { Input } from "../../ui/Input";
 import { Notice } from "../../ui/Notice";
 import { toast } from "../../ui/Toast";
 
+/** Changes the own name. It is the example of a form on a page. Forms in a dialog use FormDialog. */
 export function ProfileForm({ user }: { user: User }) {
   const queryClient = useQueryClient();
   const update = useMutation(updateProfileMutation());

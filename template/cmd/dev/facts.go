@@ -30,6 +30,7 @@ type settingsFacts struct {
 	err    error // why there are none
 }
 
+// findSettings reads what environment in db.go does, but makes no .env.
 func findSettings() settingsFacts {
 	s := settingsFacts{file: ".env"}
 	example := needsDotEnv()
@@ -87,6 +88,7 @@ type databaseFacts struct {
 // databaseWait is how long the local database may take to answer. Tests shorten it.
 var databaseWait = 3 * time.Second
 
+// findDatabase asks the database, and has an advice for each way in which that can fail.
 func findDatabase(ctx context.Context, s settingsFacts) (d databaseFacts) {
 	if s.err != nil {
 		return databaseFacts{problem: "the settings cannot be read: " + s.err.Error(), settings: true}

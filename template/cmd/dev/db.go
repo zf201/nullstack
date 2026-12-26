@@ -49,10 +49,15 @@ func withAppKey(example []byte) []byte {
 	return emptyAppKey.ReplaceAllLiteral(example, []byte("APP_KEY="+base64.StdEncoding.EncodeToString(key)))
 }
 
+// needsDotEnv tells a new clone from a computer such as one of CI, where all settings
+// come from the environment.
 func needsDotEnv() bool {
 	_, set := os.LookupEnv("ENV")
 	return !set && !isFile(".env")
 }
+
+// loadConfig is a variable so that a test can have what settings.go does not allow yet.
+var loadConfig = config.Load
 
 // localDatabase returns the app's settings and its database, which must be on
 // this computer.
@@ -64,7 +69,7 @@ func localDatabase(out io.Writer) (config.Config, db.Local, error) {
 	if err := refuseOtherDatabase(); err != nil {
 		return config.Config{}, db.Local{}, err
 	}
-	cfg, err := config.Load(getenv)
+	cfg, err := loadConfig(getenv)
 	if err != nil {
 		return cfg, db.Local{}, err
 	}
@@ -106,6 +111,7 @@ func otherDatabase(dotEnv string) (theirs, ours string, err error) {
 	return theirs, ours, nil
 }
 
+// dbUp leaves a database alone that already answers, also one that is not in Docker.
 func dbUp(ctx context.Context, t *tool, _ []string) error {
 	cfg, local, err := localDatabase(t.out)
 	if err != nil {
@@ -169,6 +175,7 @@ func explainTakenPort(err error) error {
 	return fmt.Errorf("the database cannot start, because port %s is taken: stop the program that uses it, or change the port in compose.yaml, .env, .env.example and internal/platform/testkit/database.go", port[1])
 }
 
+// ping reports why the app could not use the database at url.
 func ping(ctx context.Context, url string) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -187,6 +194,8 @@ func dbMigrate(ctx context.Context, t *tool, _ []string) error {
 	return migrate(ctx, t.out, cfg)
 }
 
+// migrate names each migration of the project, but only counts those of the job queue,
+// which come with River and are not in db/migrations.
 func migrate(ctx context.Context, out io.Writer, cfg config.Config) error {
 	applied, err := db.Migrate(ctx, cfg.DatabaseURL, slog.New(slog.DiscardHandler))
 	queue := 0
@@ -210,6 +219,8 @@ func migrate(ctx context.Context, out io.Writer, cfg config.Config) error {
 	return err
 }
 
+// dbReset refuses everything but a local database that nobody uses: see localDatabase
+// and lockProject.
 func dbReset(ctx context.Context, t *tool, args []string) error {
 	cfg, local, err := localDatabase(t.out)
 	if err != nil {
@@ -244,6 +255,7 @@ func dbReset(ctx context.Context, t *tool, args []string) error {
 	return addSamples(ctx, t.out, cfg.DatabaseURL)
 }
 
+// flock is a variable so that a test can have a disk without locks.
 var flock = syscall.Flock
 
 // lockProject keeps null dev and null db reset apart: null dev shares the lock, and

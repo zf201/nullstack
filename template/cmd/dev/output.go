@@ -22,6 +22,8 @@ func (c *console) labelled(name string, pretty bool) *labelled {
 	return &labelled{console: c, name: name, pretty: pretty}
 }
 
+// labelled is the output of one program that null dev runs. The app and Vite write at
+// the same time, each to its own.
 type labelled struct {
 	console *console
 	name    string
@@ -101,6 +103,7 @@ func visible(text string) string {
 	return out.String()
 }
 
+// layOut makes a line for people of one that the app or Vite has written.
 func (l *labelled) layOut(line string) string {
 	if l.name == "web" {
 		line = terminalCodes.ReplaceAllString(line, "") // Vite has colours if FORCE_COLOR is set
@@ -193,6 +196,9 @@ var (
 	httpStatus  = regexp.MustCompile(`^\d{3}$`)
 )
 
+// write shows a request in columns, and other lines as their text and values. The ID of
+// a request is only there if it failed: with it, one finds the other lines of the
+// request.
 func (e logEntry) write(w io.Writer) string {
 	text := visible(e.message)
 	isStatus := func(v logValue) bool { return v.name == "status" && httpStatus.MatchString(v.text) }

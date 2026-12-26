@@ -31,6 +31,7 @@ type warning string
 
 func (w warning) Error() string { return string(w) }
 
+// goBuild is the step that those with NeedsBuild wait for.
 const goBuild = "go build"
 
 // parallelSteps is low, because go test and Vitest use several cores themselves.
@@ -181,6 +182,8 @@ func (s Step) run(ctx context.Context) (out string, err error) {
 	return buf.String(), err
 }
 
+// explain is what people read of a step that failed: the command, so that they can run
+// it alone, what helps of its output, and the fix.
 func (s Step) explain(w io.Writer, out string, err error) string {
 	text := "\n" + paint(w, bold+red, s.Name) + "\n"
 	if s.Run == nil {

@@ -21,8 +21,14 @@ import { Icon } from "./ui/Icon";
 
 // The build leaves out what is only for development.
 const Components = import.meta.env.DEV ? lazy(() => import("./pages/dev/ComponentsPage").then((page) => page.ComponentsPage)) : NotFoundPage;
+// What "/" shows. For a first page of your own, name that page in the Route of "/".
 const Start = import.meta.env.DEV ? lazy(() => import("./pages/dev/StartPage").then((page) => page.StartPage)) : Home;
 
+/**
+ * The whole app: a Route for each page. A new page needs a line here, above the default
+ * one, and one in nav.ts if the navigation should lead to it. null make module adds
+ * both. Who is not signed in sees none of these pages: see SignedIn.
+ */
 export function App() {
   return (
     <LocationProvider>
@@ -87,6 +93,7 @@ function SignedIn({ children }: { children: ComponentChildren }) {
   );
 }
 
+/** The page from which somebody was sent to the sign-in. Read only when it is needed, because the address changes in between. */
 const pageAfterSignIn = () => pageInApp(new URLSearchParams(location.search).get("next"));
 
 /** The sign-in that leads back to this page, unless this is the first page or endSession has set the address. */

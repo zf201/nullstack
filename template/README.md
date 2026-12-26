@@ -36,6 +36,7 @@ If something does not work, `null doctor` says what is wrong and how to repair i
 ## Read more
 
 - [AGENTS.md](AGENTS.md): the map of the code and its rules, for people and coding agents
-- [.env.example](.env.example): the settings
+- [internal/settings/settings.go](internal/settings/settings.go): what the app uses, and its limits
+- [.env.example](.env.example): secrets, and what differs per server
 - [docs/decisions](docs/decisions): why things are as they are
 - [Documentation](https://github.com/zf201/nullstack/blob/main/docs/README.md) of the starter that this project came from

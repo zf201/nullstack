@@ -9,7 +9,16 @@ import (
 
 	"example.com/app/internal/platform/backup"
 	"example.com/app/internal/platform/db"
+	"example.com/app/internal/settings"
 )
+
+// NeedsBackups skips a test in an app that makes none.
+func NeedsBackups(t testing.TB) {
+	t.Helper()
+	if !settings.UsesBackups {
+		t.Skip("settings.UsesBackups is false")
+	}
+}
 
 // PGDump returns the path of a pg_dump of the version of the test databases, so that
 // what it writes can be restored there: the one in PATH, or else a script that runs the

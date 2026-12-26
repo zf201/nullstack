@@ -359,7 +359,7 @@ function Tables() {
   const columns = [
     { header: "Name", cell: ({ name }: Person) => name },
     { header: "Email", cell: ({ email }: Person) => email, muted: true, hideBelow: "sm" as const },
-    { header: "Orders", cell: ({ id }: Person) => Number(id) * 7, align: "end" as const, width: "sm:w-24" },
+    { header: "Orders", cell: ({ id }: Person) => Number(id) * 7, align: "end" as const, hideBelow: "sm" as const, width: "w-24" },
   ];
   return (
     <Section title="Table: rows, busy, loading" wide>
@@ -367,6 +367,7 @@ function Tables() {
         label="Customers"
         rows={people}
         columns={columns}
+        secondary={({ email }) => [<Badge tone="accent">New</Badge>, email]}
         rowHref={() => "/dev/ui"}
         rowName={({ name }) => name}
         rowActions={() => [{ label: "Edit", icon: "pencil", onSelect: () => toast("Edit") }]}

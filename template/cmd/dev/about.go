@@ -42,6 +42,8 @@ type projectFacts struct {
 	Modules    []string        `json:"modules"`
 }
 
+// about shows what this project is made of. It is for a report of a problem, and for
+// agents that see the project for the first time.
 func about(ctx context.Context, t *tool, args []string) error {
 	facts, err := findProject(ctx)
 	if err != nil {
@@ -59,6 +61,8 @@ func about(ctx context.Context, t *tool, args []string) error {
 	return out.Encode(facts)
 }
 
+// findProject collects the facts. What cannot be found out stays nil, so that about also
+// works in a project that does not build.
 func findProject(ctx context.Context) (p projectFacts, err error) {
 	if err := p.readGoMod(ctx); err != nil {
 		return p, err
@@ -103,6 +107,7 @@ func findProject(ctx context.Context) (p projectFacts, err error) {
 	return p, nil
 }
 
+// readSettings only notes which are set, because a value can be a secret.
 func (p *projectFacts) readSettings(getenv func(string) string) {
 	if env := getenv("ENV"); slices.Contains([]string{"development", "test", "production"}, env) {
 		p.Environment = env
@@ -117,6 +122,7 @@ func (p *projectFacts) readSettings(getenv func(string) string) {
 	}
 }
 
+// known returns nil for an empty text, which is null in the JSON.
 func known(s string) *string {
 	if s == "" {
 		return nil
@@ -168,6 +174,8 @@ func pageTitle() string {
 	return filepath.Base(folder)
 }
 
+// moduleNames are the folders of the modules. The list is never nil, which would be null
+// in the JSON.
 func moduleNames() (names []string, err error) {
 	entries, err := os.ReadDir("internal/modules")
 	names = []string{}

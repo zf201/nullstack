@@ -22,6 +22,7 @@ import (
 
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/testkit"
+	"example.com/app/internal/settings"
 )
 
 // scripts holds each script once, because macOS checks a new one for a while when
@@ -69,7 +70,7 @@ func newHealthyWith(t *testing.T, database string) healthy {
 	t.Helper()
 	h := healthy{root: t.TempDir(), bin: t.TempDir(), database: database}
 	web := freePort(t)
-	h.env = "ENV=development\nDATABASE_URL=" + h.database + "\nBASE_URL=http://127.0.0.1:" + web + "\nAPP_KEY=" + testKey + "\nMAIL_FROM=app@example.com\nSMTP_URL=\n" +
+	h.env = "ENV=development\nDATABASE_URL=" + h.database + "\nBASE_URL=http://127.0.0.1:" + web + "\nAPP_KEY=" + testKey + "\nREDIS_URL=redis://127.0.0.1:1\nSMTP_URL=\n" +
 		"PORT=" + freePort(t) + "\nWEB_PORT=" + web + "\n"
 	const lock = `{"packages": {"": {"name": "web"}, "node_modules/a": {"version": "1.0.0", "integrity": "x"}%s}}`
 	for name, content := range map[string]string{
@@ -93,7 +94,8 @@ func newHealthyWith(t *testing.T, database string) healthy {
 		program(t, h.bin, name, script)
 	}
 	t.Setenv("PATH", h.bin)
-	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "APP_KEY", "MAIL_FROM", "SMTP_URL", "PORT", "WEB_PORT", "CACHE_URL", "ALLOWED_ORIGINS", "LOG_FILE", "DOCKER_HOST"} {
+	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "APP_KEY", "SMTP_URL", "MAIL_API_KEY", "PORT", "WEB_PORT", "REDIS_URL", "LOG_FILE", "DOCKER_HOST",
+		"BACKUP_ENDPOINT", "BACKUP_REGION", "BACKUP_BUCKET", "BACKUP_ACCESS_KEY", "BACKUP_SECRET_KEY", "BACKUP_PG_DUMP"} {
 		t.Setenv(name, "")
 		os.Unsetenv(name) // restored after the test by Setenv
 	}
@@ -146,6 +148,14 @@ func ahead(t *testing.T) (url string) {
 	pool := testkit.Database(t)
 	testkit.Exec(t, pool, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true)")
 	return pool.Config().ConnString()
+}
+
+// wrongConstant is a mistake in settings.go. Only a list can be changed by a test.
+func wrongConstant(t *testing.T) {
+	t.Helper()
+	before := settings.AllowedOrigins
+	t.Cleanup(func() { settings.AllowedOrigins = before })
+	settings.AllowedOrigins = []string{"s3cret"}
 }
 
 func TestDoctorSaysHowToRepair(t *testing.T) {
@@ -207,10 +217,18 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 			"✗ .env ", []string{"APP_KEY is required", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"wrong settings of both": {func(t *testing.T, h healthy) {
 			t.Setenv("ENV", "s3cret")
-			h.setting(t, "MAIL_FROM", "s3cret")
+			h.setting(t, "APP_KEY", "s3cret")
 		}, "✗ .env ", []string{"fix: unset ENV, and correct .env; .env.example explains each setting\n"}, 1},
-		"wrong setting only in the environment": {func(t *testing.T, h healthy) { t.Setenv("CACHE_URL", "s3cret") },
-			"✗ .env ", []string{"fix: change CACHE_URL in the environment\n"}, 1},
+		"wrong setting only in the environment": {func(t *testing.T, h healthy) {
+			write(t, h.root, ".env", regexp.MustCompile(`(?m)^PORT=.*\n`).ReplaceAllString(h.env, ""))
+			t.Setenv("PORT", "s3cret")
+		}, "✗ .env ", []string{"fix: change PORT in the environment\n"}, 1},
+		"wrong constant": {func(t *testing.T, h healthy) { wrongConstant(t) },
+			"✗ settings.go ", []string{"AllowedOrigins in internal/settings/settings.go: entry 1 must be", "fix: correct internal/settings/settings.go\n"}, 1},
+		"wrong constant and setting": {func(t *testing.T, h healthy) {
+			wrongConstant(t)
+			h.setting(t, "ENV", "s3cret")
+		}, "✗ .env ", []string{"ENV must be", "AllowedOrigins", "fix: correct .env; .env.example explains each setting, and correct internal/settings/settings.go\n"}, 1},
 		"environment without .env": {func(t *testing.T, h healthy) {
 			h.remove(t, ".env")
 			t.Setenv("ENV", "test")
@@ -238,9 +256,9 @@ func TestDoctorSaysHowToRepair(t *testing.T) {
 		}, "✗ WEB_PORT ", []string{"18460 is also PORT", "fix: unset PORT\n"}, 1},
 		"wrong settings": {func(t *testing.T, h healthy) {
 			h.setting(t, "ENV", "s3cret")
-			h.setting(t, "MAIL_FROM", "s3cret")
-			write(t, h.root, ".env", read(t, h.root, ".env")+"CACHE_URL=redis://:s3cret/x@127.0.0.1\n")
-		}, "✗ .env ", []string{"ENV must be", "\n                   MAIL_FROM must be", "CACHE_URL", "fix: correct .env; .env.example explains each setting\n"}, 1},
+			h.setting(t, "APP_KEY", "s3cret")
+			h.setting(t, "PORT", "s3cret")
+		}, "✗ .env ", []string{"ENV must be", "\n                   APP_KEY must be", "PORT must be", "fix: correct .env; .env.example explains each setting\n"}, 1},
 		"settings of the environment": {func(t *testing.T, h healthy) { t.Setenv("SMTP_URL", "smtp://a:s3cret@127.0.0.1:25") },
 			"✓ .env ", []string{"valid", "The environment wins over .env for SMTP_URL"}, 0},
 		"BASE_URL of another project": {func(t *testing.T, h healthy) { h.setting(t, "BASE_URL", "http://localhost:18460") },

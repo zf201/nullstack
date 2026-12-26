@@ -1,4 +1,5 @@
 import { delete[[.Type]]Mutation, list[[.Types]]InfiniteQueryKey } from "../../api/@tanstack/preact-query.gen";
 import { useDelete } from "../../layouts/useDelete";
 
+/** One place for the list and the page of [[a .One]], so that both ask the same question. */
 export const useDelete[[.Type]] = () => useDelete({ noun: "[[.One]]", mutation: delete[[.Type]]Mutation(), lists: list[[.Types]]InfiniteQueryKey() });

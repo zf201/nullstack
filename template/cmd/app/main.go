@@ -14,6 +14,7 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
+// usage has a line for each command of the switch in run. A new command belongs in both.
 const usage = `usage: app <command>
 
 commands:

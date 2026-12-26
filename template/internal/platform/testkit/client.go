@@ -84,6 +84,10 @@ func (c *APIClient) Cookie(name string) *http.Cookie { return c.cookies[name] }
 // SetCookie makes the client send this cookie from now on.
 func (c *APIClient) SetCookie(cookie *http.Cookie) { c.cookies[cookie.Name] = cookie }
 
+// Get, Post, Put and Delete call one operation, and return its answer whatever the
+// status is. Want and Problem check it:
+//
+//	r.api(t).Get("/api/customers").Want(http.StatusOK).JSON(&page)
 func (c *APIClient) Get(path string) *Response {
 	c.t.Helper()
 	return c.Do("GET", path, nil)

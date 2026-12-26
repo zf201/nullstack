@@ -34,6 +34,9 @@ type migrations struct {
 // and single characters.
 var sqlParts = regexp.MustCompile(`(?s)([eE]'(?:\\.|[^'\\])*'|'[^']*'|"[^"]*"|\$\w*\$.*?\$\w*\$)|(--[^\n]*|/\*.*?\*/|\s+)|[\pL\w]+|.`)
 
+// readMigrations reads the files, and a sum of each. The sum leaves out comments,
+// spaces and letter case outside of quotes, so that those can still be changed after a
+// migration was applied.
 func readMigrations(fsys fs.FS) (found migrations, err error) {
 	names, err := fs.Glob(fsys, "*.sql")
 	if err != nil {
@@ -100,8 +103,8 @@ func askMigrations(ctx context.Context, url string, files migrations) (pending [
 }
 
 // compareMigrations returns what was applied to the database at url and is another
-// migration in files, or none, and the numbers of all that were applied. With remember it first notes those that are applied and
-// not noted yet; without, it changes nothing.
+// migration in files, or none, and the numbers of all that were applied. With remember
+// it first notes those that are applied and not noted yet; without, it changes nothing.
 func compareMigrations(ctx context.Context, url string, files migrations, remember bool) (changed []changedMigration, applied []int64, err error) {
 	pool, err := db.Open(ctx, url)
 	if err != nil {

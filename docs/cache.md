@@ -30,15 +30,15 @@ No module uses the cache yet. To use it in yours, add a `*cache.Cache` to its `N
 
 ## Choose where values are kept
 
-Set [`CACHE_URL`](settings.md#cache_url):
+Set `CacheStore` in `internal/settings/settings.go`:
 
-| `CACHE_URL` | Good for |
+| `CacheStore` | Good for |
 |---|---|
-| `postgres`, or empty | most apps: there is no other service to run |
-| `memory` | one copy of the app, and the most speed; a restart empties it |
-| `redis://:password@host:6379/0` | a busy app, or a server that already has Redis; `rediss://` uses TLS |
+| `"postgres"`, as it comes | most apps: there is no other service to run |
+| `"memory"` | one copy of the app, and the most speed; a restart empties it |
+| `"redis"` | a busy app, or a server that already has Redis; its address is in [`REDIS_URL`](settings.md#redis_url) |
 
-With `memory`, each copy of the app has its own entries, so `Forget` reaches only one of them.
+With `"memory"`, each copy of the app has its own entries, so `Forget` reaches only one of them.
 
 ## Try Redis on your computer
 
@@ -48,6 +48,6 @@ With `memory`, each copy of the app has its own entries, so `Forget` reaches onl
 docker compose --profile redis up -d redis
 ```
 
-Then copy its address from the comment above `CACHE_URL` in `.env.example` to `CACHE_URL` in `.env`, and start `null dev` again.
+Its address is already in `.env`, as `REDIS_URL`. So set `CacheStore = "redis"`, and `null dev` uses it.
 
 The reasons for these three are in the [decision record](../template/docs/decisions/0001-cache.md).

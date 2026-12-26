@@ -18,6 +18,8 @@ import { Textarea } from "../../ui/Textarea";
 import { toast } from "../../ui/Toast";
 import { statusOptions } from "./StatusBadge";
 
+// What the form holds. The version is the one that the reader has seen: with it, the
+// API refuses an edit of what somebody else has changed since. A new customer has none.
 const blank: CustomerEdit = { name: "", email: "", status: "lead", notes: "", version: 0 };
 const editOf = ({ name, email, status, notes, version }: Customer): CustomerEdit => ({ name, email, status, notes, version });
 

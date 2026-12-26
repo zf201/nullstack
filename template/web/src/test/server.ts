@@ -13,16 +13,19 @@ export function serve(answer: Answer): Request[] {
   return requests;
 }
 
+/** Who is signed in with serveSignedIn. */
 export const user = { id: "u1", name: "Eva Kos", email: "eva@example.com", createdAt: "2026-01-01T02:00:00Z" };
 
 /** The same for tests of the whole app, in which this user is signed in. */
 export const serveSignedIn = (answer: Answer): Request[] =>
   serve((request) => (request.method === "GET" && request.url.endsWith("/api/profile") ? json(user) : answer(request)));
 
+/** The API's answer with data. */
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
+/** The API's answer when it refuses something. The code and the fields are what lib/problem.ts and useForm look at. */
 export function problem(status: number, code: string, title: string, errors?: FieldError[]): Response {
   return new Response(JSON.stringify({ status, code, title, ...(errors && { errors }) }), {
     status,

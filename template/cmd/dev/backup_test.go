@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -32,13 +33,14 @@ type backupRig struct {
 
 func newBackupRig(t *testing.T) backupRig {
 	t.Helper()
+	testkit.NeedsBackups(t)
 	r := backupRig{storage: testkit.NewStorage(t), database: testkit.DatabaseOfOwnUser(t)}
 	setEnv(t, "DATABASE_URL", r.database)
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
 	r.file = filepath.Join(home, projectID, "backup.env")
 	code, stdout, stderr := runIn(t, t.TempDir(), "backup", "keygen")
-	key := regexp.MustCompile(`BACKUP_PUBLIC_KEY=(age1\w+)`).FindStringSubmatch(stdout)
+	key := regexp.MustCompile(`BackupPublicKey = "(age1\w+)"`).FindStringSubmatch(stdout)
 	if code != 0 || key == nil {
 		t.Fatalf("keygen = %d, %q, %q; want the public key", code, stdout, stderr)
 	}
@@ -264,6 +266,7 @@ func TestKeygen(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^BACKUP_PRIVATE_KEY=AGE-SECRET-KEY-PQ-1\w+$`).MatchString(first) {
 		t.Errorf("file = %s, want a private key", first)
 	}
+	wantPublicKey(t, first)
 	if code, _, stderr := runIn(t, t.TempDir(), "backup", "keygen"); code != 1 || !strings.Contains(stderr, "--replace") || read(t, "/", r.file) != first {
 		t.Errorf("a second keygen = %d, %q; want that it changes nothing", code, stderr)
 	}
@@ -272,6 +275,7 @@ func TestKeygen(t *testing.T) {
 	if code != 0 || strings.Contains(stdout, "SECRET") || !strings.Contains(stdout, "you lose the backups") {
 		t.Errorf("keygen --replace = %d, %q; want a warning, and no private key", code, stdout)
 	}
+	wantPublicKey(t, read(t, "/", r.file))
 	if code, _, stderr := runIn(t, t.TempDir(), "backup", "verify", name); code != 0 {
 		t.Errorf("verify of a backup for the replaced key = %d, %q", code, stderr)
 	}
@@ -281,6 +285,20 @@ func TestKeygen(t *testing.T) {
 	}
 	if code, _, stderr := runIn(t, t.TempDir(), "backup", "list"); code != 1 || !strings.Contains(stderr, "chmod 600") {
 		t.Errorf("a file that others can read: %d, %q; want a refusal", code, stderr)
+	}
+}
+
+// wantPublicKey checks that the file names the public key of its newest private key, once.
+func wantPublicKey(t *testing.T, file string) {
+	t.Helper()
+	public := regexp.MustCompile(`(?m)^# BackupPublicKey = "(age1pq1\w+)"$`).FindAllStringSubmatch(file, -1)
+	private := regexp.MustCompile(`(?m)^BACKUP_PRIVATE_KEY=(\S+)`).FindStringSubmatch(file)
+	if len(public) != 1 || private == nil {
+		t.Fatalf("file = %s, want one public key and the private one", file)
+	}
+	key, err := age.ParseHybridIdentity(private[1])
+	if err != nil || key.Recipient().String() != public[0][1] {
+		t.Errorf("file = %s, want the public key of the newest private key, %v", file, err)
 	}
 }
 

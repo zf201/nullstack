@@ -5,7 +5,7 @@ import { list[[.Types]]InfiniteOptions } from "../../api/@tanstack/preact-query.
 import { ListPage } from "../../layouts/ListPage";
 import { useFilters } from "../../lib/filters";
 import { useList } from "../../lib/list";
-[[- if .InList "money"]]
+[[- if .ListsMoney]]
 import { formatMoney } from "../../lib/money";
 [[- end]]
 import { Button } from "../../ui/Button";
@@ -16,10 +16,18 @@ import { [[.Go]]Badge, [[.JSON]]Options } from "./[[.Go]]Badge";
 [[- end]]
 import { useDelete[[.Type]] } from "./useDelete[[.Type]]";
 
+/**
+ * The page with all [[.Plural]]. ListPage takes care of loading, errors and an empty
+ * list. The columns, the filters and what a row can do are here.
+ */
 export function [[.Type]]List() {
   const { route } = useLocation();
   const filters = useFilters("search"[[range .ChoiceFields]], "[[.JSON]]"[[end]][[with .Parent]], "[[.JSON]]"[[end]]);
   const search = filters.values.search;
+[[- if .ChoiceFields]]
+  // An address can have any text, and one that is no choice would be an error of the
+  // API.
+[[- end]]
 [[- range .ChoiceFields]]
   const [[.JSON]] = [[.JSON]]Options.find(({ value }) => value === filters.values.[[.JSON]])?.value;
 [[- end]]
@@ -27,6 +35,7 @@ export function [[.Type]]List() {
   const [[.JSON]] = filters.values.[[.JSON]]; // from a link such as /[[$.Path]]?[[.JSON]]=…
 [[- end]]
   const list = useList(list[[.Types]]InfiniteOptions({ query: { ...(search && { search })[[range .ChoiceFields]], ...([[.JSON]] && { [[.JSON]] })[[end]][[with .Parent]], ...([[.JSON]] && { [[.JSON]] })[[end]] } }));
+  // The open dialog, with the [[.One]] to change, or without one to add.
   const [form, setForm] = useState<{ [[.Var]]?: [[.Type]] }>();
   const { remove } = useDelete[[.Type]]();
 
@@ -56,15 +65,15 @@ export function [[.Type]]List() {
         columns={[
           { header: "[[.Label.Label]]", cell: ([[.Var]]) => [[.Label.Show .Var]] },
 [[- with .Parent]]
-          { header: "[[.Label]]", cell: ([[$.Var]]) => [[$.Var]].[[.NameJSON]], muted: true, hideBelow: "sm" },
+          { header: "[[.Label]]", cell: ([[$.Var]]) => [[$.Var]].[[.NameJSON]], muted: true, hideBelow: "[[$.HideBelow ""]]" },
 [[- end]]
 [[- range .Shown]]
-          { header: "[[.Label]]", cell: ([[$.Var]]) => [[.Cell $.Var]][[.InColumn]] },
+          { header: "[[.Label]]", cell: ([[$.Var]]) => [[.Cell $.Var]][[$.InColumn .]] },
 [[- end]]
           { header: "Added", cell: ([[.Var]]) => <Time value={[[.Var]].createdAt} />, muted: true, hideBelow: "md", width: "sm:w-37" },
         ]}
 [[- with .Secondary]]
-        secondary={([[$.Var]]) => [[.]]}
+        secondary={([[$.Var]]) => [ [[join . ", "]] ]}
 [[- end]]
         rowHref={([[.Var]]) => `/[[.Path]]/${[[.Var]].id}`}
         rowName={([[.Var]]) => [[.Var]].[[.Label.JSON]]}

@@ -108,7 +108,7 @@ AGENTS.md  compose.yaml
 - `platform` never imports `modules`. Import cycles do not compile. depguard covers the rest.
 - One use case is one service method and one transaction. Email and other outside effects are River jobs inserted in the same transaction. Job arguments hold ids only, never codes, secrets or message text, because they end up in database backups.
 - API types are separate from database rows and list their fields explicitly.
-- Limits, sizes and times that are the same on every server live in one file, `internal/settings/settings.go`. What differs per server, and secrets, comes from the environment. A value is in one place only.
+- The environment holds only secrets and what differs per server. Everything else, such as limits, times, the sender of mail and which services the app uses, lives in one file, `internal/settings/settings.go`. A value is in one place only.
 - Plain constructors wired in `cmd/app`. No dependency injection framework.
 - IDs are UUIDs. Money is integer minor units plus currency. Times are `timestamptz` in UTC.
 
@@ -162,7 +162,7 @@ Email code is the only sign-in method.
 - The code works only in the browser that asked for it. **(call)**
 - Send limits per email and per IP, stored in Postgres. The answer is the same whether or not the account exists.
 - Sessions: random token, stored hashed, `__Host-` cookie, HttpOnly, Secure, SameSite=Lax. End after 7 idle days or 30 days in total **(call)**. Can be revoked.
-- Cross-site requests are rejected with Go's `http.CrossOriginProtection`. Other origins are allowed only by listing them exactly in `ALLOWED_ORIGINS`; by default there are none and CORS is off.
+- Cross-site requests are rejected with Go's `http.CrossOriginProtection`. Other origins are allowed only by listing them exactly in `AllowedOrigins` in `settings.go`; by default there are none and CORS is off.
 - Anyone can sign up with a name and an email address, then types the emailed code. Signing up with an address that already has an account sends a normal sign-in code.
 - Every user is simply a user: no roles, admins or invitations, as in the Laravel starters. Projects add permissions when they need them. Until then, anyone who signs up sees what every signed-in user sees, so a project with private data limits this before it goes live.
 
@@ -175,7 +175,7 @@ Email code is the only sign-in method.
 | Users | sign up, sign in and out, edit own profile, delete own account |
 | Mail | SMTP, HTML and text templates, printed to the console in development |
 | Jobs | Postgres only: a job is saved in the same transaction as the data it belongs to, which Redis cannot offer. River inside the app process, retries, scheduled jobs. Every job is safe to run twice, because two versions overlap during a deploy |
-| Cache | one interface, three drivers chosen by `CACHE_URL`: `memory`, `postgres` (default), `redis://`. Only for data that can be recomputed. A broken cache slows the app but never breaks it |
+| Cache | one interface, three drivers chosen by `CacheStore` in `settings.go`: `memory`, `postgres` (default), `redis`. Only for data that can be recomputed. A broken cache slows the app but never breaks it |
 | Files | one interface, local folder and S3-compatible storage, private by default, short-lived links |
 | Audit log | append-only, the database refuses changes, ids and facts only |
 | Example | one small feature through every layer, using ListPage, FormPage, DetailPage and SearchPicker. `null new --bare` leaves it out |
@@ -222,7 +222,7 @@ Email code is the only sign-in method.
 
 ## 12. Hosting
 
-One static Go binary with the web app inside. Configuration comes from environment variables or an `.env` file next to the binary, outside the web folder. Missing or wrong settings stop the start with a clear message. It listens on `127.0.0.1` only.
+One static Go binary with the web app inside. Secrets and what differs per server come from environment variables or an `.env` file next to the binary, outside the web folder. The rest is built in. Missing or wrong settings stop the start with a clear message. It listens on `127.0.0.1` only.
 
 ### cPanel (tested on a real account)
 
@@ -311,8 +311,8 @@ Every app backs up its database to S3-compatible storage.
 - **Encrypted on the server with a public key** (age). The private key stays with the team, never on the server, so neither a hacked server nor leaked storage reveals old backups. Losing the private key means losing the backups, so it is kept in two places.
 - Each app has its own bucket and access key, limited to that bucket and, where the provider allows it, to adding files only.
 - Kept by default: **daily backups for 7 days, weekly backups for 10 weeks**. Sunday's backup is also stored as the weekly one. Backups made before migrations and by hand are kept 10 weeks **(call)**. Daily, weekly and other backups go in separate folders, and the bucket's own expiry rules remove old ones, so the app needs no right to delete. `null setup` sets these rules, and a project can change the numbers.
-- Production does not start without backup settings, unless backups are switched off explicitly.
-- `null status` shows the age of the last good backup. The address in `ALERT_EMAIL` gets an email when it is older than 48 hours.
+- Production does not start without backup settings, unless `UsesBackups` in `settings.go` is false.
+- `null status` shows the age of the last good backup. The address in `AlertEmail` in `settings.go` gets an email when it is older than 48 hours.
 - `null backup verify` restores the newest backup into a throwaway local database and reports table and row counts. A backup nobody has restored does not count as one.
 - `null restore` can use a server copy or one from storage. Decryption happens on the person's computer.
 - `null setup` checks that `pg_dump` exists and is not older than the database server.

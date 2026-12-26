@@ -7,12 +7,15 @@ import (
 
 	"filippo.io/age"
 
+	"example.com/app/internal/platform/backup"
+	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/testkit"
 )
 
-// setBackupEnv gives the app a storage of the test's own.
-func setBackupEnv(t *testing.T, databaseURL string) *testkit.Storage {
+// useBackups gives the app a storage of the test's own.
+func useBackups(t *testing.T, databaseURL string) *testkit.Storage {
 	t.Helper()
+	testkit.NeedsBackups(t)
 	key, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -20,18 +23,16 @@ func setBackupEnv(t *testing.T, databaseURL string) *testkit.Storage {
 	pgDump := testkit.PGDump(t)
 	storage := testkit.NewStorage(t)
 	setEnv(t, "DATABASE_URL", databaseURL)
-	for name, value := range map[string]string{
-		"BACKUP": "", "BACKUP_ENDPOINT": storage.Config.Endpoint, "BACKUP_REGION": storage.Config.Region,
-		"BACKUP_BUCKET": storage.Config.Bucket, "BACKUP_ACCESS_KEY": storage.Config.AccessKey, "BACKUP_SECRET_KEY": storage.Config.SecretKey,
-		"BACKUP_PUBLIC_KEY": key.Recipient().String(), "BACKUP_PG_DUMP": pgDump, "ALERT_EMAIL": "ana@example.com",
-	} {
-		t.Setenv(name, value)
-	}
+	changeConfig(t, func(cfg *config.Config) {
+		cfg.Backup = &backup.Config{
+			Storage: storage.Config, Host: "127.0.0.1", PublicKey: key.Recipient().String(), PGDump: pgDump, AlertEmail: "ana@example.com",
+		}
+	})
 	return storage
 }
 
 func TestRunBackup(t *testing.T) {
-	storage := setBackupEnv(t, migratedDatabase(t))
+	storage := useBackups(t, migratedDatabase(t))
 	command := func(want int, args ...string) (stdout, stderr string) {
 		t.Helper()
 		var out, problems testkit.Buffer
@@ -61,20 +62,20 @@ func TestRunBackup(t *testing.T) {
 	if _, stderr := command(1, "backup"); !strings.Contains(stderr, "InvalidAccessKeyId") || strings.Contains(stderr, storage.Config.SecretKey) {
 		t.Errorf("a refused backup says %q", stderr)
 	}
-	t.Setenv("BACKUP", "off")
+	changeConfig(t, func(cfg *config.Config) { cfg.Backup = nil })
 	if _, stderr := command(1, "backup"); !strings.Contains(stderr, "backups are off") {
 		t.Errorf("without backups it says %q", stderr)
 	}
 }
 
 func TestRunServeMakesABackup(t *testing.T) {
-	storage := setBackupEnv(t, migratedDatabase(t))
+	storage := useBackups(t, migratedDatabase(t))
 	app := startServe(t)
 	waitFor(t, "the first backup", func() bool { return len(storage.Files()) == 1 })
 	app.stop()
 
 	// One that cannot work is said at every start, and does not keep the app from it.
-	t.Setenv("BACKUP_PG_DUMP", "/nowhere/pg_dump")
+	changeConfig(t, func(cfg *config.Config) { cfg.Backup.PGDump = "/nowhere/pg_dump" })
 	app = startServe(t)
 	waitFor(t, "the reason why backups will fail", func() bool { return strings.Contains(app.stdout.String(), `"msg":"backups will fail"`) })
 	app.stop()

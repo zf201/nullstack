@@ -33,7 +33,7 @@ func TestAbout(t *testing.T) {
 	h := newHealthy(t)
 	program(t, h.bin, "go", aboutGo)
 	write(t, h.root, ".nullstack-version", "v1.2.3\n")
-	h.setting(t, "MAIL_FROM", "s3cret@example.com")
+	h.setting(t, "REDIS_URL", "redis://:s3cret@127.0.0.1:1")
 	facts, _ := aboutJSON(t, h)
 	database := facts["database"].(map[string]any)
 	versions := facts["versions"].(map[string]any)
@@ -49,7 +49,7 @@ func TestAbout(t *testing.T) {
 	const want = `{"database":{"pendingMigrations":[],"problem":null},"environment":"development",` +
 		`"libraries":{"go":{"example.com/lib":"1.2.3"},"web":{"preact":"11.3.0"}},` +
 		`"module":"example.com/shop","modules":["orders"],"name":"Bits \u0026 Bobs","nullstack":"v1.2.3","operations":2,` +
-		`"settings":{"APP_KEY":true,"BASE_URL":true,"DATABASE_URL":true,"ENV":true,"MAIL_FROM":true,"PORT":true,"SMTP_URL":false,"WEB_PORT":true},` +
+		`"settings":{"APP_KEY":true,"BASE_URL":true,"DATABASE_URL":true,"ENV":true,"PORT":true,"REDIS_URL":true,"SMTP_URL":false,"WEB_PORT":true},` +
 		`"versions":{"go":"1.27.5","node":"24.16.0"}}`
 	if string(got) != want {
 		t.Errorf("facts = %s\nwant    %s", got, want)

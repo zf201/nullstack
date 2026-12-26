@@ -12,9 +12,11 @@ import { CustomerForm } from "./CustomerForm";
 import { StatusBadge } from "./StatusBadge";
 import { useDeleteCustomer } from "./useDeleteCustomer";
 
+/** The page of one customer. DetailPage takes care of loading, errors and a customer that is gone. */
 export function CustomerDetails({ id }: { id: string }) {
   const { route } = useLocation();
   const query = useQuery(getCustomerOptions({ path: { id } }));
+  // As it was at the click on Edit: what is loaded later must not change the open form.
   const [edited, setEdited] = useState<Customer>();
   const { remove, isDeleting } = useDeleteCustomer();
 

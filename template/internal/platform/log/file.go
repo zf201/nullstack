@@ -65,6 +65,9 @@ func OpenFile(path string, maxSize int64, maxFiles int) (io.WriteCloser, error) 
 	return f, nil
 }
 
+// file is what OpenFile returns. Several processes may write to the same path, such as
+// an old and a new app during a deploy, so it cannot trust that its open file is still
+// the one there.
 type file struct {
 	path     string
 	maxSize  int64

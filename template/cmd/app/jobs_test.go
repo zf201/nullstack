@@ -28,6 +28,7 @@ func TestRunServeWithoutJobs(t *testing.T) {
 	pool := testkit.Database(t)
 	id := saveJob(t, pool)
 	setEnv(t, "DATABASE_URL", pool.Config().ConnString())
+	useCache(t, "postgres", "") // platformJob is of this one
 
 	startServe(t, "--no-jobs").stop()
 	wantUntouchedJob(t, pool.Config().ConnString())
@@ -42,6 +43,7 @@ func TestRunJob(t *testing.T) {
 	saveJob(t, pool)
 	testkit.Exec(t, pool, "INSERT INTO cache_entries (key, value, expires_at) VALUES ('old', '', now() - interval '1 day')")
 	setEnv(t, "DATABASE_URL", pool.Config().ConnString())
+	useCache(t, "postgres", "") // platformJob is of this one
 
 	var stdout, stderr testkit.Buffer
 	if code := run(t.Context(), []string{"job", "run", platformJob}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "ENV=development") {

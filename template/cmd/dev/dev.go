@@ -32,6 +32,9 @@ const (
 		settings.DatabaseCloseTimeout + time.Second
 )
 
+// dev checks all it can before it starts anything. Then it looks at the files again and
+// again, which needs no library to be told of changes, and rebuilds the API. Vite does
+// the same for the web app by itself.
 func dev(ctx context.Context, t *tool, args []string) error {
 	getenv, err := environment(t.out)
 	if err != nil {
@@ -108,7 +111,10 @@ func dev(ctx context.Context, t *tool, args []string) error {
 		}
 		finished(out, "Web", "ready", begin).write(out)
 		mail := "is printed here, also the codes to sign in"
-		if cfg.SMTPURL != "" {
+		switch {
+		case !settings.UsesSMTP && cfg.MailKey != "":
+			mail = "goes to the mail service of MAIL_API_KEY"
+		case settings.UsesSMTP && cfg.SMTPURL != "":
 			mail = "goes to the server of SMTP_URL"
 		}
 		fmt.Fprintf(out, "\n%s %s\n", paint(out, green, "➜ Open"), paint(out, bold+cyan, fmt.Sprintf("  http://127.0.0.1:%d", web)))
@@ -227,6 +233,7 @@ func alreadyRuns(ctx context.Context, ports ...int) error {
 	return fmt.Errorf("%s: %s\nTo stop %s: %s", who, strings.Join(names, ", and "), them, runs.stop())
 }
 
+// portFree is tryPort with an error that says what to do.
 func portFree(setting string, port int) error {
 	err := tryPort(port)
 	if errors.Is(err, syscall.EADDRINUSE) {
@@ -235,6 +242,7 @@ func portFree(setting string, port int) error {
 	return err
 }
 
+// tryPort listens for a moment, which is the only sure way to know.
 func tryPort(port int) error {
 	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
@@ -362,6 +370,8 @@ func (a *apiServer) say(m mark, text string) {
 	fmt.Fprintln(a.out, text)
 }
 
+// sayApplied counts the migrations at the start, when a new database gets all of them.
+// Later it names them, because somebody has just written one.
 func (a *apiServer) sayApplied(names string, since time.Time) {
 	names = strings.TrimSpace(names)
 	if a.builds > 1 {
@@ -410,12 +420,15 @@ func (a *apiServer) ended() <-chan struct{} {
 	return a.process.done
 }
 
+// reportEnd is for an app that ended by itself, such as after an error at its start. To
+// start the same build again would most likely end the same way.
 func (a *apiServer) reportEnd() {
 	a.flush()
 	a.say(problem, fmt.Sprintf("the app stopped (%v), and starts again at the next change", a.process.err))
 	a.stop(nil)
 }
 
+// sameContent reports whether two builds are the same, which they are if the code is.
 func sameContent(a, b string) bool {
 	first, err := os.ReadFile(a)
 	if err != nil {

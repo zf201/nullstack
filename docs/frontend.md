@@ -53,6 +53,12 @@ Then connect it:
 2. Add a line to `web/src/App.tsx`: `<Route path="/orders" component={OrdersPage} />`.
 3. Add a line to `web/src/nav.ts`: `{ href: "/orders", label: "Orders", icon: "package" }`.
 
+A phone has room for one column. Hide the others there with `hideBelow: "sm"`, and put what people choose a row by, such as its status and its day, into the line below the first column:
+
+```tsx
+secondary={(order) => [<StatusBadge status={order.status} />, order.dueOn && <Time value={order.dueOn} />]}
+```
+
 `CustomerList.tsx` also shows a filter, links to the detail page, and actions for each row.
 
 ## Make a form
@@ -127,6 +133,8 @@ const pay = useMutation({
 ```
 
 `setQueryData` changes the page, and `saveRow` the row in every list. If the action changes something else that is on the screen, such as a total, load it again with `queryClient.invalidateQueries`.
+
+For a button that changes one field of a record, [Change one field](api-and-types.md#change-one-field) shows all layers, from the SQL to the button.
 
 ## Show two features on one page
 

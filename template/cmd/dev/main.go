@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+// command is one of the commands of null in this project. A new one is an entry in
+// commands, and a function run in a file of its own.
 type command struct {
 	group   string
 	name    string
@@ -170,6 +172,7 @@ type tool struct {
 // errReported ends a command that has already said what went wrong.
 var errReported = errors.New("failed")
 
+// main works in the root of the project, from whichever of its folders it was called.
 func main() {
 	ctx, stop := untilStopped()
 	defer stop()

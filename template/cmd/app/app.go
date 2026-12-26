@@ -63,6 +63,7 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache 
 	if err != nil {
 		return nil, nil, err
 	}
+	jobs.RegisterJobs(jobClient)
 	cache.RegisterJobs(jobClient, appCache)
 	if cfg.Backup != nil {
 		backup.RegisterJobs(jobClient, backup.New(*cfg.Backup, cfg.DatabaseURL, version), sender, l)
@@ -187,10 +188,10 @@ func open(ctx context.Context, cfg config.Config, stdout io.Writer, l *slog.Logg
 	if err != nil {
 		return nil, err
 	}
-	store, closeStore, err := cache.New(cfg.CacheURL, pool)
+	store, closeStore, err := cache.New(cfg.CacheStore, cfg.RedisURL, pool)
 	if err != nil {
 		closePool(pool, l, settings.DatabaseCloseTimeout)
-		return nil, fmt.Errorf("CACHE_URL %w", err)
+		return nil, fmt.Errorf("REDIS_URL %w", err)
 	}
 	closeAll := func() {
 		closeStore.Close()
@@ -231,18 +232,6 @@ func openLogFile(path string) (io.WriteCloser, error) {
 	return file, nil
 }
 
-// newSender prints mail when there is no mail server, which production requires.
-func newSender(cfg config.Config, stdout io.Writer) (mail.Sender, error) {
-	if cfg.SMTPURL == "" {
-		return mail.NewConsole(stdout), nil
-	}
-	sender, err := mail.NewSMTP(cfg.SMTPURL, cfg.MailFrom)
-	if err != nil {
-		return nil, fmt.Errorf("SMTP_URL %w", err)
-	}
-	return sender, nil
-}
-
 // closePool waits only a moment for connections in use: a request or job that was
 // cut off may never give its connection back.
 func closePool(pool *pgxpool.Pool, l *slog.Logger, limit time.Duration) {
@@ -272,6 +261,8 @@ func migrate(ctx context.Context, stdout, stderr io.Writer) error {
 	return err
 }
 
+// migrationStatus prints the names of the pending migrations, one on each line, and
+// nothing if there are none, for scripts that deploy.
 func migrationStatus(ctx context.Context, stdout io.Writer) error {
 	cfg, err := loadConfig()
 	if err != nil {
@@ -320,8 +311,9 @@ func printLines(w io.Writer, lines []string) {
 	}
 }
 
-// loadConfig reads the settings from the environment and the .env file.
-func loadConfig() (config.Config, error) {
+// loadConfig reads the settings from the environment and the .env file. It is a variable
+// so that a test can try what settings.go has not chosen.
+var loadConfig = func() (config.Config, error) {
 	getenv, err := config.Environment(".env")
 	if err != nil {
 		return config.Config{}, err
