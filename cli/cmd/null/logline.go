@@ -34,12 +34,28 @@ func visible(text string) string {
 	return out.String()
 }
 
-var manySpaces = regexp.MustCompile(` {4,}`)
+var someSpaces = regexp.MustCompile(`[ \t]{2,}`)
 
-// shortSpaces counts long gaps instead of showing them. Where a terminal wraps, what comes
-// after a gap could look like an entry of its own.
+// shortSpaces counts long gaps instead of showing them, also of tabs. Where a terminal wraps,
+// what comes after a gap could look like an entry of its own.
 func shortSpaces(text string) string {
-	return manySpaces.ReplaceAllStringFunc(text, func(gap string) string { return fmt.Sprintf("<%d spaces>", len(gap)) })
+	return someSpaces.ReplaceAllStringFunc(text, func(gap string) string {
+		if len(gap) < 4 && !strings.Contains(gap, "\t") {
+			return gap
+		}
+		return fmt.Sprintf("<%d spaces>", len(gap))
+	})
+}
+
+// furtherLine is one of several lines of a value. It keeps its indent, as in a stack, if that
+// is not so long that it could wrap.
+func furtherLine(line string) string {
+	text := strings.TrimLeft(line, " \t")
+	indent := line[:len(line)-len(text)]
+	if len(indent)+7*strings.Count(indent, "\t") > 32 { // a tab is up to 8 wide
+		return oneLine(line)
+	}
+	return indent + oneLine(text)
 }
 
 func oneLine(text string) string { return shortSpaces(visible(text)) }
@@ -130,7 +146,7 @@ func (e logEntry) write(w io.Writer) string {
 			// The mark tells them from the next entry: a visitor may have typed one.
 			after += "\n" + paint(w, faint, "│ "+name+":")
 			for line := range strings.SplitSeq(strings.TrimSpace(value), "\n") {
-				after += "\n" + paint(w, faint, "│ ") + visible(line)
+				after += "\n" + paint(w, faint, "│ ") + furtherLine(line)
 			}
 			continue
 		case !simpleValue.MatchString(value) || visible(value) != value:
