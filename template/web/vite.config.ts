@@ -26,6 +26,9 @@ export default defineConfig(({ mode }) => {
       assetsInlineLimit: 0, // the Content-Security-Policy refuses data: addresses
     },
     test: {
+      // The slowest test takes about a second. On a busy computer it can be many times that,
+      // and a test that fails only then helps nobody.
+      testTimeout: 20_000,
       environment: "jsdom",
       setupFiles: "src/test/setup.ts",
     },
