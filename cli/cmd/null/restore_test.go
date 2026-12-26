@@ -173,6 +173,18 @@ func TestRestore(t *testing.T) {
 		t.Errorf("status = %d\n%s", code, stdout)
 	}
 
+	t.Log("setup of an app that is live does not ask for a deploy, and compares the versions of Postgres")
+	write(t, s.root, "compose.yaml", "services:\n  postgres:\n    image: postgres:13-alpine\n")
+	again := s.terminal("setup")
+	again.Answer("Is this right?", "yes")
+	again.Answer("Do all of this?", "yes")
+	for _, name := range []string{"SMTP_URL", "BACKUP_ENDPOINT", "BACKUP_REGION", "BACKUP_BUCKET", "BACKUP_ACCESS_KEY", "BACKUP_SECRET_KEY"} {
+		again.Answer(name+":", "") // later
+	}
+	if code := again.End(); code != 0 || !strings.Contains(again.Output(), live+" is live") || strings.Contains(again.Output(), "null deploy") || !strings.Contains(again.Output(), "image: postgres:17-alpine") {
+		t.Errorf("setup: exit code %d\n%s", code, again.Output())
+	}
+
 	t.Log("from the server, with the jobs")
 	got = answer("third", dump, "--keep-jobs")
 	if code := got.End(); code != 0 || !strings.Contains(got.Output(), "may go out a second time") {

@@ -629,17 +629,31 @@ func (c *serverCommand) finish(s *setup.Setup) error {
 	if err != nil {
 		return err
 	}
-	if len(todo) == 0 {
-		fmt.Fprintf(c.out, "\n%s\n\n  %s\n", paint(c.out, bold, "The server is ready."), paint(c.out, cyan, "null deploy"))
-		c.afterDeploy(s)
-		return nil
+	title, next := "The server is ready.", "\n  "+paint(c.out, cyan, "null deploy")+"\n"
+	if len(todo) > 0 {
+		title, next = "The server is prepared. This is still missing:", "\nThen: "+paint(c.out, cyan, "null deploy")+"\n"
 	}
-	fmt.Fprintf(c.out, "\n%s\n\n", paint(c.out, bold, "The server is prepared. This is still missing:"))
+	if s.Live() != "" { // an app that is online already needs no deploy for this
+		title, next = "Everything is in place, and "+s.Live()+" is live.", ""
+		if len(todo) > 0 {
+			title = s.Live() + " is live. This is still missing:"
+		}
+	}
+	fmt.Fprintf(c.out, "\n%s\n", paint(c.out, bold, title))
+	if len(todo) > 0 {
+		fmt.Fprintln(c.out)
+	}
 	for _, note := range todo {
 		c.note(note)
 	}
-	fmt.Fprintf(c.out, "\nThen: %s\n", paint(c.out, cyan, "null deploy"))
+	fmt.Fprint(c.out, next)
 	c.afterDeploy(s)
+	if advice := s.Advice(); len(advice) > 0 {
+		fmt.Fprintln(c.out)
+		for _, note := range advice {
+			c.note(note)
+		}
+	}
 	return nil
 }
 

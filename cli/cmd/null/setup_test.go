@@ -119,7 +119,7 @@ func (h *hosted) finishSetup(s *ptytest.Session) {
 	s.Answer("Do all of this? Type yes:", "yes")
 	s.Answer("Enter passphrase", passphrase)
 	s.Answer("Enter same passphrase", passphrase)
-	s.Answer("DATABASE_URL:", "postgres://app:s%C4%8D'\"$x`y`@127.0.0.1:5432/app")
+	s.Answer("DATABASE_URL:", "postgres://app:s%C4%8D'$x!(y);&@127.0.0.1:5432/app")
 	s.Answer("SMTP_URL:", "")
 	for _, name := range []string{"ENDPOINT", "REGION", "BUCKET", "ACCESS_KEY", "SECRET_KEY"} {
 		s.Answer("BACKUP_"+name+":", "")
@@ -390,7 +390,7 @@ func TestEnv(t *testing.T) {
 		}
 	}
 
-	const secret = `smtp://ana:"hunter2" $x\y%40@mail.example.com:587`
+	const secret = `smtp://ana:'hunter2'$x;y%5C%40@mail.example.com:587`
 	s = h.terminal("env", "set", "SMTP_URL")
 	s.Answer("SMTP_URL:", secret)
 	s.Expect("saved on the server")

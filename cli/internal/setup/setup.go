@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -81,6 +82,7 @@ type Setup struct {
 	broken  string // what the web server answers if it cannot work with .htaccess
 	refuses bool   // the app that runs has another PROXY_SECRET than the web server
 	todo    []Note
+	server  int // the version of Postgres there, or 0 if it is not known
 }
 
 // keyTest is what was found out about the keys of null.
@@ -659,8 +661,20 @@ var hints = map[string]string{
 	"BACKUP_SECRET_KEY": "the secret of that key",
 }
 
-// Hint says what the value of a setting looks like, or "".
-func Hint(name string) string { return hints[name] }
+// Hint says what the value of a setting looks like, or "". For an address with a password it
+// also says what people do not expect.
+func Hint(name string) string {
+	if addresses[name] != nil {
+		return hints[name] + "\n" + encode
+	}
+	return hints[name]
+}
+
+// form is the example in a hint.
+func form(name string) string {
+	_, example, _ := strings.Cut(hints[name], ": ")
+	return example
+}
 
 var forms = map[string][]string{
 	"DATABASE_URL":    {"postgres://", "postgresql://"},
@@ -668,21 +682,6 @@ var forms = map[string][]string{
 	"REDIS_URL":       {"redis://", "rediss://"},
 	"BACKUP_ENDPOINT": {"https://", "http://"},
 	"BASE_URL":        {"https://"},
-}
-
-// CheckValue finds what is certainly wrong with a value. The app checks more, and says so in
-// a deploy. The error does not have the value.
-func CheckValue(name, value string) error {
-	if _, err := EnvLine(name, value); err != nil {
-		return err
-	}
-	if starts := forms[name]; len(starts) > 0 && !slices.ContainsFunc(starts, func(start string) bool { return strings.HasPrefix(value, start) }) {
-		return fmt.Errorf("%s must start with %s", name, strings.Join(starts, " or "))
-	}
-	if name == "ENV" && value != "production" {
-		return errors.New("on a server ENV must be production")
-	}
-	return nil
 }
 
 // Todo says what is left before the first deploy. It asks the server about the database, if
@@ -697,7 +696,7 @@ func (s *Setup) Todo(ctx context.Context) ([]Note, error) {
 	if names := s.Missing(); len(names) > 0 {
 		text := "not yet set on the server:"
 		for _, name := range names {
-			text += "\n" + fmt.Sprintf("%-17s  %s", name, Hint(name))
+			text += "\n" + fmt.Sprintf("%-17s  %s", name, hints[name])
 		}
 		fix := "null env set " + names[0]
 		if len(names) > 1 {
@@ -715,13 +714,35 @@ func (s *Setup) Todo(ctx context.Context) ([]Note, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.server = 0
+	if version, _, ok := strings.Cut(f.one("database"), " "); ok {
+		s.server = number(version) / 10000
+	}
 	return append(todo, databaseNotes(f.one("database"), cmp.Or(f.one("pg_dump"), s.seen.one("pg_dump")))...), nil
+}
+
+var composeImage = regexp.MustCompile(`(?m)^\s*image:\s*["']?postgres:(\d+)`)
+
+// Advice compares what is on the server with this computer. Nothing of it keeps anybody from
+// a deploy. Call it after Todo.
+func (s *Setup) Advice() (notes []Note) {
+	content, err := os.ReadFile(filepath.Join(s.Root, "compose.yaml"))
+	found := composeImage.FindSubmatch(content)
+	if err != nil || found == nil || s.server == 0 || number(string(found[1])) == s.server {
+		return nil
+	}
+	fix := fmt.Sprintf("in compose.yaml, image: postgres:%d-alpine", s.server)
+	if s.server >= 18 {
+		fix += ", and the volume at /var/lib/postgresql"
+	}
+	return []Note{{Warning, "Database", fmt.Sprintf("the server has Postgres %d, and this project develops and tests with %s. The same is better:\nthen null check finds what does not work there, and null backup verify can read the backups", s.server, found[1]),
+		fix + ". Then null db up says what else to do"}}
 }
 
 // databaseErrors are the known reasons why nobody can log in. What psql itself says could
 // have parts of DATABASE_URL.
 var databaseErrors = map[string]string{
-	"password":  "it does not accept the password in DATABASE_URL. Letters such as @ / # % must be written as %40 %2F %23 %25 there",
+	"password":  "it does not accept the password in DATABASE_URL. If it is the right one, " + encode,
 	"user":      "it does not know the user in DATABASE_URL",
 	"name":      "there is no database with the name in DATABASE_URL",
 	"host":      "the server in DATABASE_URL has no address: is its name right?",
