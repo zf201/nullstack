@@ -23,6 +23,10 @@ import (
 // Set with -ldflags "-X main.version=... -X main.broken=...".
 var version, broken = "dev", ""
 
+// migrations has the names of those of this version, with spaces between them. Without it
+// each version has one, with its own name. The tests of null deploy change this line.
+var migrations = ""
+
 const database = "database.txt" // its lines are the applied migrations
 
 func main() {
@@ -45,6 +49,10 @@ func main() {
 			fmt.Println("begin")
 			time.Sleep(3 * time.Second)
 			fmt.Println("end")
+		}
+		if migrations != "" {
+			migrateOneByOne()
+			return
 		}
 		if err := os.WriteFile(database, []byte(version+"\n"), 0o600); err != nil {
 			fail(err.Error())
@@ -105,7 +113,26 @@ func settings() (port, secret string) {
 	return values["PORT"], values["PROXY_SECRET"]
 }
 
+func migrateOneByOne() {
+	for i, name := range pending() {
+		if broken == "second-migration" && i == 1 {
+			fail(name + " failed, nothing of it was applied")
+		}
+		file, err := os.OpenFile(database, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			fail(err.Error())
+		}
+		fmt.Fprintln(file, name)
+		file.Close()
+		fmt.Println("applied: " + name)
+	}
+}
+
 func pending() []string {
+	if migrations != "" {
+		content, _ := os.ReadFile(database)
+		return slices.DeleteFunc(strings.Fields(migrations), func(name string) bool { return strings.Contains(string(content), name) })
+	}
 	if content, _ := os.ReadFile(database); strings.Contains(string(content), version) {
 		return []string{}
 	}
