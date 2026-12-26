@@ -113,13 +113,15 @@ A migration can destroy data. So [`null deploy`](deploy.md#deploy) makes a backu
 
 ```sh
 cd ~/apps/shop
-./app backup --keep backups
+./app backup --deploy backups
 ./app migrate
 ```
 
-The first command saves the database as a file in the folder `~/apps/shop/backups`, such as `20270131T030000Z-v1.4.0.dump`, and leaves the newest 7 there (`BackupsKept` in `settings.go`). If you try the same version again, only its first backup, from before the first try, and its last one stay, so that many tries do not push out the older ones. Then the command encrypts that file and uploads it into `other/`. If `UsesBackups` is `false`, there is only the file. If the upload fails, the command fails and says so, but the file stays.
+The first command saves the database as a file in the folder `~/apps/shop/backups`, such as `20270131T030000Z-v1.4.0.dump`, and leaves the newest 7 of deploys there (`BackupsKept` in `settings.go`). It names what it deletes. If you try the same version again, only its first backup, from before the first try, and its last one stay, so that many tries do not push out the older ones. Then the command encrypts that file and uploads it into `other/`. If `UsesBackups` is `false`, there is only the file. If the upload fails, the command fails and says so, but the file stays.
 
-**These files are not encrypted**, so that you can go back quickly, without the private key. Only the user of the app can read them. If you made the folder yourself, others may still see their names: `chmod 700 backups`. If the disk is full, the command deletes one or more old files and tries again. If that is not enough, it says so: then delete some yourself. If it fails for another reason, no old backup is deleted. Keep the folder outside of what the web server shows. They have the data of people who may have deleted their account since: delete the folder when you no longer need it.
+**A copy for yourself** you make with `./app backup --keep backups`. It has `by-hand` in its name, and nothing deletes it but you. It does the same otherwise.
+
+**These files are not encrypted**, so that you can go back quickly, without the private key. Only the user of the app can read them. If you made the folder yourself, others may still see their names: `chmod 700 backups`. If the disk is full, a deploy deletes one or more of its old files and tries again. If that is not enough, or for a copy of your own, it says so: then delete some yourself. If it fails for another reason, no old backup is deleted. Keep the folder outside of what the web server shows. They have the data of people who may have deleted their account since: delete the folder when you no longer need it.
 
 To give the app the data of one: `null restore backups/<file>`, as on [the worst day](#the-worst-day).
 
@@ -131,7 +133,7 @@ Do this once a month, and after each large change of the database:
 null backup verify
 ```
 
-It restores the newest backup into a database of its own on your computer, shows each table with its number of rows, and deletes it again. It fails if the backup is too old, damaged, or not from this app, and warns if it is less than half as large as the one before it. Whether 12 invoices are the right number, only you can tell.
+It restores the newest backup into a database of its own on your computer, shows each table with its number of rows, and deletes it again. It fails if the backup is too old, damaged, or not from this app, and warns if it is less than half as large as the one before it. Whether 12 invoices are the right number, only you can tell. The first backups of a new app are empty: they have all tables, but no rows yet.
 
 To look inside, restore it into a new database:
 
@@ -158,13 +160,15 @@ The Postgres on your computer must be able to read the backup. If it cannot, `nu
 
 ## The worst day
 
-The database is gone, or its data is wrong. **Take your time: nothing before step 8 deletes data that the app uses**, and `null` says after each step how things are. `shop` stands for the name of your app.
+The database is gone, or its data is wrong. **Take your time: nothing before step 9 deletes data that the app uses**, and `null` says after each step how things are. `shop` stands for the name of your app.
 
 1. **Stop the app,** so that it changes nothing more. Visitors see that it is closed for now.
 
    ```sh
    null stop
    ```
+
+   If it says that the scripts on the server are not those of this `null`, run `null setup` first. That is safe while the app runs: it shows what it would change, asks, and changes neither the data nor whether the app is stopped. `null restore` needs it too.
 
    If only the code is wrong and the data is fine, you do not need the rest: `null rollback`.
 
@@ -176,17 +180,21 @@ The database is gone, or its data is wrong. **Take your time: nothing before ste
    cd ~/apps/shop && ./app backup --keep backups
    ```
 
-4. **Choose a backup.** This lists those in the storage, and those that deploys have left on the server:
+   Not if `null status` says that the database is empty: the copy would be empty too, and then be the newest backup, which `null backup verify` takes.
+
+4. **Choose a backup.** This lists those in the storage, and those on the server, from deploys and from people:
 
    ```sh
    null restore
    ```
 
-   If data was deleted yesterday, take the one before. What people have entered after a backup is not in it. If you are not sure, look into it on your computer: `null backup verify <name>`.
+   If data was deleted yesterday, take the one before. What people have entered after a backup is not in it. If you are not sure, look into it: `null restore backups/<file>` shows the tables and rows of one on the server before it asks for anything, and `null backup verify <name>` those of one in the storage.
+
+   **If only one table is gone,** or a few, do not go on here: [bring back only that one](#only-one-table-is-gone), and all that is newer in the others stays.
 
 5. **Make a new, empty database** in the control panel of the host, and a user with all rights for it. Only one database? [See below](#if-the-host-gives-you-only-one-database).
 
-6. **Restore.** It asks for the address of the new database, such as `postgres://user:password@127.0.0.1:5432/shop_new`, and for the name of the app.
+6. **Restore.** It asks for the address of the new database, such as `postgres://user:password@127.0.0.1:5432/shop_new`, with the host that stands in the mail or the control panel of the hosting company, and for the name of the app.
 
    ```sh
    null restore daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age
@@ -196,15 +204,101 @@ The database is gone, or its data is wrong. **Take your time: nothing before ste
 
 7. **Look at the app** as one of your users would. Then make a backup of how it is now: `cd ~/apps/shop && ./app backup` on the server.
 
-8. **Later,** tell people what is missing. When you are sure, delete the old database, and the file with its address that `null restore` has named.
+8. **Find out what is missing, and tell people.** The name of the backup has its time, in UTC: `20270131T030000Z` is 31 January, 3:00 UTC. No list shows everything that came after it, but these help:
+
+   - **The log.** `null logs 5000` shows each `POST`, `PATCH` and `DELETE` with its time and its route, so you see how many customers were added or changed, but not which. In a terminal it shows your own time; the lines themselves, as in a pipe, have the time of the server, which is mostly UTC. Old errors stay in the log, also after the repair, so compare their time before you worry.
+   - **The mails of the app,** such as "New customer", have names and addresses.
+   - **The old database,** if it still answers. On the server, with the time of the backup:
+
+     ```sh
+     psql -h 127.0.0.1 -p 5432 -U shop -d shop -c "SELECT * FROM customers WHERE created_at > '2027-01-31 03:00+00'"
+     ```
+
+9. **Later,** when you are sure, delete the old database, and the file with its address that `null restore` has named.
 
 Jobs that were waiting in the backup are deleted, because most of them were done long ago; to keep them, add `--keep-jobs`. The app does not know what it did after the backup, so a daily job can run a second time, and send its mails again.
 
 **If the whole server is gone,** take a new account, and do [the first deploy](deploy.md#the-first-deploy-in-order) there. Then `null restore`, with a second database that is empty.
 
+### Only one table is gone
+
+`null status` names the tables that are missing. If the others are fine, bring back only what is missing: what people have entered in the others since the backup stays. Do steps 1, 3 and 4 above first. Here, `customers` is the table, and `shop` the database and its user. All commands are for the server, unless it says otherwise. They try everything first and take it back, so nothing changes before step 5.
+
+1. **Take the table out of the backup.** One from before the loss, of course. If it is in the storage, first get it [onto your computer](#by-hand), and then to the server: `scp -P 22 shop.dump you@server.example.com:apps/shop/backups/`. That copy is not encrypted, so delete it afterwards.
+
+   ```sh
+   cd ~/apps/shop && umask 077
+   copy=backups/20270131T140731Z-20270131-140509-3f2a91c4b5d6.dump
+   pg_restore -l $copy | grep -E ' customers( |_)' > customers.list
+   pg_restore -L customers.list --no-owner -f customers.sql $copy
+   cat customers.list
+   ```
+
+   The list has the table, its rows (`TABLE DATA`), indexes, constraints, sequences and rights (`ACL`). Delete lines from the file `customers.list` that belong to another table, such as `customers_archive`, and run the second `pg_restore` again.
+
+2. **Look for what has another name.** This shows the indexes of the table, and the foreign keys of other tables that lead to it. Those are gone as well:
+
+   ```sh
+   pg_restore --section=post-data -f - $copy | grep -E ' (ON|REFERENCES) public\.customers[ (]'
+   ```
+
+   If a name there is not in `customers.list`, such as `orders_customer_fk`, take it into the first step, and run both `pg_restore` again: `grep -E ' customers( |_)| orders_customer_fk '`. Do the same with the name of a view that reads the table.
+
+3. **Add what newer migrations did to the table.** The database remembers that they were applied, so `migrate` does not run them again, and the table would lack their columns. This shows the migrations that the backup has, with their number in the second column:
+
+   ```sh
+   pg_restore --data-only -t goose_db_version -f - $copy | grep '^[0-9]'
+   touch later.sql
+   ```
+
+   If `db/migrations` has files with a higher number that change `customers`, take the part "Up" of each, the oldest first. On your computer:
+
+   ```sh
+   sed -n '/+goose Up/,/+goose Down/p' db/migrations/00007_customer_phone.sql >> later.sql
+   ```
+
+   In `later.sql`, delete what is about other tables, because they have it already, and the word `CONCURRENTLY`. Then `scp -P 22 later.sql you@server.example.com:apps/shop/`.
+
+4. **Rehearse it.** This does everything and takes it back at the end:
+
+   ```sh
+   { echo 'BEGIN;'; sed '1,60{/^SET transaction_timeout/d}' customers.sql; echo 'SET search_path = public;'
+     cat later.sql; echo; echo 'SELECT count(*) FROM customers;'; } > repair.sql
+   { cat repair.sql; echo 'ROLLBACK;'; } | psql -h 127.0.0.1 -p 5432 -U shop -d shop -X -q -v ON_ERROR_STOP=1
+   ```
+
+   It has to end with the number of rows, and without `ERROR`.
+
+   **If it says `violates foreign key constraint`,** another table has rows that belong to customers who are newer than the backup. Then let Postgres check that constraint only for what comes from now on, and rehearse again:
+
+   ```sh
+   sed -i '/ADD CONSTRAINT orders_customer_fk /s/;$/ NOT VALID;/' customers.sql
+   ```
+
+   Those rows stay, and show you later whom to enter again.
+
+   **If it says `already exists`,** the table is still there. This way is only for one that is gone completely.
+
+5. **Do it.** The same, with another last word:
+
+   ```sh
+   { cat repair.sql; echo 'COMMIT;'; } | psql -h 127.0.0.1 -p 5432 -U shop -d shop -X -q -v ON_ERROR_STOP=1
+   ./app migrate --status
+   ```
+
+   The second command must not name a missing migration.
+
+6. **Start the app** with `null restart`, look at `null status` and at the app, and go on with step 7 above. Then delete the files, which hold the data of real people:
+
+   ```sh
+   rm customers.list customers.sql later.sql repair.sql
+   ```
+
+If the tables of the app are not in the schema `public`, write yours in place of `public`.
+
 ### If the host gives you only one database
 
-Then it has to be empty before the backup can go into it. **This deletes everything in it, for good,** so do steps 1 to 4 first, and look whether the copy of step 3 is there: `ls -l ~/apps/shop/backups`. When you give `null restore` the address of a database that is not empty, it shows this command for yours. Run all of it on the server. It asks for the password, and deletes what this user has in the database: schemas, tables, views, sequences, functions and types, with all that depends on them. Extensions stay, and so do rare things such as collations and large objects of your own:
+If only a table or a few are gone, [bring back only those](#only-one-table-is-gone): that deletes nothing. For the whole backup, the database has to be empty first. **This deletes everything in it, for good,** also accounts and entries that are newer than the backup. So do steps 1 to 4 first, and look whether the copy of step 3 is there: `ls -l ~/apps/shop/backups`. When you give `null restore` the address of a database that is not empty, it shows this command for yours. Run all of it on the server. It asks for the password, and deletes what this user has in the database: schemas, tables, views, sequences, functions and types, with all that depends on them. Extensions stay, and so do rare things such as collations and large objects of your own:
 
 ```sh
 psql -h 127.0.0.1 -p 5432 -U shop -d shop -c 'DO $$ DECLARE command text; BEGIN
@@ -234,7 +328,7 @@ You need this only if `null restore` cannot work, such as on a server without `p
    null backup fetch daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age --output shop.dump
    ```
 
-   Or one that a deploy has left on the server, with the port and the user of your ssh:
+   Or one from the server, with the port and the user of your ssh:
 
    ```sh
    scp -P 22 you@server.example.com:apps/shop/backups/20270131T140731Z-20270131-140509-3f2a91c4b5d6.dump shop.dump

@@ -26,7 +26,7 @@ Ask the host whether its terms allow a program that runs all the time. `null set
 Everything on one list, from nothing to an app that is online and has a backup. The links explain each part. `shop` stands for the name of your app.
 
 1. **In the control panel of the host,** add the domain, switch on HTTPS for it, and make a Postgres database with the encoding UTF8. Write down the name of the database, its user, its password, and the version of Postgres.
-2. **Try your own access:** `ssh you@server.example.com`, with a key or a password. `null setup` uses it, and your ssh config. Find out which key the server has, too: most hosts show its fingerprint, which starts with `SHA256:`, in the control panel or in their help.
+2. **Try your own access:** `ssh you@server.example.com`, with a key or a password. `null setup` uses it, and your ssh config. Find out which key the server has, too: most hosts show its fingerprint, which starts with `SHA256:`, in the control panel or in their help. The first `ssh` shows one and asks: type `yes` only if it is the same. `null setup` asks again, because it keeps the key for this project: compare it with the same one.
 3. **Use the same Postgres on your computer.** Write its version into `compose.yaml`, such as `image: postgres:17-alpine`; from version 18 on, the volume there has to be at `/var/lib/postgresql`. The files of one version do not open in another, so this starts with an empty database and **deletes the data on your computer**:
 
    ```sh
@@ -110,7 +110,7 @@ The first deploy adds the rest:
 | `app` | the live version, a link to one in `releases/`. Run its [commands](commands.md#the-app-itself) in this folder, because it reads `.env` from there: `cd ~/apps/shop && ./app backup` |
 | `releases/` | the last few versions |
 | `logs/` | the log |
-| `backups/` | copies of the database, from before migrations |
+| `backups/` | copies of the database, from before migrations, and those that you make |
 | `tables` | the names of the tables after the last migration, so that `null status` notices if some are gone |
 | `database-before-…` | after a `null restore`, the address of the database before |
 

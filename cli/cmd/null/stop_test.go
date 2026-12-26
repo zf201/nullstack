@@ -161,3 +161,15 @@ func TestLostDatabase(t *testing.T) {
 		t.Errorf("status = %d\n%s", code, stdout)
 	}
 }
+
+func TestBackupLine(t *testing.T) {
+	for out, want := range map[string]string{
+		"": "on the server, in backups/",
+		"kept backups/a.dump, 5 bytes\nmade other/a.age, 6 bytes\n":                                              "kept backups/a.dump, 5 bytes",
+		"kept backups/a.dump, 5 bytes\ndeleted backups/b.dump, an old one\ndeleted backups/c.dump, an old one\n": "kept backups/a.dump, 5 bytes. 2 old ones of deploys deleted",
+	} {
+		if got := backupLine(out); got != want {
+			t.Errorf("%q: %q, want %q", out, got, want)
+		}
+	}
+}

@@ -109,18 +109,18 @@ Starts the live version again, so that it reads its settings. It asks for `yes`,
 
 ### `null stop`
 
-[Stops the app](deploy.md#stop-the-app), for an emergency. It asks for `yes`. Visitors see that the app is closed for now, jobs wait, and nothing starts it but a person: with `null restart`, or with `null deploy`, `null rollback` or `null restore`.
+[Stops the app](deploy.md#stop-the-app), for an emergency. It asks for `yes`. Visitors see that the app is closed for now, jobs wait, and nothing starts it but a person: with `null restart`, or with `null deploy`, `null rollback` or `null restore`. It also works with the scripts of an older `null` on the server, if they know how to stop the app; otherwise `null setup` comes first.
 
 ### `null restore`
 
-Gives the app the data of a backup, as on [the worst day](backups.md#the-worst-day). Without a name it only lists the backups: those in the storage, and those that deploys have left on the server.
+Gives the app the data of a backup, as on [the worst day](backups.md#the-worst-day). Without a name it only lists the backups: those in the storage, and those on the server, from deploys and from people.
 
 ```sh
 null restore
 null restore daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age
 ```
 
-It asks for the address of a new, empty database, tries it, shows what it is going to do, and asks you to type the name of the app. Then it stops the app, loads the backup into the new database, applies the migrations of the live version, gives the app the new address, and starts it. The database of before does not change, and its address stays on the server, in a file that is named at the end. A backup from the storage is decrypted on your computer and goes through ssh to the server; it is never on a disk without encryption.
+It first shows what is in a backup on the server, and what the database of the app still has. Then it asks for the address of a new, empty database, tries it, shows what it is going to do, and asks you to type the name of the app. Then it stops the app, loads the backup into the new database, applies the migrations of the live version, gives the app the new address, and starts it. The database of before does not change, and its address stays on the server, in a file that is named at the end. A backup from the storage is decrypted on your computer and goes through ssh to the server; it is never on a disk without encryption.
 
 If a step fails, it says how the app is, and what to do. If you press Ctrl+C or the connection breaks, the server stops the loading, but finishes the later steps alone. A version has to be live, so on a new server `null deploy` comes first.
 
