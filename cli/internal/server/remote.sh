@@ -368,7 +368,7 @@ remember() {
 }
 
 migrate() {
-  local live gone='' answer code
+  local live gone='' answer code file
   live=$(live)
   if [ -n "$live" ]; then
     answer=$(app 40 "$live" status --json 2>/dev/null)
@@ -380,8 +380,10 @@ migrate() {
     gone=$(lost "$answer")
   fi
   # Migrations would make empty tables, and hide that the data is gone.
-  ! migrated "$gone" ||
-    refuse "the database has no table of migrations, although version $live was live with it. Is it the right one? null restore brings the data back from a backup"
+  if migrated "$gone"; then
+    file=$PWD/tables
+    refuse "the database lacks a table of migrations that it had when version $live went live. Is it the right one? null restore brings the data back from a backup. Only if you know that nothing of this app is missing, such as after another app was deleted from the database: rm '${file//\'/\'\\\'\'}' on the server, and then again"
+  fi
   attempt "the migration" 3600 "$1" migrate
   code=$?
   # Also after a failure: the migrations before it stay, and what they have renamed or

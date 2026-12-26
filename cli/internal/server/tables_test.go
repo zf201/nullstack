@@ -154,6 +154,25 @@ func TestMigrateWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+// Another app had its tables in the same database. Only a person can know that they are gone
+// on purpose, and the text says how to tell it.
+func TestMigrateAfterAnotherAppIsGone(t *testing.T) {
+	s := newSite(t, "/home/site/my app", quick)
+	first, second := version(1), version(2)
+	s.Shell(`cd "$1" && echo 'goose_db_version blog.goose_db_version customers' > tables-of-test`, s.base)
+	s.goLive(first)
+	s.want(0, "applied", nil, "migrate "+first)
+	s.Shell(`cd "$1" && echo 'goose_db_version customers' > tables-of-test`, s.base)
+	s.put(second, "")
+	stderr := s.failing(2, "migrate "+second)
+	remove := `rm '/home/site/my app/tables'`
+	if !strings.Contains(stderr, remove) || !strings.Contains(stderr, "Only if you know that nothing of this app is missing") || !strings.Contains(stderr, "null restore") {
+		t.Fatalf("migrate says\n%s", stderr)
+	}
+	s.Shell(remove)
+	s.want(0, "applied", nil, "migrate "+second)
+}
+
 func TestNamesOfTheTableOfMigrations(t *testing.T) {
 	s := newSite(t, "/home/site/app", quick)
 	s.goLive(version(1))

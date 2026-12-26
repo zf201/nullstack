@@ -240,7 +240,7 @@ These change nothing and ask nothing, so coding agents may use them. They use th
 
 **`null status` looks at the app as a whole, and not at single pages.** If one part answers with an error 500 all the time, it still shows only `✓`. After a deploy, and when somebody reports a problem, look at `null logs --errors` too.
 
-If tables are gone that the live version had, `null status` says so, and that is always serious: go to [the worst day](backups.md#the-worst-day). If you deleted a table yourself, by hand, delete the file `tables` in the folder of the app: the next restart writes it again.
+If tables are gone that the live version had, `null status` says so, and that is always serious: go to [the worst day](backups.md#the-worst-day). If you deleted a table yourself, by hand, delete the file `tables` in the folder of the app: the next restart writes it again. Do the same if another app had its tables in this database and is deleted: `null deploy` refuses until then. Do it only if you know that nothing of this app is missing.
 
 ## Stop the app
 

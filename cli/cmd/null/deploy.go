@@ -75,8 +75,11 @@ func (c *serverCommand) deploy() error {
 			"A deploy would make empty tables there. What do you want?\n\n"+
 			"  the data of before     null restore, which loads a backup\n"+
 			"  another database       null env set DATABASE_URL, if the address of the database is wrong\n"+
-			"  begin without data     on the server: cd %s && ./app migrate\n\nThen null deploy",
-			strings.Join(few(d.before.MissingTables, 8), ", "), shellWord(d.target.Folder))
+			"  begin without data     on the server: cd %s && ./app migrate\n"+
+			"  nothing is missing     on the server: rm %s\n"+
+			"                         Only if you know that nothing of this app is missing, such as after\n"+
+			"                         another app was deleted from the database\n\nThen null deploy",
+			strings.Join(few(d.before.MissingTables, 8), ", "), shellWord(d.target.Folder), shellWord(d.target.Folder+"/tables"))
 	}
 	if d.before.Works(d.version) {
 		finding{mark: fine, what: "Server", text: "this commit is live already, there is nothing to deploy"}.write(c.out)

@@ -128,7 +128,8 @@ func TestLostDatabase(t *testing.T) {
 		t.Errorf("status --json = %d\n%s", code, stdout)
 	}
 	s.Shell(`: > apps/shop/tables-of-test`)
-	s.ends(s.terminal("deploy"), 1, "othing was sent", "null restore", "cd /home/site/apps/shop && ./app migrate", "null env set DATABASE_URL")
+	s.ends(s.terminal("deploy"), 1, "othing was sent", "null restore", "cd /home/site/apps/shop && ./app migrate", "null env set DATABASE_URL",
+		"rm /home/site/apps/shop/tables", "nly if you know that nothing of this app is missing")
 
 	t.Log("an app that does not start: its own words, and no guess about PORT")
 	s.Shell(`cd apps/shop && rm tables-of-test && touch database-is-down && pkill -xf './app serve'; until grep -q 'does not answer' logs/stderr.log; do sleep .1; done`)
