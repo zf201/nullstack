@@ -197,6 +197,13 @@ func yes(v bool) string {
 	return "no"
 }
 
+// IsOpen reports whether the shared login is still there. Without it, each command of a key
+// that has no passphrase logs in for itself.
+func (c *Connection) IsOpen() bool {
+	_, err := os.Stat(c.socket)
+	return c.socket != "" && err == nil
+}
+
 // Close ends the shared login.
 func (c *Connection) Close() {
 	if c.socket == "" {
@@ -214,6 +221,19 @@ func (c *Connection) Close() {
 // must never contain the value of a setting: those go through stdin. The error is *Lost if
 // ssh failed, and *Failed if the command did.
 func (c *Connection) Run(ctx context.Context, stdin io.Reader, stdout io.Writer, command string) error {
+	_, err := c.run(ctx, stdin, stdout, command)
+	return err
+}
+
+// Ask is Run for a command that says something also if it succeeds: said is its standard
+// error, printable. out is as the server sent it.
+func (c *Connection) Ask(ctx context.Context, stdin io.Reader, command string) (out, said string, err error) {
+	var stdout strings.Builder
+	said, err = c.run(ctx, stdin, &stdout, command)
+	return stdout.String(), said, err
+}
+
+func (c *Connection) run(ctx context.Context, stdin io.Reader, stdout io.Writer, command string) (said string, err error) {
 	args := []string{"-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o", "ControlMaster=no"}
 	if c.socket != "" {
 		args = append(args, "-S", c.socket)
@@ -225,22 +245,22 @@ func (c *Connection) Run(ctx context.Context, stdin io.Reader, stdout io.Writer,
 	var stderr Limited
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
 	cmd.WaitDelay = 5 * time.Second
-	err := cmd.Run()
+	err = cmd.Run()
 	text := strings.TrimSpace(Printable(stderr.String()))
 	exit, isExit := errors.AsType[*exec.ExitError](err)
 	switch {
 	case err == nil:
-		return nil
+		return text, nil
 	case ctx.Err() != nil:
-		return ctx.Err()
+		return text, ctx.Err()
 	case stderr.Over():
-		return ErrTooMuch
+		return text, ErrTooMuch
 	case isExit && exit.ExitCode() == 255:
-		return &Lost{Said: text}
+		return text, &Lost{Said: text}
 	case isExit:
-		return &Failed{Code: exit.ExitCode(), Said: text}
+		return text, &Failed{Code: exit.ExitCode(), Said: text}
 	}
-	return err
+	return text, err
 }
 
 // Failed says that a command on the server ended with an error.

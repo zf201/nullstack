@@ -1,0 +1,137 @@
+package deploy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zf201/nullstack/cli/internal/remote"
+)
+
+// State is what remote.sh says about the app. The names are an agreement with it, and with
+// the programs that read null status --json.
+type State struct {
+	App      *App     `json:"app"` // null if the live version does not answer the question
+	Running  bool     `json:"running"`
+	Live     string   `json:"live"`
+	Previous string   `json:"previous"`
+	Releases []string `json:"releases"`
+	// AlsoRunning has the versions of other processes of the app. There are some during a
+	// deploy, or after one that was killed.
+	AlsoRunning   []string `json:"alsoRunning"`
+	UptimeSeconds int64    `json:"uptimeSeconds"`
+	MemoryBytes   int64    `json:"memoryBytes"`
+	DiskBytes     int64    `json:"diskBytes"`
+}
+
+// App is what the live version says about itself.
+type App struct {
+	Version           string     `json:"version"`
+	Database          string     `json:"database"` // ok, or why not; then the next two say nothing
+	PendingMigrations []string   `json:"pendingMigrations"`
+	FailedJobs24h     int        `json:"failedJobs24h"`
+	LastBackup        *time.Time `json:"lastBackup"`
+	BackupProblem     string     `json:"backupProblem"`
+}
+
+// ParseState reads the answer to status. All texts in it are made printable.
+func ParseState(answer string) (s State, err error) {
+	if err := json.Unmarshal([]byte(answer), &s); err != nil {
+		return s, errors.New("the server gave no answer that null understands; null setup brings its scripts up to date")
+	}
+	clean := func(list []string) []string {
+		for i := range list {
+			list[i] = remote.Printable(list[i])
+		}
+		return append([]string{}, list...) // never null in JSON
+	}
+	s.Live, s.Previous = remote.Printable(s.Live), remote.Printable(s.Previous)
+	s.Releases, s.AlsoRunning = clean(s.Releases), clean(s.AlsoRunning)
+	if a := s.App; a != nil {
+		a.Version, a.Database, a.BackupProblem = remote.Printable(a.Version), remote.Printable(a.Database), remote.Printable(a.BackupProblem)
+		a.PendingMigrations = clean(a.PendingMigrations)
+	}
+	return s, nil
+}
+
+// Works reports whether exactly this version runs, and nothing beside it.
+func (s State) Works(version string) bool {
+	return s.Live == version && s.Running && len(s.AlsoRunning) == 0
+}
+
+// Lines are the lines of an answer, such as the names of migrations, printable.
+func Lines(answer string) (lines []string) {
+	for line := range strings.Lines(answer) {
+		if line = strings.TrimSpace(remote.Printable(line)); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// Without returns what is in all and not in some.
+func Without(all, some []string) []string {
+	return slices.DeleteFunc(slices.Clone(all), func(s string) bool { return slices.Contains(some, s) })
+}
+
+// Sight is what a visitor of the address gets.
+type Sight int
+
+const (
+	Shown     Sight = iota // the version
+	Elsewhere              // something that is neither the app nor the page of null: the web server may not be connected
+	Broken                 // the web server is connected, but the app does not get through
+)
+
+// Visit asks the address of an app on a new connection, as a visitor would, and says why it
+// does not show the version. client must not follow redirects.
+func Visit(ctx context.Context, client *http.Client, address, version string) (Sight, string) {
+	res, body, err := get(ctx, client, address+"/health")
+	if err != nil {
+		return Elsewhere, "does not answer: " + remote.Printable(err.Error())
+	}
+	var health struct {
+		OK      bool
+		Version string
+	}
+	_ = json.Unmarshal(body, &health)
+	switch {
+	case health.OK && health.Version == version:
+		// /health is free, but all else needs the secret that .htaccess and .env share.
+		if res, _, err := get(ctx, client, address+"/"); err == nil && res.StatusCode == http.StatusForbidden {
+			return Broken, "answers 403: the web server and the app may not have the same PROXY_SECRET"
+		}
+		return Shown, ""
+	case health.OK && health.Version != "":
+		return Broken, "shows version " + remote.Printable(health.Version) + ": the domain may lead to another server, or something in between keeps old answers"
+	case res.StatusCode == http.StatusServiceUnavailable && strings.Contains(string(body), "<p>Starting"):
+		return Broken, `shows "Starting, one moment.": the web server does not reach the app. PORT may not be the same in .env and in .htaccess`
+	case res.Header.Get("Location") != "":
+		return Elsewhere, "sends visitors on to " + remote.Printable(res.Header.Get("Location"))
+	}
+	return Elsewhere, fmt.Sprintf("answers %d, and not with the app", res.StatusCode)
+}
+
+func get(ctx context.Context, client *http.Client, address string) (*http.Response, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// The query keeps caches out of it.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s?null=%x", address, time.Now().UnixNano()), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Close = true
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	return res, body, err
+}

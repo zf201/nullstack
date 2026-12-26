@@ -57,7 +57,9 @@ Installs the newest release of `null`. It never changes a project.
 
 ## The server of a project
 
-These are also part of `null` itself, but need a project. They use your own access with ssh. [Deploy](deploy.md) explains them step by step.
+These are also part of `null` itself, but need a project. [Deploy](deploy.md) explains them step by step. `null setup`, `null env` and `null restart` use your own access with ssh, the others the [two keys](deploy.md#two-keys) that `null setup` has made.
+
+Whatever changes the server needs a person at a terminal. Without one the exit code is 2, and no flag says yes for you. `null status`, `null logs` and the list of `null env` work without, also for coding agents.
 
 ### `null setup`
 
@@ -81,6 +83,59 @@ null env remove REDIS_URL
 `null env set` asks for the value without showing it, or reads it from a pipe, up to 64 KB. It is never on a command line, neither here nor on the server. It only takes names that are in the project's `.env.example`. `null env remove` asks before it removes one. Both then offer to restart the app, which otherwise goes on with the old settings.
 
 Changing something needs a person at a terminal; without one the exit code is 2. The list works without.
+
+### `null deploy`
+
+Puts the last commit online. It runs `null check`, builds the commit, shows what is new, and asks you to type the name of the app. Then it uploads the build, checks it there, makes a backup and applies the migrations if there are any, tries the new version, and switches to it. If a step fails, the version that runs stays.
+
+```text
+✓ Upload           31 MB                                           12.4 s
+✓ Check            the settings are valid, and the database answers    0.4 s
+✓ Backup           kept backups/20270131T140731Z-20270131-140509-3f2a91c4b5d6.dump, 48211 bytes   0.6 s
+✓ Migrate          1 migration applied                              0.3 s
+✓ Go live          tried on the server, and then switched          11.8 s
+✓ Address          https://shop.example.com shows it                0.1 s
+```
+
+Files that are not committed are never part of it. The same commit gives the same version and, with the same Go and Node.js, the same bytes. After a failure or a lost connection, [run it again](deploy.md#if-a-deploy-fails).
+
+### `null rollback`
+
+Goes back to the version before, after showing which one that is and which migrations stay. It [does not change the database](deploy.md#go-back).
+
+### `null restart`
+
+Starts the live version again, so that it reads its settings. It is tried first, and if it does not start, the one that runs goes on.
+
+### `null status`
+
+Shows the live version, how long it runs, whether the address shows it, and what the app says about its database, jobs and backups. The exit code is 1 if something is wrong or no version is live.
+
+| Flag | Meaning |
+|---|---|
+| `--json` | for programs |
+
+| Name in the JSON | Meaning |
+|---|---|
+| `address`, `addressProblem` | the address of the app, and why it does not show the live version; empty if it does |
+| `live`, `previous`, `releases` | versions: the one that is live, the one of a rollback, and all on the server. Empty if there is none |
+| `running`, `uptimeSeconds`, `memoryBytes` | of the app |
+| `alsoRunning` | versions that run beside it. There are some only during a deploy, or after one that was broken off |
+| `diskBytes` | of the folder of the app, with its versions, logs and backups |
+| `app` | what [`app status`](#app-status) says; `null` if it does not answer |
+
+### `null logs`
+
+Shows the last 100 lines of the [log](logs.md) on the server, or as many as you say, up to 5000. In a terminal the lines are laid out as under `null dev`. In a pipe they are JSON. What the app wrote to standard error, such as a crash, comes after them, on standard error.
+
+```sh
+null logs 500 --errors
+```
+
+| Flag | Meaning |
+|---|---|
+| `--errors` | only errors, requests that were answered with 500 or more, and lines that are no JSON, from the last 5000 lines |
+| `--follow` | go on with new lines, until Ctrl+C |
 
 ## In a project
 

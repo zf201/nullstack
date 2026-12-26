@@ -108,7 +108,7 @@ The app cannot send a mail when it does not run at all, or when its mail does no
 
 ## Before a migration
 
-A migration can destroy data. So make a backup right before it, on the server:
+A migration can destroy data. So [`null deploy`](deploy.md#deploy) makes a backup right before it. By hand, on the server:
 
 ```sh
 app backup --keep backups

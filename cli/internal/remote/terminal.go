@@ -121,6 +121,16 @@ func (t *Terminal) Yes(ctx context.Context, question string) (bool, error) {
 	return err == nil && strings.EqualFold(strings.TrimSpace(text), "yes"), err
 }
 
+// Word asks the person to type a certain word, such as the name of the app, and reports
+// whether they did. As with Yes, what was typed before the question does not count.
+func (t *Terminal) Word(ctx context.Context, question, word string) (bool, error) {
+	if err := t.change(func(*syscall.Termios) {}); err != nil {
+		return false, err
+	}
+	text, err := t.line(ctx, "  "+question+": ")
+	return err == nil && strings.TrimSpace(text) == word, err
+}
+
 // Hidden asks for a value that does not appear on the screen. The spaces around it stay.
 func (t *Terminal) Hidden(ctx context.Context, question string) (string, error) {
 	var before syscall.Termios

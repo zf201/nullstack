@@ -35,6 +35,11 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Second)
 		yes, err := terminal.Yes(ctx, "Sure?")
 		fmt.Println("answer", yes, err)
+	case "word":
+		fmt.Println("busy")
+		time.Sleep(time.Second)
+		same, err := terminal.Word(ctx, "Type shop", "shop")
+		fmt.Println("answer", same, err)
 	case "hidden":
 		text, err := terminal.Hidden(ctx, "Value")
 		fmt.Printf("answer %d %v\n", len(text), err)
@@ -60,6 +65,19 @@ func TestTerminal(t *testing.T) {
 	for answer, want := range map[string]string{"yes": "true", " YES ": "true", "y": "false", "": "false", "yes please": "false"} {
 		s := asking(t, "yes")
 		s.Answer("Sure? Type yes: ", answer)
+		s.Expect("answer " + want)
+		s.End()
+	}
+
+	s = asking(t, "word")
+	s.Expect("busy")
+	s.Type("shop")
+	s.Answer("Type shop: ", "")
+	s.Expect("answer false")
+	s.End()
+	for answer, want := range map[string]string{"shop": "true", " shop ": "true", "Shop": "false", "yes": "false"} {
+		s := asking(t, "word")
+		s.Answer("Type shop: ", answer)
 		s.Expect("answer " + want)
 		s.End()
 	}
