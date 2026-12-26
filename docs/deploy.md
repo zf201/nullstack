@@ -250,7 +250,9 @@ null stop
 
 For an emergency, such as wrong data or a break-in. A person has to type `yes`, in a terminal. What the app is doing gets up to 20 seconds to finish, then nothing of it runs any more: no pages, no jobs, no mails. Visitors see "Closed for now. Please come back later." The database stays as it is.
 
-**It stays stopped,** also after a restart of the server and when visitors come, until somebody starts it: `null restart` does, and `null deploy`, `null rollback` and `null restore` do too, after saying so. `null status` shows since when it is stopped.
+On some hosts PHP runs as another user than you. Then it cannot see that you have stopped the app, and visitors read "Starting, one moment." instead. The app is stopped all the same, and nothing starts it.
+
+**It stays stopped,** also after a restart of the server and when visitors come, until somebody starts it: `null restart` does, and `null deploy`, `null rollback` and `null restore` do too, after saying so. A deploy that is already under way does not: it ends, and the app stays stopped. `null status` shows since when it is stopped.
 
 ## Restart
 

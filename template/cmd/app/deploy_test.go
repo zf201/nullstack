@@ -216,6 +216,10 @@ func TestRunStatus(t *testing.T) {
 	if s := statusOf(t); s.Version != version || s.Database != "ok" || len(s.PendingMigrations) != 0 || s.FailedJobs24h != 0 || s.LastBackup != nil || s.BackupProblem != "" || !slices.Contains(s.Tables, "goose_db_version") || !slices.Contains(s.Tables, "river_job") {
 		t.Errorf("status = %+v, want nothing wrong", s)
 	}
+	executeSQL(t, url, `CREATE TABLE "order" (id int)`)
+	if s := statusOf(t); !slices.Contains(s.Tables, `"order"`) { // as SQL needs it
+		t.Errorf("tables = %q", s.Tables)
+	}
 	executeSQL(t, url, "DELETE FROM goose_db_version WHERE version_id = 3")
 	executeSQL(t, url, "INSERT INTO river_job (kind, args, max_attempts, state, attempted_at, finalized_at) VALUES ('x', '{}', 3, 'discarded', now(), now())")
 	if s := statusOf(t); len(s.PendingMigrations) != 1 || s.PendingMigrations[0] != "00003_cache_entries.sql" || s.FailedJobs24h != 1 || s.Database != "ok" {
