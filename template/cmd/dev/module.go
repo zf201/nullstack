@@ -682,6 +682,17 @@ func (m *module) TestImports() []string {
 	return slices.Compact(packages)
 }
 
+// Counted are the fields of which the tests make another value for each record. The
+// label is not among them, because each test chooses it.
+func (m *module) Counted() []field {
+	return only(m.Fields, func(f field) bool { return f.each != "" && f.JSON != m.Label.JSON })
+}
+
+// Counts reports whether one of Counted needs this package.
+func (m *module) Counts(with string) bool {
+	return slices.ContainsFunc(m.Counted(), func(f field) bool { return strings.Contains(f.each, with+".") })
+}
+
 func (m *module) RequiredColumns() (columns []string) {
 	if m.Parent != nil {
 		columns = append(columns, m.Parent.Column)
@@ -695,13 +706,14 @@ func (m *module) RequiredColumns() (columns []string) {
 	return columns
 }
 
+// RequiredSQL are the values of RequiredColumns for the row n.
 func (m *module) RequiredSQL() string {
 	var values []string
 	if m.Parent != nil {
 		values = append(values, "$2")
 	}
 	for _, f := range only(m.Fields, field.IsRequired) {
-		values = append(values, f.sqlOne)
+		values = append(values, or(f.sqlEach, f.sqlOne))
 	}
 	if m.OfUser && m.Parent != nil {
 		values = append(values, "$3")

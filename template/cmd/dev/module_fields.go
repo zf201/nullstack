@@ -28,14 +28,18 @@ type fieldKind struct {
 	show                    string // in the list and on the page; the record is $it
 	column                  string // more about the column of the list
 
-	// For the tests: two values in Go, in JSON, in SQL and in TypeScript, what somebody
-	// types to get the first one, and what the service, the API and the table refuse.
-	one, other, empty  string
-	jsonOne, jsonOther string
-	sqlOne, tsOne      string
-	typed, shown       string // and how the page of a record shows the first one
-	badInput, badJSON  string
-	badSQL             []string
+	// For the tests, in Go. each makes another value at each call, from r.count, so that
+	// a field may become UNIQUE. A kind with only a few values has none: there one is for
+	// a new record, and other for an edit.
+	each, one, other, empty string
+	fromInput               string // in.$Go as it comes back in JSON
+	jsonOther               string
+	sqlOne, sqlEach         string // one row, and the row n of many
+	// The value in TypeScript, what somebody types to get it, and how the page shows it.
+	tsOne, typed, shown string
+	// What the service, the API and the table refuse.
+	badInput, badJSON string
+	badSQL            []string
 }
 
 // fieldKinds are few on purpose: everything else is a change by hand afterwards.
@@ -46,13 +50,13 @@ var fieldKinds = map[string]fieldKind{
 		sql: "text NOT NULL CHECK (char_length($col) BETWEEN 1 AND 254)", goType: "string", tag: `format:"email" maxLength:"254"`,
 		clean: `text.Email("$json", in.$Go)`, control: `<Input {...form.field("$json")} type="email" maxLength={254} />`,
 		show: "<Link email={$it.$json} />", column: `, muted: true, hideBelow: "sm"`,
-		one: `"ana@example.com"`, other: `"eva@example.com"`, sqlOne: "'ana@example.com'", typed: "$mail@example.com", tsOne: `"$mail@example.com"`, shown: `"$mail@example.com"`,
+		each: `fmt.Sprintf("ana%d@example.com", r.count)`, other: `"eva@example.com"`, sqlOne: "'ana@example.com'", sqlEach: "'ana' || n || '@example.com'", typed: "$mail@example.com", tsOne: `"$mail@example.com"`, shown: `"$mail@example.com"`,
 		badInput: `"ana"`, badJSON: `"ana"`, badSQL: []string{"$col = ''", "$col = repeat('a', 255)"},
 	},
 	"int": {
 		sql: "integer NOT NULL", goType: "int32", tag: `minimum:"-1000000000" maximum:"1000000000"`, control: `<Input {...form.field("$json")} inputMode="numeric" />`,
 		formType: "string", toForm: "String($json)", toAPI: `parseWhole("$json", values.$json)`, column: `, align: "end", hideBelow: "md", width: "w-24"`,
-		one: "5", other: "7", jsonOne: "5.0", jsonOther: "7.0", sqlOne: "5", typed: "5", shown: `"5"`, badJSON: "1000000001",
+		each: "int32(r.count)", other: "7", fromInput: "float64(in.$Go)", sqlOne: "5", sqlEach: "n", tsOne: "5", typed: "5", shown: `"5"`, badJSON: "1000000001",
 	},
 	"bool": {
 		sql: "boolean NOT NULL", goType: "bool", control: `<Checkbox label="$label" error={form.errors.$json} {...form.field("$json")} />`, blank: "false",
@@ -62,14 +66,14 @@ var fieldKinds = map[string]fieldKind{
 	"date": {
 		sql: "date NOT NULL", goType: "string", tag: `format:"date"`, clean: `day.Parse("$json", in.$Go)`, fromRow: "row.$Go.Format(time.DateOnly)",
 		control: `<Input {...form.field("$json")} type="date" />`, show: "<Time value={$it.$json} />", column: `, hideBelow: "md", width: "w-30"`,
-		one: `"2027-01-31"`, other: `"2028-02-29"`, sqlOne: "'2027-01-31'", typed: "2027-01-31", shown: `formatDay("2027-01-31")`,
+		each: "time.Date(2027, 1, r.count, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)", other: `"2028-02-29"`, sqlOne: "'2027-01-31'", sqlEach: "date '2027-01-31' + n", tsOne: `"2027-01-31"`, typed: "2027-01-31", shown: `formatDay("2027-01-31")`,
 		badInput: `"2027-02-29"`, badJSON: `"2027-02-29"`,
 	},
 	"money": {
 		sql: "bigint NOT NULL CHECK ($col BETWEEN 0 AND 999999999999)", goType: "int64", tag: `minimum:"0" maximum:"999999999999" doc:"In the smallest unit of the currency, such as cents"`,
 		control:  `<Input {...form.field("$json")} inputMode="decimal" />`,
 		formType: "string", toForm: "moneyText($json)", toAPI: `parseMoney("$json", values.$json)`, show: "formatMoney($it.$json)", column: `, align: "end", hideBelow: "sm", width: "w-32"`,
-		one: "1250", other: "990", jsonOne: "1250.0", jsonOther: "990.0", sqlOne: "1250", typed: "12,50", shown: "formatMoney(1250)",
+		each: "int64(r.count)", other: "990", fromInput: "float64(in.$Go)", sqlOne: "1250", sqlEach: "n", tsOne: "1250", typed: "12,50", shown: "formatMoney(1250)",
 		badJSON: "-1", badSQL: []string{"$col = -1", "$col = 1000000000000"},
 	},
 }
@@ -78,14 +82,13 @@ func shortText(most int, clean, control, column string) fieldKind {
 	return fieldKind{
 		sql: fmt.Sprintf("text NOT NULL CHECK (char_length($col) BETWEEN 1 AND %d)", most), goType: "string", tag: fmt.Sprintf(`minLength:"1" maxLength:"%d"`, most),
 		clean: clean, control: fmt.Sprintf(`%s {...form.field("$json")} maxLength={%d} />`, control, most), column: column,
-		one: `"One"`, other: `"Other"`, sqlOne: "'One'", typed: "$text", tsOne: `"$text"`, shown: `"$text"`,
+		each: `fmt.Sprintf("Text %d", r.count)`, other: `"Other"`, sqlOne: "'One'", sqlEach: "'One ' || n", typed: "$text", tsOne: `"$text"`, shown: `"$text"`,
 		badInput: fmt.Sprintf(`strings.Repeat("š", %d)`, most+1), badJSON: `""`, badSQL: []string{"$col = ''", fmt.Sprintf("$col = repeat('š', %d)", most+1)},
 	}
 }
 
 // orEmpty is the same kind with a ?. An empty text stands for none, and otherwise NULL.
 func (k fieldKind) orEmpty() fieldKind {
-	k.jsonOne, k.tsOne = or(k.jsonOne, k.one), or(k.tsOne, k.one)
 	k.sqlOne, k.typed = "", "" // so the tests leave it out where they can
 	if k.goType == "string" && k.fromRow == "" {
 		k.optional, k.empty = true, `""`
@@ -98,15 +101,10 @@ func (k fieldKind) orEmpty() fieldKind {
 		k.badJSON, k.badSQL = "", k.badSQL[1:] // all but the empty one
 		return k
 	}
-	typed := func(value string) string {
-		if k.goType == "string" {
-			return "new(" + value + ")"
-		}
-		return "new(" + k.goType + "(" + value + "))"
-	}
-	k.one, k.other, k.empty = typed(k.one), typed(k.other), "nil"
+	k.each, k.empty = "new("+k.each+")", "nil"
+	k.fromInput = strings.Replace(or(k.fromInput, "in.$Go"), "in.", "*in.", 1)
 	if k.badInput != "" {
-		k.badInput = typed(k.badInput)
+		k.badInput = "new(" + k.badInput + ")"
 	}
 	k.goType = "*" + k.goType
 	k.sql = strings.Replace(k.sql, " NOT NULL", "", 1)
@@ -132,7 +130,7 @@ func choiceKind(values []string) fieldKind {
 		control: `<Select {...form.field("$json")} options={$jsonOptions} />`, blank: `"` + values[0] + `"`,
 		show: "<$GoBadge $json={$it.$json} />", column: `, hideBelow: "sm", width: "` + width + `"`,
 		one: "$pkg.$Go" + pascal(words(values[0])), other: "$pkg.$Go" + pascal(words(values[1])),
-		jsonOne: `"` + values[0] + `"`, jsonOther: `"` + values[1] + `"`, sqlOne: "'" + values[0] + "'", shown: `"` + sentence(words(values[0])) + `"`, tsOne: `"` + values[0] + `"`,
+		fromInput: "string(in.$Go)", jsonOther: `"` + values[1] + `"`, sqlOne: "'" + values[0] + "'", shown: `"` + sentence(words(values[0])) + `"`, tsOne: `"` + values[0] + `"`,
 		badJSON: `"?"`, badSQL: []string{"$col = '?'"},
 	}
 }
@@ -332,11 +330,14 @@ func (f field) Cell(record string) string {
 	return f.Show(record)
 }
 
-func (f field) One() string       { return f.names.Replace(f.one) }
+// Input and Edited are the values of a new record and of an edit, in the tests.
+func (f field) Input() string  { return or(f.each, f.names.Replace(f.one)) }
+func (f field) Edited() string { return or(f.each, f.names.Replace(f.other)) }
+
+func (f field) FromInput() string { return f.names.Replace(or(f.fromInput, "in.$Go")) }
 func (f field) Other() string     { return f.names.Replace(f.other) }
 func (f field) Empty() string     { return f.empty }
 func (f field) Shown() string     { return f.names.Replace(f.shown) }
-func (f field) JSONOne() string   { return or(f.jsonOne, f.one) }
 func (f field) JSONOther() string { return or(f.jsonOther, f.other) }
 func (f field) TSOne() string     { return f.names.Replace(or(f.tsOne, f.one)) }
 func (f field) Typed() string     { return f.names.Replace(f.typed) }
