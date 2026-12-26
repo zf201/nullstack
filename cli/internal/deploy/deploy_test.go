@@ -275,6 +275,51 @@ func TestOnlyTheCommitIsBuilt(t *testing.T) {
 		t.Errorf("a link that leads out: %v", err)
 	}
 
+	os.Remove(filepath.Join(top, "link"))
+	write(t, r.Root, "go.mod", module)
+
+	// A link in the commit has only the name of what it leads to.
+	write(t, outside, "file.go", "package main\n")
+	link := filepath.Join(r.Root, "cmd/app/link.go")
+	for target, refused := range map[string]bool{
+		filepath.Join(outside, "file.go"): true, "../../../../file.go": true, "../../db/../../../x": true,
+		filepath.Join(r.Root, "go.mod"): true, "other.txt": false, "../../go.mod": false,
+	} {
+		os.Remove(link)
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		err := build("a link to " + target)
+		if got := err != nil && strings.Contains(err.Error(), "outside of this repository"); got != refused {
+			t.Errorf("a link to %s: %v", target, err)
+		}
+	}
+	os.Remove(link)
+
+	// And so has a package that npm has linked.
+	installed := filepath.Join(r.Root, "web/node_modules/a")
+	for name, c := range map[string]struct {
+		lock, target string
+		refused      bool
+	}{
+		"in the lock file":      {`{"packages": {"node_modules/a": {"resolved": "../../../lib", "link": true}}}`, "", true},
+		"a workspace":           {`{"packages": {"node_modules/a": {"resolved": "../../lib", "link": true}}}`, "../../../lib", false},
+		"only on this computer": {lockfile, outside, true},
+		"into the repository":   {lockfile, "../../../lib", false},
+	} {
+		write(t, r.Root, "web/package-lock.json", c.lock)
+		write(t, r.Root, "web/node_modules/.package-lock.json", c.lock)
+		os.Remove(installed)
+		if c.target != "" {
+			if err := os.Symlink(c.target, installed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := build("package " + name); c.refused != (err != nil && strings.Contains(err.Error(), "outside of this repository")) || !c.refused && err != nil {
+			t.Errorf("a linked package, %s: %v", name, err)
+		}
+	}
+
 	// git replace shows other content under the same hash.
 	write(t, r.Root, "db/migrations/00003_c.sql", "SELECT 3;\n")
 	inGit(t, top, "add", "-A")
