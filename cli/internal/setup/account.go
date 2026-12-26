@@ -1,0 +1,187 @@
+// Package setup prepares a hosting account for an app, and changes its settings there. It
+// looks first and says what it would change; every step can be repeated.
+package setup
+
+import (
+	"context"
+	_ "embed"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/zf201/nullstack/cli/internal/remote"
+	"github.com/zf201/nullstack/cli/internal/server"
+)
+
+//go:embed setup.sh
+var script string
+
+// Runner runs a command on the server: a *remote.Connection.
+type Runner interface {
+	Run(ctx context.Context, stdin io.Reader, stdout io.Writer, command string) error
+}
+
+// Account is the account on the server, seen through the normal access of a person.
+type Account struct {
+	Conn   Runner
+	Folder string // of the app
+	Web    string // folder
+}
+
+// facts are what setup.sh tells: a name can come several times.
+type facts map[string][]string
+
+func (f facts) one(name string) string {
+	if len(f[name]) == 0 {
+		return ""
+	}
+	return f[name][0]
+}
+
+func (f facts) yes(name string) bool { return f.one(name) == "yes" }
+
+// call runs a function of setup.sh. The script and its arguments are the input of bash.
+func (a *Account) call(ctx context.Context, what string, args ...string) (facts, error) {
+	var input, out strings.Builder
+	input.WriteString(script + "\nmain")
+	for _, arg := range append([]string{a.Folder, a.Web, what}, args...) {
+		input.WriteString(" " + server.ShellQuote(arg))
+	}
+	input.WriteString(" < /dev/null; exit\n")
+	err := a.Conn.Run(ctx, strings.NewReader(input.String()), &out, "bash --noprofile --norc -s")
+	found := facts{}
+	for line := range strings.Lines(out.String()) {
+		// What a .bashrc prints without an end of line may come before.
+		_, line, ok := strings.Cut(strings.TrimRight(line, "\r\n"), "@null ")
+		if !ok {
+			continue
+		}
+		name, encoded, _ := strings.Cut(line, " ")
+		value, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			return nil, errors.New("the answer of the server is damaged")
+		}
+		found[name] = append(found[name], remote.Printable(string(value)))
+	}
+	if failed, ok := errors.AsType[*remote.Failed](err); ok && failed.Code == 127 {
+		return nil, errors.New("this server has no bash, which null needs")
+	}
+	return found, err
+}
+
+// Greeting is what the server says before anybody has named a folder.
+type Greeting struct {
+	Home      string
+	WebFolder string   // a guess, or empty
+	Arch      string   // as Go calls it, or empty if there is no build for it
+	System    string   // as uname calls it
+	Missing   []string // programs
+}
+
+// own are the programs that setup.sh needs besides those of the scripts that stay.
+var own = []string{"base64", "chgrp", "cmp", "cp", "date", "df", "dirname", "id", "realpath", "rmdir"}
+
+// Greet looks for the first time.
+func Greet(ctx context.Context, conn Runner, domain string) (g Greeting, err error) {
+	tools := append(server.Tools(), own...)
+	slices.Sort(tools)
+	f, err := (&Account{Conn: conn}).call(ctx, "hello", append([]string{domain}, slices.Compact(tools)...)...)
+	if err != nil {
+		return g, err
+	}
+	g = Greeting{Home: f.one("home"), WebFolder: f.one("web"), System: f.one("system"), Missing: strings.Fields(f.one("missing"))}
+	if g.Home == "" {
+		return g, errors.New("the server gave no answer that null understands: can this account use a shell?")
+	}
+	switch g.System {
+	case "Linux x86_64":
+		g.Arch = "amd64"
+	case "Linux aarch64", "Linux arm64":
+		g.Arch = "arm64"
+	}
+	return g, nil
+}
+
+// ---- null env ----
+
+// Settings are the names in .env on the server, and whether each has a value.
+type Settings map[string]bool
+
+func settingsFrom(f facts) Settings {
+	s := Settings{}
+	for _, line := range f["setting"] {
+		if name, state, ok := strings.Cut(line, " "); ok {
+			s[name] = state == "set"
+		}
+	}
+	return s
+}
+
+// List returns the settings on the server, and the version that is live, or "".
+func (a *Account) List(ctx context.Context) (Settings, string, error) {
+	f, err := a.call(ctx, "list")
+	return settingsFrom(f), f.one("live"), err
+}
+
+var settingName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+
+// Set saves a setting and returns the version that is live, or "": it reads the new value
+// only after a restart.
+func (a *Account) Set(ctx context.Context, name, value string) (live string, err error) {
+	line, err := EnvLine(name, value)
+	if err != nil {
+		return "", err
+	}
+	f, err := a.call(ctx, "set", name, line)
+	return f.one("live"), err
+}
+
+// Remove removes a setting. One that is not there is no error.
+func (a *Account) Remove(ctx context.Context, name string) (live string, err error) {
+	if !settingName.MatchString(name) {
+		return "", fmt.Errorf("%q is not the name of a setting", name)
+	}
+	f, err := a.call(ctx, "set", name, "")
+	return f.one("live"), err
+}
+
+// Restart starts the live version again without a break. If it does not work with its
+// settings, the one that runs goes on, and the error says why.
+func (a *Account) Restart(ctx context.Context) error {
+	_, err := a.call(ctx, "restart")
+	return err
+}
+
+// EnvLine writes a setting so that the app reads exactly this value. The errors do not have
+// the value.
+func EnvLine(name, value string) (string, error) {
+	switch {
+	case !settingName.MatchString(name):
+		return "", fmt.Errorf("%q is not the name of a setting", name)
+	case value == "":
+		return "", fmt.Errorf("the value of %s is empty; to remove it: null env remove %s", name, name)
+	case strings.ContainsAny(value, "\n\r"):
+		return "", fmt.Errorf("the value of %s has more than one line, which .env cannot hold", name)
+	case strings.ContainsFunc(value, unicode.IsControl):
+		return "", fmt.Errorf("the value of %s has a control character, such as a tab: was it copied correctly?", name)
+	}
+	// The app drops spaces around a value, and one pair of quotes. A second pair around it
+	// keeps both.
+	first, last := value[0], value[len(value)-1]
+	if strings.TrimSpace(value) != value || first == last && (first == '"' || first == '\'') {
+		value = `"` + value + `"`
+	}
+	return name + "=" + value, nil
+}
+
+// number reads a number of the server, or 0.
+func number(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
+}

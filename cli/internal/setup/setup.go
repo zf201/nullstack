@@ -1,0 +1,562 @@
+package setup
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/zf201/nullstack/cli/internal/project"
+	"github.com/zf201/nullstack/cli/internal/remote"
+	"github.com/zf201/nullstack/cli/internal/server"
+)
+
+// Kind says how serious a note is.
+type Kind int
+
+const (
+	Fine    Kind = iota
+	Warning      // setup goes on, but a person should know
+	Problem      // setup changes nothing before it is solved
+)
+
+// Note is what a look found, or what is left to do.
+type Note struct {
+	Kind            Kind
+	What, Text, Fix string
+}
+
+// Where a step changes something.
+const (
+	Here   = "On this computer"
+	There  = "On the server"
+	Public = "What visitors see"
+)
+
+// Step is something that setup would change. It does nothing that is not in Changes.
+type Step struct {
+	Name    string
+	Where   string
+	Changes []string
+	Loses   string // what visitors will no longer see; may be empty
+	// Run returns what it did, in a few words. During it ssh-keygen may ask the person.
+	Run  func(context.Context) (string, error)
+	Asks bool
+}
+
+// Setup is one call of null setup.
+type Setup struct {
+	Root     string // of the project
+	Module   string // the path of its Go module
+	Name     string // of the project
+	Target   remote.Target
+	Settings project.Settings
+	Keys     remote.Keys
+	HostKey  *remote.HostKey // that a person has just confirmed; nil if it is known
+	Account  *Account
+	Terminal *remote.Terminal
+	HTTP     *http.Client // for the address of the app; it must not follow redirects
+
+	seen      facts
+	present   Settings // on the server
+	files     serverFiles
+	ways      []way
+	connected bool   // .htaccess was changed by this call
+	written   string // its checksum
+	copied    string // the one of before, or empty
+	todo      []Note
+}
+
+// serverFiles are what null puts on the server.
+type serverFiles struct{ page, call, htaccess, cron string }
+
+// way is one of the ways to keep .htaccess from the neighbours: its mode, its group, and the
+// mode of the web folder; - leaves it.
+type way struct{ file, group, folder string }
+
+func sum(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+
+func (s *Setup) lines() (lines []string, err error) {
+	for _, mode := range []server.Mode{server.Read, server.Deploy} {
+		line := ""
+		if public := s.Keys.Public(mode); public != "" {
+			if line, err = server.AuthorizedKey(s.Account.Folder, mode, public); err != nil {
+				return nil, fmt.Errorf("%s.pub: %w", s.Keys.File(mode), err)
+			}
+			line = strings.TrimSuffix(line, "\n")
+		}
+		lines = append(lines, line)
+	}
+	return lines, nil
+}
+
+// Look finds out how the account is. It changes nothing.
+func (s *Setup) Look(ctx context.Context) error {
+	base := s.Account.Folder
+	page, err := server.StartPHP(base)
+	if err != nil {
+		return err
+	}
+	call, _ := server.StartPHPCall(base)
+	cron, err := server.Crontab(base)
+	if err != nil {
+		return err
+	}
+	cron = "# BEGIN nullstack " + base + "\n" + cron + "# END nullstack " + base + "\n"
+	s.files = serverFiles{page, call, server.HtaccessTemplate(), cron}
+	lines, err := s.lines()
+	if err != nil {
+		return err
+	}
+	s.seen, err = s.Account.call(ctx, "look", append([]string{sum(server.RemoteSh), sum(server.RunSh), sum(page), call,
+		s.files.htaccess, cron, s.Target.Address}, lines...)...)
+	if err != nil {
+		return err
+	}
+	s.present = settingsFrom(s.seen)
+	s.ways = nil
+	for _, line := range s.seen["way"] {
+		if f := strings.Fields(line); len(f) == 3 && !slices.Contains(s.ways, way{f[0], f[1], f[2]}) {
+			s.ways = append(s.ways, way{f[0], f[1], f[2]})
+		}
+	}
+	return nil
+}
+
+// Live is the version that is live on the server, or "".
+func (s *Setup) Live() string { return s.seen.one("live") }
+
+// Notes says what the look found. With a Problem among them nothing may be changed.
+func (s *Setup) Notes() (notes []Note) {
+	f, base, web := s.seen, s.Account.Folder, s.Account.Web
+	add := func(kind Kind, what, text, fix string) { notes = append(notes, Note{kind, what, text, fix}) }
+
+	switch free := number(f.one("free")) / 1024; {
+	case f.yes("noexec"):
+		add(Problem, "Disk", "programs may not run from the disk of this account", "ask the host whether the account can run programs of its own")
+	case free < 500:
+		add(Warning, "Disk", fmt.Sprintf("only %d MB are free; the app needs about 500 MB for its versions, logs and backups", free), "")
+	default:
+		add(Fine, "Disk", fmt.Sprintf("%.1f GB free, if the account has no lower limit", float64(free)/1024), "")
+	}
+
+	switch f.one("base") {
+	case "other":
+		add(Problem, "App folder", base+" is there already, and is not from null", `write another "folder" into `+remote.TargetFile)
+	case "ours":
+		text := base + ", from an earlier setup"
+		if live := f.one("live"); live != "" {
+			text = base + ", version " + live + " is live"
+		}
+		add(Fine, "App folder", text, "")
+	}
+	switch {
+	case f.one("port") == "":
+		add(Problem, "Port", "found no free port on the server", "try again, or ask the host")
+	case f.yes("port_taken"):
+		add(Problem, "Port", "another program has the port "+f.one("port")+", which is in .env", "to get another one: null env remove PORT, and then null setup")
+	}
+	if f.yes("other_env") && s.present["ENV"] {
+		add(Warning, "Settings", "ENV is not production", "null env set ENV")
+	}
+	if f.yes("other_address") && s.present["BASE_URL"] {
+		add(Warning, "Settings", "BASE_URL is not "+s.Target.Address, "null env set BASE_URL")
+	}
+
+	switch {
+	case f.one("web") == "missing":
+		add(Problem, "Web folder", web+" is not on the server", "add the domain in the control panel of the host, or name the right folder")
+		return notes
+	case f.yes("nested"):
+		add(Problem, "Web folder", "the folder of the app and the web folder must not be inside each other", `change "folder" in `+remote.TargetFile)
+	case f.yes("web_closed"):
+		add(Problem, "Web folder", "this account may not write into "+web, "name the folder of the domain that belongs to this account")
+	case f.one("page") == "neighbour":
+		add(Problem, "Web folder", web+" already belongs to another app of null", "each app needs a domain of its own. If that app is gone, delete start.php, and in .htaccess the lines from\n"+server.HtaccessBegin+" to "+server.HtaccessEnd)
+	case f.yes("htaccess_link"):
+		add(Problem, "Web folder", ".htaccess is a link to another file", "replace the link by a copy of the file")
+	case f.yes("htaccess_broken"):
+		add(Problem, "Web folder", "in .htaccess, the lines "+server.HtaccessBegin+" and "+server.HtaccessEnd+" do not fit together", "delete the lines of null in it")
+	case len(s.ways) == 0:
+		add(Problem, "Web folder", closedAdvice, "")
+	default:
+		text := web
+		if n := number(f.one("files")); n > 0 && len(f["part"]) == 0 {
+			text += fmt.Sprintf(", with %d other %s", n, plural(n, "file or folder", "files and folders"))
+		}
+		add(Fine, "Web folder", text, "")
+	}
+	if names := f["directive"]; len(names) > 0 {
+		add(Warning, "Web folder", "your own lines in .htaccess stay, and these still count: "+strings.Join(names, ", "), "")
+	}
+
+	switch f.one("cron") {
+	case "missing":
+		add(Warning, "cron", "this account has no cron: after a restart of the server, the app starts with the first visitor", "")
+	case "refused":
+		add(Warning, "cron", "this account may not use cron: after a restart of the server, the app starts with the first visitor", "ask the host to allow it")
+	case "broken":
+		add(Problem, "cron", "the lines of null in the crontab do not fit together", "delete them with crontab -e")
+	}
+	return notes
+}
+
+const closedAdvice = `other customers of this server could read .htaccess, which has to hold a secret of the app.
+Ask the host for one of these:
+- the web server runs as your user, or
+- the web folder belongs to the group of the web server, so that all others can be locked out`
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// Missing returns the settings that production needs and that have no value yet.
+func (s *Setup) Missing() (names []string) {
+	for _, name := range s.Settings.Environment() {
+		if !s.present[name] {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// Steps returns what is not yet as it should be, in the order in which it is done: what
+// visitors see comes last.
+func (s *Setup) Steps() (steps []Step, err error) {
+	f, base := s.seen, s.Account.Folder
+
+	// This computer.
+	var changes []string
+	if s.HostKey != nil {
+		changes = append(changes, "remember the key of the server in "+tilde(s.Keys.Folder))
+	}
+	if !s.Target.Saved(s.Root) {
+		changes = append(changes, "write "+remote.TargetFile+": where the server is, no secrets")
+	}
+	ignored := s.ignored()
+	if !ignored {
+		changes = append(changes, "add "+remote.TargetFile+" to .gitignore")
+	}
+	if len(changes) > 0 {
+		steps = append(steps, Step{Name: "This project", Where: Here, Changes: changes, Run: func(context.Context) (string, error) { return s.saveHere(ignored) }})
+	}
+	for _, mode := range []server.Mode{server.Read, server.Deploy} {
+		if s.Keys.Public(mode) != "" {
+			continue
+		}
+		step := Step{Name: "Read key", Where: Here, Changes: []string{"make a key that may only read the status and the log"}}
+		if mode == server.Deploy {
+			step.Name, step.Asks = "Deploy key", true
+			step.Changes = []string{"make a key that may deploy; you give it a passphrase, which each deploy asks for"}
+		}
+		step.Run = func(ctx context.Context) (string, error) {
+			return tilde(s.Keys.File(mode)), s.Keys.Make(ctx, mode, s.Name, s.Terminal)
+		}
+		steps = append(steps, step)
+	}
+
+	// The server.
+	if f.one("scripts") != "same" || f.one("base_mode") != "700" {
+		what := "make the folder " + base + ", only for this account, with the scripts of null"
+		if f.one("base") == "ours" {
+			what = "bring the scripts of null in " + base + " up to date"
+		}
+		steps = append(steps, Step{Name: "App folder", Where: There, Changes: []string{what}, Run: func(ctx context.Context) (string, error) {
+			_, err := s.Account.call(ctx, "folder", server.RemoteSh, server.RunSh)
+			return base, err
+		}})
+	}
+	var absent []string
+	for _, name := range []string{"ENV", "BASE_URL", "PORT", "APP_KEY", "PROXY_SECRET"} {
+		if !s.present[name] {
+			absent = append(absent, name)
+		}
+	}
+	mode := f.one("env_mode")
+	if len(absent) > 0 || mode != "600" {
+		var changes []string
+		if len(absent) > 0 {
+			changes = append(changes, "add to its .env: "+strings.Join(absent, ", ")+secretsStay(absent))
+		}
+		if mode != "" && mode != "600" {
+			changes = append(changes, "let only this account read .env")
+		}
+		steps = append(steps, Step{Name: "Settings", Where: There, Changes: changes, Run: func(ctx context.Context) (string, error) {
+			_, err := s.Account.call(ctx, "settings", s.Target.Address, f.one("port"))
+			if len(absent) == 0 {
+				return "protected", err
+			}
+			return strings.Join(absent, ", "), err
+		}})
+	}
+	if f.one("cron") == "ready" {
+		steps = append(steps, Step{Name: "cron", Where: There, Changes: []string{"add two lines to the crontab, which start the app after a restart of the server"},
+			Run: func(ctx context.Context) (string, error) {
+				_, err := s.Account.call(ctx, "schedule", s.files.cron)
+				return "at a restart of the server, and every 30 minutes if it does not run", err
+			}})
+	}
+	lines, err := s.lines()
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(lines, func(line string) bool { return line == "" || !slices.Contains(f["key"], line) }) {
+		steps = append(steps, Step{Name: "Access", Where: There, Changes: []string{"add both keys to ~/.ssh/authorized_keys, limited to one script of null"}, Run: s.installKeys})
+	}
+
+	// The web server.
+	restart := s.Live() != "" && len(absent) > 0
+	if !s.webReady() {
+		changes, loses := s.webChanges()
+		steps = append(steps, Step{Name: "Web server", Where: Public, Changes: changes, Loses: loses, Run: s.connect})
+	}
+	if restart {
+		steps = append(steps, Step{Name: "Restart", Where: Public, Changes: []string{"restart the app, so that it reads its new settings"}, Run: func(ctx context.Context) (string, error) {
+			return s.Live(), s.Account.Restart(ctx)
+		}})
+	}
+	if restart || !s.webReady() {
+		steps = append(steps, Step{Name: "Address", Where: Public, Run: s.checkAddress})
+	}
+	return steps, nil
+}
+
+// tilde shortens a path in the home folder of the person.
+func tilde(file string) string {
+	if home, err := os.UserHomeDir(); err == nil {
+		if below, ok := strings.CutPrefix(file, home+"/"); ok {
+			return "~/" + below
+		}
+	}
+	return file
+}
+
+func secretsStay(names []string) string {
+	if slices.Contains(names, "APP_KEY") || slices.Contains(names, "PROXY_SECRET") {
+		return "\n(the secrets among them are made on the server and never leave it)"
+	}
+	return ""
+}
+
+func (s *Setup) webReady() bool {
+	return slices.Contains(s.seen["part"], "same") && s.seen.one("page") == "same" && !s.seen.yes("exposed")
+}
+
+func (s *Setup) webChanges() (changes []string, loses string) {
+	f, web := s.seen, s.Account.Web
+	htaccess := "write " + path.Join(web, ".htaccess") + ", so that all requests go to the app"
+	if len(f["part"]) > 0 {
+		htaccess = "bring the part of null in " + path.Join(web, ".htaccess") + " up to date"
+	} else if f.one("htaccess") != "none" {
+		htaccess = "add a part to " + path.Join(web, ".htaccess") + ", so that all requests go to the app.\nA copy is made before, and your own lines stay"
+	}
+	changes = append(changes, htaccess, "let only this account and the web server read that file; if this needs it, close the web folder to others (mode 750)")
+	switch f.one("page") {
+	case "":
+		changes = append(changes, "add start.php, which starts the app if it does not run")
+	case "other":
+		changes = append(changes, "replace your own start.php, which null needs for itself, after a copy")
+	case "old":
+		changes = append(changes, "bring start.php up to date")
+	}
+	if n := number(f.one("files")); n > 0 && len(f["part"]) == 0 {
+		names := strings.Join(f["file"], ", ")
+		if n > len(f["file"]) {
+			names += fmt.Sprintf(" and %d more", n-len(f["file"]))
+		}
+		loses = "visitors will no longer see what is in this folder now: " + names + ".\nIt stays there, but from this moment all addresses lead to the app"
+	}
+	if s.Live() == "" {
+		changes = append(changes, `until the first deploy, visitors see "Starting, one moment."`)
+	}
+	return changes, loses
+}
+
+// ignored reports whether git leaves deploy.json alone, also where there is no git.
+func (s *Setup) ignored() bool {
+	err := exec.Command("git", "-C", s.Root, "check-ignore", "-q", remote.TargetFile).Run()
+	exit, failed := errors.AsType[*exec.ExitError](err)
+	return !failed || exit.ExitCode() != 1
+}
+
+func (s *Setup) saveHere(ignored bool) (string, error) {
+	if !ignored { // first, so that the file is never seen by git
+		file := filepath.Join(s.Root, ".gitignore")
+		content, err := os.ReadFile(file)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if len(content) > 0 && !bytes.HasSuffix(content, []byte("\n")) {
+			content = append(content, '\n')
+		}
+		content = append(content, "\n# Where the server is, from null setup\n/"+remote.TargetFile+"\n"...)
+		if err := os.WriteFile(file, content, 0o644); err != nil {
+			return "", err
+		}
+		s.todo = append(s.todo, Note{Warning, "This project", ".gitignore has a new line", "git commit -m \"Ignore deploy.json\" .gitignore"})
+	}
+	if s.HostKey != nil {
+		if err := s.Keys.Remember(*s.HostKey); err != nil {
+			return "", err
+		}
+	}
+	return remote.TargetFile, s.Target.Save(s.Root)
+}
+
+// installKeys also tries the read key, because some servers keep the list of keys elsewhere.
+// The deploy key would ask for its passphrase.
+func (s *Setup) installKeys(ctx context.Context) (string, error) {
+	lines, err := s.lines()
+	if err != nil {
+		return "", err
+	}
+	if slices.Contains(lines, "") {
+		return "", errors.New("a key is missing on this computer, run null setup again")
+	}
+	if _, err := s.Account.call(ctx, "keys", append([]string{"add"}, lines...)...); err != nil {
+		return "", err
+	}
+	key := remote.WithKey(s.Target, s.Keys, server.Read)
+	var out strings.Builder
+	if err := key.Run(ctx, nil, &out, "status"); err != nil {
+		if lost, ok := errors.AsType[*remote.Lost](err); ok {
+			return "", fmt.Errorf("the keys are in ~/.ssh/authorized_keys, but the server does not accept them (%w).\nSome hosts want them added or approved in their control panel; %s is the public part of one", lost, s.Keys.File(server.Read)+".pub")
+		}
+		return "", fmt.Errorf("the new keys do not work: %w", err)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(out.String()), "{") {
+		return "", errors.New("the server answers something else than the script of null to the new keys")
+	}
+	// The limit is what protects the server, so it is tried too. Without it the keys go again.
+	out.Reset()
+	err = key.Run(ctx, nil, &out, "echo not-limited")
+	failed, refused := errors.AsType[*remote.Failed](err)
+	why := ""
+	if !refused || failed.Code != 2 || strings.Contains(out.String(), "not-limited") {
+		why = "the server does not limit a key to one script"
+	} else if past, err := key.Unlimited(ctx); err != nil {
+		return "", err
+	} else if past {
+		why = "the server lets every key set BASH_ENV, and with it run anything.\nAsk the host to take BASH_ENV out of AcceptEnv in the settings of its ssh server"
+	}
+	if why != "" {
+		if _, err := s.Account.call(ctx, "keys", append([]string{"drop"}, lines...)...); err != nil {
+			return "", fmt.Errorf("%s.\nDelete both lines with null- in ~/.ssh/authorized_keys: %w", why, err)
+		}
+		return "", fmt.Errorf("%s.\nSo the new keys were taken out again", why)
+	}
+	return "both keys are limited to the script of null, and work", nil
+}
+
+// hints say what a value looks like.
+var hints = map[string]string{
+	"DATABASE_URL":      "the database: postgres://user:password@127.0.0.1:5432/name",
+	"SMTP_URL":          "the mail server: smtp://user:password@mail.example.com:587",
+	"MAIL_API_KEY":      "the key of the mail service",
+	"REDIS_URL":         "the Redis for the cache: redis://:password@host:6379/0",
+	"BACKUP_ENDPOINT":   "the storage for backups: https://s3.eu-1.example.com",
+	"BACKUP_REGION":     "the region of the storage, such as eu-1",
+	"BACKUP_BUCKET":     "the name of the bucket",
+	"BACKUP_ACCESS_KEY": "the name of the app's key for the bucket",
+	"BACKUP_SECRET_KEY": "the secret of that key",
+}
+
+// Hint says what the value of a setting looks like, or "".
+func Hint(name string) string { return hints[name] }
+
+var forms = map[string][]string{
+	"DATABASE_URL":    {"postgres://", "postgresql://"},
+	"SMTP_URL":        {"smtp://", "smtps://"},
+	"REDIS_URL":       {"redis://", "rediss://"},
+	"BACKUP_ENDPOINT": {"https://", "http://"},
+	"BASE_URL":        {"https://"},
+}
+
+// CheckValue finds what is certainly wrong with a value. The app checks more, and says so in
+// a deploy. The error does not have the value.
+func CheckValue(name, value string) error {
+	if _, err := EnvLine(name, value); err != nil {
+		return err
+	}
+	if starts := forms[name]; len(starts) > 0 && !slices.ContainsFunc(starts, func(start string) bool { return strings.HasPrefix(value, start) }) {
+		return fmt.Errorf("%s must start with %s", name, strings.Join(starts, " or "))
+	}
+	if name == "ENV" && value != "production" {
+		return errors.New("on a server ENV must be production")
+	}
+	return nil
+}
+
+// Todo says what is left before the first deploy. It asks the server about the database, if
+// its address is known.
+func (s *Setup) Todo(ctx context.Context) ([]Note, error) {
+	settings, _, err := s.Account.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.present = settings
+	todo := s.todo
+	if names := s.Missing(); len(names) > 0 {
+		text := "not yet set on the server:"
+		for _, name := range names {
+			text += "\n" + fmt.Sprintf("%-17s  %s", name, Hint(name))
+		}
+		fix := "null env set " + names[0]
+		if len(names) > 1 {
+			fix += ", and so on"
+		}
+		todo = append(todo, Note{Warning, "Settings", text, fix})
+	}
+	if names := s.Settings.Constants(); len(names) > 0 {
+		todo = append(todo, Note{Warning, "Code", strings.Join(names, ", ") + " " + plural(len(names), "is", "are") + " not yet set in " + project.SettingsFile, "set " + plural(len(names), "it", "them") + " there, and commit"})
+	}
+	f, err := s.Account.call(ctx, "database")
+	if err != nil {
+		return nil, err
+	}
+	return append(todo, databaseNotes(f.one("database"), cmp.Or(f.one("pg_dump"), s.seen.one("pg_dump")))...), nil
+}
+
+// databaseNotes compares the database with what the app needs. answer is its version as a
+// number, its encoding and its order of letters.
+func databaseNotes(answer, dump string) (notes []Note) {
+	const another = "make the backup of deploys possible: put the path of the right pg_dump into BACKUP_PG_DUMP"
+	add := func(text, fix string) { notes = append(notes, Note{Warning, "Database", text, fix}) }
+	fields := strings.Fields(answer)
+	switch {
+	case answer == "silent":
+		add("it does not answer with this DATABASE_URL", "null env set DATABASE_URL")
+	case len(fields) >= 2:
+		version := number(fields[0]) / 10000
+		major, _, _ := strings.Cut(dump, ".")
+		if version < 13 {
+			add(fmt.Sprintf("it is Postgres %d, and the app needs 13 or newer", version), "ask the host for a newer one")
+		}
+		if dump != "" && number(major) < version {
+			add(fmt.Sprintf("pg_dump on the server is version %s, older than the database, which is %d", dump, version), another)
+		}
+		if fields[1] != "UTF8" {
+			add("its encoding is "+fields[1]+", and the app needs UTF8", "make a new database with the encoding UTF8")
+		}
+		if len(fields) >= 3 && (fields[2] == "C" || fields[2] == "POSIX") {
+			add("it sorts by bytes, so that č and ž come after z", "if the app has such names, make the database with a locale such as en_US.UTF-8, before the first deploy")
+		}
+	}
+	if dump == "" {
+		add("the server has no pg_dump in its PATH, which deploys need before they change tables", another)
+	}
+	return notes
+}
