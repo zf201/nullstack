@@ -227,6 +227,7 @@ func TestAcceptedMessageIsSent(t *testing.T) {
 }
 
 func TestSMTPURL(t *testing.T) {
+	needsSMTP(t)
 	for url, want := range map[string]smtpSender{
 		"smtp://user:p%40ss@mail.example.com:2525": {host: "mail.example.com", port: 2525, user: "user", password: "p@ss"},
 		"smtp://mail.example.com":                  {host: "mail.example.com", port: 587},
@@ -251,6 +252,7 @@ func TestSMTPURL(t *testing.T) {
 }
 
 func TestMalformedSMTPURL(t *testing.T) {
+	needsSMTP(t)
 	for _, url := range []string{
 		"", "secret", "mail.example.com:587", "http://user:secret@mail.example.com",
 		"smtp://", "smtp://:587", "smtp://user:secret@", "smtp://user:secret@mail.example.com:port",

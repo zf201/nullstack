@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"example.com/app/internal/settings"
 )
 
 func valid(overrides map[string]string) func(string) string {
@@ -17,6 +19,7 @@ func valid(overrides map[string]string) func(string) string {
 		"APP_KEY":      "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "smtp://mail.example.com:587",
+		"MAIL_API_KEY": "key",
 	}
 	for k, v := range overrides {
 		env[k] = v
@@ -41,6 +44,7 @@ func TestLoadDefaults(t *testing.T) {
 		DatabaseURL: "postgres://app:app@127.0.0.1:5432/app",
 		BaseURL:     "http://127.0.0.1:8080",
 		SMTPURL:     "smtp://mail.example.com:587",
+		MailKey:     "key",
 		MailFrom:    "app@example.com",
 		AppKey:      []byte("0123456789abcdef0123456789abcdef"),
 		Port:        8080,
@@ -122,12 +126,16 @@ func TestHTTPS(t *testing.T) {
 	}
 }
 
-func TestLoadNeedsSMTPOnlyInProduction(t *testing.T) {
-	_, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": "https://app.example.com", "SMTP_URL": ""}))
-	wantError(t, err, "SMTP_URL")
+func TestLoadNeedsMailOnlyInProduction(t *testing.T) {
+	name := "SMTP_URL"
+	if !settings.UsesSMTP {
+		name = "MAIL_API_KEY"
+	}
+	_, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": "https://app.example.com", name: ""}))
+	wantError(t, err, name)
 
-	if _, err := Load(valid(map[string]string{"ENV": "test", "SMTP_URL": ""})); err != nil {
-		t.Errorf("test env without SMTP_URL: %v", err)
+	if _, err := Load(valid(map[string]string{"ENV": "test", name: ""})); err != nil {
+		t.Errorf("test env without %s: %v", name, err)
 	}
 }
 

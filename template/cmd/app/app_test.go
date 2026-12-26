@@ -286,6 +286,9 @@ func TestRunServeLogsWhyItEnded(t *testing.T) {
 		"wrong mail server": {"SMTP_URL", "smtp://user:s3cret/x@mail.example.com", "SMTP_URL must"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if c.setting == "SMTP_URL" && !settings.UsesSMTP {
+				t.Skip("settings.UsesSMTP is false")
+			}
 			setEnv(t, "DATABASE_URL", migrated)
 			t.Setenv("PORT", freePort(t))
 			t.Setenv(c.setting, c.value)
@@ -323,6 +326,9 @@ func TestRunServeLogsWhyItEnded(t *testing.T) {
 }
 
 func TestRunServeChecksTheMailServer(t *testing.T) {
+	if !settings.UsesSMTP {
+		t.Skip("settings.UsesSMTP is false")
+	}
 	setEnv(t, "SMTP_URL", "smtp://user:s3cret/x@mail.example.com")
 	var stdout, stderr testkit.Buffer
 	code := run(t.Context(), []string{"serve"}, &stdout, &stderr)
@@ -574,6 +580,7 @@ func setEnv(t *testing.T, name, value string) {
 		"APP_KEY":      testKey,
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "",
+		"MAIL_API_KEY": "",
 		"LOG_FILE":     "",
 		"CACHE_URL":    "",
 		"BACKUP":       "off",

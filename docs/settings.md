@@ -60,6 +60,10 @@ The mail server. Required in production only; without it, mail is printed.
 - `smtp://user:password@host:587` switches to TLS with STARTTLS. Only a mail server on the same machine, such as `smtp://localhost:25`, is used without TLS.
 - `smtps://user:password@host:465` uses TLS from the start.
 
+### `MAIL_API_KEY`
+
+The key for the API of a mail service. It takes the place of `SMTP_URL` if `UsesSMTP` in `internal/settings/settings.go` is `false`: see [Use a mail service](jobs-and-mail.md#use-a-mail-service).
+
 ## Backups
 
 Production needs these, or `BACKUP=off`. On your computer leave them empty, and there are none. As soon as one is set, all but `BACKUP_PG_DUMP` are required. [Backups](backups.md) shows how to get the values.

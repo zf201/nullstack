@@ -29,6 +29,7 @@ func setEnv(t *testing.T, name, value string) {
 		"APP_KEY":      testKey,
 		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "smtp://mail.example.com",
+		"MAIL_API_KEY": "key",
 		"BACKUP":       "off",
 	} {
 		t.Setenv(k, v)

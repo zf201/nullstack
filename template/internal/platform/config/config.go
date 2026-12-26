@@ -16,6 +16,7 @@ import (
 
 	"example.com/app/internal/platform/backup"
 	"example.com/app/internal/platform/cache"
+	"example.com/app/internal/settings"
 )
 
 // Config holds every setting of the app.
@@ -24,6 +25,7 @@ type Config struct {
 	DatabaseURL string
 	BaseURL     string
 	SMTPURL     string
+	MailKey     string // for the API of a mail service, unless settings.UsesSMTP
 	MailFrom    string
 	Port        int
 	// AppKey is the secret for the hashes that only this app can make.
@@ -75,6 +77,7 @@ func Load(getenv func(string) string) (Config, error) {
 		DatabaseURL: required("DATABASE_URL"),
 		BaseURL:     required("BASE_URL"),
 		SMTPURL:     getenv("SMTP_URL"),
+		MailKey:     getenv("MAIL_API_KEY"),
 		MailFrom:    required("MAIL_FROM"),
 		Port:        8080,
 	}
@@ -93,7 +96,11 @@ func Load(getenv func(string) string) (Config, error) {
 			problem("BASE_URL", "BASE_URL must be on this computer, such as http://127.0.0.1:5173, because ENV="+c.Env+" has fewer checks; a server needs ENV=production")
 		}
 	case "production":
-		required("SMTP_URL")
+		if settings.UsesSMTP {
+			required("SMTP_URL")
+		} else {
+			required("MAIL_API_KEY")
+		}
 		if c.BaseURL != "" && !strings.HasPrefix(c.BaseURL, "https://") {
 			problem("BASE_URL", "BASE_URL must start with https:// in production")
 		}

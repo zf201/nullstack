@@ -231,18 +231,6 @@ func openLogFile(path string) (io.WriteCloser, error) {
 	return file, nil
 }
 
-// newSender prints mail when there is no mail server, which production requires.
-func newSender(cfg config.Config, stdout io.Writer) (mail.Sender, error) {
-	if cfg.SMTPURL == "" {
-		return mail.NewConsole(stdout), nil
-	}
-	sender, err := mail.NewSMTP(cfg.SMTPURL, cfg.MailFrom)
-	if err != nil {
-		return nil, fmt.Errorf("SMTP_URL %w", err)
-	}
-	return sender, nil
-}
-
 // closePool waits only a moment for connections in use: a request or job that was
 // cut off may never give its connection back.
 func closePool(pool *pgxpool.Pool, l *slog.Logger, limit time.Duration) {

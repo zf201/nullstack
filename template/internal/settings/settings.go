@@ -92,6 +92,10 @@ const (
 
 // Mail
 const (
+	// UsesSMTP says how mail leaves the app. If true, through the mail server of
+	// SMTP_URL. If false, through the API of a mail service with MAIL_API_KEY: write
+	// its sender in cmd/app/mail.go. The tests of SMTP are skipped then.
+	UsesSMTP = true
 	// MailTimeout is how long sending one message may take.
 	MailTimeout = 30 * time.Second
 )

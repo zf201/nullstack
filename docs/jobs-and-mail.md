@@ -160,4 +160,73 @@ Email: ana@example.com
 --- end of mail ---
 ```
 
-To send real mail, set [`SMTP_URL`](settings.md#smtp_url). Production requires it.
+To send real mail, set [`SMTP_URL`](settings.md#smtp_url), or [use the API of a mail service](#use-a-mail-service). Production requires one of them.
+
+## Use a mail service
+
+Most mail services also offer SMTP. Then put their address, user and password into `SMTP_URL`, and you are done.
+
+To use the API of a service instead, for example because your server may not connect to mail servers, write your own `mail.Sender`. All mail goes through it: the codes to sign in, the mails of your modules and the alarm of the backups. Nothing else changes.
+
+1. Add `internal/platform/mail/service.go`. Address and fields differ between services, so take them from the documentation of yours:
+
+```go
+package mail
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	"example.com/app/internal/settings"
+)
+
+const serviceURL = "https://api.mail-service.example/emails"
+
+type service struct{ url, key, from string }
+
+// NewService returns a sender that uses the API of our mail service.
+func NewService(key, from string) Sender {
+	return service{url: serviceURL, key: key, from: from}
+}
+
+func (s service) Send(ctx context.Context, m Message) error {
+	ctx, cancel := context.WithTimeout(ctx, settings.MailTimeout)
+	defer cancel()
+	body, err := json.Marshal(map[string]string{
+		"from": s.from, "to": m.To, "subject": oneLine(m.Subject), "text": m.Text, "html": m.HTML,
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("send mail: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		// Without the answer, which could quote the mail and so the code in it.
+		return fmt.Errorf("send mail: the mail service answered %s", res.Status)
+	}
+	return nil
+}
+```
+
+2. In `internal/settings/settings.go`, set `UsesSMTP = false`. Production then requires [`MAIL_API_KEY`](settings.md#mail_api_key) in place of `SMTP_URL`, and the tests of SMTP are skipped.
+3. In `cmd/app/mail.go`, return your sender in place of the error that is there. Without a key, `null dev` still prints the mail:
+
+```go
+return mail.NewService(cfg.MailKey, cfg.MailFrom), nil
+```
+
+4. Test the sender with `httptest.NewServer`: what it sends, and that a refusal is an error.
+
+An error makes the job run again, so return one whenever the mail was not accepted.

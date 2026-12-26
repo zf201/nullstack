@@ -108,7 +108,10 @@ func dev(ctx context.Context, t *tool, args []string) error {
 		}
 		finished(out, "Web", "ready", begin).write(out)
 		mail := "is printed here, also the codes to sign in"
-		if cfg.SMTPURL != "" {
+		switch {
+		case !settings.UsesSMTP && cfg.MailKey != "":
+			mail = "goes to the mail service of MAIL_API_KEY"
+		case settings.UsesSMTP && cfg.SMTPURL != "":
 			mail = "goes to the server of SMTP_URL"
 		}
 		fmt.Fprintf(out, "\n%s %s\n", paint(out, green, "➜ Open"), paint(out, bold+cyan, fmt.Sprintf("  http://127.0.0.1:%d", web)))

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"example.com/app/internal/settings"
 )
 
 // smtpServer is a mail server on a loopback port that keeps what it receives.
@@ -41,8 +43,17 @@ type receivedMail struct {
 	headerBody string
 }
 
+// needsSMTP skips a test in an app that sends its mail another way.
+func needsSMTP(t *testing.T) {
+	t.Helper()
+	if !settings.UsesSMTP {
+		t.Skip("settings.UsesSMTP is false")
+	}
+}
+
 func startSMTP(t *testing.T, b behaviour) *smtpServer {
 	t.Helper()
+	needsSMTP(t)
 	web := httptest.NewTLSServer(nil) // only for its certificate, which names 127.0.0.1
 	s := &smtpServer{behaviour: b, certificate: web.TLS.Certificates[0], roots: x509.NewCertPool()}
 	s.roots.AddCert(web.Certificate())
