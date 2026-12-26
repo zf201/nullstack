@@ -89,7 +89,7 @@ if planned.Day() != 1 { // or Weekday() != time.Monday
 }
 ```
 
-Do not use today's date for this: a job that is made up for, or repeated after midnight, runs later than the day it was planned for. In the key of `InsertOnceTx`, use the planned day too.
+Do not use today's date for this: a job that is made up for, or repeated after midnight, runs later than the day it was planned for. The key of `InsertOnceTx` has the day that the mail is about: the planned day for a monthly report, and today for what is due today.
 
 Only the last missed time is made up for. So if no app runs from that time on the 1st until the same time on the 2nd, nothing is sent that month. If you run the job by hand, the planned day is today.
 
@@ -187,6 +187,8 @@ tasks.RegisterJobs(p.jobs, taskService, userService, p.sender)
 - **What a key is.** It holds IDs and days, no address: it stays in the table `job_keys` and in the backups for 400 days. After that it works again, so put the day, the month or the year in it.
 - **To send one again** while you develop, delete its key: `echo "DELETE FROM job_keys WHERE kind = 'tasks.due_mail'" | null db shell`.
 - **It is about saving.** The one job that was saved may still [run twice](#add-a-job), and then sends a second mail. That is rare, and better than none.
+- **If `InsertOnceTx` returns an error,** return it, so that the transaction is undone. Otherwise the key could be saved without its job.
+- **For many thousands of users,** use one transaction for each part of them. Here all are in one, and a job has a minute (`JobTimeout` in `settings.go`): if that is too short, everything is undone, and each new attempt ends the same way. The keys make it safe to stop between two parts.
 - **Test it** with `testkit.RunJob(t, client, "tasks.due")` twice: `testkit.WaitingJobs(t, pool, "tasks.due_mail")` must have one job for each user.
 
 ## Run a job now
