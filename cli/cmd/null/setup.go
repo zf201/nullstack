@@ -587,7 +587,7 @@ func (c *serverCommand) offerRestart(a *setup.Account, live string) error {
 		return err
 	}
 	if !agreed {
-		fmt.Fprintln(c.out, "Not restarted. The next deploy or restart will use it.")
+		fmt.Fprintln(c.out, "Not restarted. The next null deploy, null restart or null setup does it.")
 		return nil
 	}
 	begin := time.Now()
@@ -595,7 +595,10 @@ func (c *serverCommand) offerRestart(a *setup.Account, live string) error {
 	err = a.Restart(c.ctx)
 	done()
 	if err != nil {
-		return fmt.Errorf("the new settings are saved, but the app does not work with them.\nThe server says:\n%w", err)
+		if isLost(err) {
+			return fmt.Errorf("%w\nThe settings are saved. The server finishes a restart alone; null status shows how the app is", err)
+		}
+		return fmt.Errorf("the settings are saved, but %w", restartProblem(err))
 	}
 	finished(c.out, "Restart", live, begin).write(c.out)
 	return nil

@@ -119,6 +119,10 @@ func (c *serverCommand) listSettings() error {
 	defer end()
 	done := during(c.out, "asking the server")
 	present, _, err := account.List(c.ctx)
+	due := false
+	if err == nil {
+		due, err = account.RestartDue(c.ctx)
+	}
 	done()
 	if err != nil {
 		return err
@@ -154,6 +158,10 @@ func (c *serverCommand) listSettings() error {
 	slices.Sort(unknown)
 	for _, name := range unknown {
 		c.setting(warn, name, "is on the server, but this version of the app does not know it")
+	}
+	if due {
+		fmt.Fprintln(c.out)
+		finding{mark: warn, text: "The app still runs with settings from before the last change: null restart"}.brief(c.out)
 	}
 	return nil
 }

@@ -73,6 +73,7 @@ You can also connect it at once. Then visitors see "Starting, one moment." until
 | `.env` | the settings, readable only by your account |
 | `remote.sh` | the only script that the two keys may run |
 | `run.sh` | keeps the app running |
+| `restart-due` | only there while the app runs with settings from before a change |
 | `before-setup/` | how things were before: copies of `.htaccess`, `start.php`, the crontab and `authorized_keys`, each if there was one |
 
 **In the web folder:** a part of `.htaccess` between the lines `# BEGIN nullstack` and `# END nullstack`, and `start.php`, which starts the app if it does not run. Your own lines in `.htaccess` stay, below that part. Do not change anything between the two lines: the next `null setup` writes it again.
@@ -111,7 +112,7 @@ null env set SMTP_URL
 null env remove REDIS_URL
 ```
 
-`set` asks for the value without showing it. A long one can come from a file or another program: `null env set BACKUP_SECRET_KEY < secret.txt`. After a new `DATABASE_URL`, it also tries whether the database answers. The app reads its settings only when it starts, so both offer to restart it. Visitors do not notice that: the app is first tried with the new settings, and if it does not start with them, the one that runs goes on.
+`set` asks for the value without showing it. A long one can come from a file or another program: `null env set BACKUP_SECRET_KEY < secret.txt`. After a new `DATABASE_URL`, it also tries whether the database answers. The app reads its settings only when it starts, so both offer to restart it. Visitors do not notice that: the app is first tried with the new settings, and if it does not start with them, the one that runs goes on. If you say no, the server remembers that a restart is due: `null env` says so, and the next `null setup` does it.
 
 [Settings](settings.md) explains each of them. `PORT` and `PROXY_SECRET` have to be the same for the app and for the web server, so `null setup` makes them. For another secret:
 
@@ -120,7 +121,7 @@ null env remove PROXY_SECRET
 null setup
 ```
 
-Until the app has restarted, about ten seconds, visitors see an error.
+This restarts the app and changes `.htaccess` in the same moment, in which visitors can see an error. If the connection breaks in the middle, run `null setup` again: it finishes the work.
 
 ## Deploy
 
@@ -150,7 +151,7 @@ The old version answers until the new one does, so visitors notice nothing, exce
 
 While `null deploy` runs, the old version works with the new tables. `null check` refuses migrations for which that is not safe; [those take two deploys](add-a-field.md#remove-or-change-a-field).
 
-**The first deploy** works the same. If the web server does not lead to the app yet, it says so at the end; run `null setup` again, which connects it.
+**The first deploy** works the same. If the web server does not lead to the app yet, it says so at the end; run `null setup` again, which connects it. That is always so if [a site stayed visible](#if-the-domain-already-has-a-site).
 
 **The name of a version** is the time of its commit, in UTC, and the commit: `20270131-140509-3f2a91c4b5d6`. So the same commit is always the same version, and a second try goes on with what is already there.
 
@@ -208,6 +209,7 @@ The app reads its settings only when it starts. `null env set` offers a restart 
 - after `null update`, to bring the scripts on the server up to date,
 - when the domain moves: answer `no` to the question whether `deploy.json` is right, and afterwards run `null env set BASE_URL`,
 - after the first deploy, if the domain [had a site before](#if-the-domain-already-has-a-site),
+- if a restart is due, or somebody changed `PORT` or `PROXY_SECRET` in `.env` by hand,
 - on the computer of a colleague,
 - if somebody changed `.htaccess`, its rights or the crontab.
 
@@ -221,6 +223,9 @@ The app reads its settings only when it starts. `null env set` offers a restart 
 | the web server does not pass requests on, or refuses what null needs | ask the host for the modules that the message names |
 | other customers could read `.htaccess` | ask the host for one of the two things that the message names. If it offers neither, this account is not safe for the app |
 | the server does not accept a key | some hosts want each key approved in their control panel; the message names the folder with the files to add there. Then run `null setup` again |
+| null could not find out whether both keys work | the connection broke, or the server lets nobody in for a while after failed logins. The keys stay. Run `null setup` again in some minutes |
+| another null setup is trying this web folder | wait until it is done, or a minute after it was broken off |
+| visitors get 403, because the app has another `PROXY_SECRET` | `null restart` |
 | the server does not limit a key, or lets it set `BASH_ENV` | the keys are taken out again, because they would open the whole account. Ask the host for what the message says |
 | the web server answers 500 with the `.htaccess` of null | right after a change, the old state is back already. Later, `null setup` offers to put the web folder back as it was. Look into the error log, in the control panel, and at your own lines in the file |
 | this account cannot read a file | nothing was changed there. Look at its rights with `ls -l` |
