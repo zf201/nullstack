@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -167,7 +166,7 @@ func FuzzReadSQL(f *testing.F) {
 		}
 		for _, u := range found {
 			if last := strings.Count(sql, "\n") + 1; u.line < 1 || u.line > last {
-				t.Error(fmt.Sprintf("line %d of %d", u.line, last))
+				t.Errorf("line %d of %d", u.line, last)
 			}
 		}
 	})

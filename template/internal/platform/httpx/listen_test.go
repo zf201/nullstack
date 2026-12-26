@@ -25,7 +25,7 @@ func TestTwoVersionsShareAPort(t *testing.T) {
 
 	// Once the old one has closed, the new one gets every request.
 	first.Close()
-	go http.Serve(second, http.NotFoundHandler()) //nolint:gosec // a test
+	go http.Serve(second, http.NotFoundHandler())
 	for range 20 {
 		res, err := http.Get("http://" + second.Addr().String())
 		if err != nil {

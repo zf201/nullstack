@@ -113,9 +113,10 @@ func (m *migrationReader) statement(tokens []sqlToken, inBlock bool) {
 			s.next()
 		}
 		for _, t := range s.tokens {
-			if t.kind == sqlDollar {
+			switch t.kind {
+			case sqlDollar:
 				m.read(readSQL(t.text, t.line), true)
-			} else if t.kind == sqlString {
+			case sqlString:
 				m.add(line, "DO with its code in single quotes cannot be checked: put it between $$ and $$")
 			}
 		}
