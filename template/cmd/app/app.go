@@ -63,6 +63,7 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache 
 	if err != nil {
 		return nil, nil, err
 	}
+	jobs.RegisterJobs(jobClient)
 	cache.RegisterJobs(jobClient, appCache)
 	if cfg.Backup != nil {
 		backup.RegisterJobs(jobClient, backup.New(*cfg.Backup, cfg.DatabaseURL, version), sender, l)
