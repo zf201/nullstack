@@ -750,14 +750,17 @@ func (m *module) Shown() []field {
 
 func (m *module) ShowsDays() bool { return uses(m.Details(), "date") }
 
-func (m *module) InList(kind string) bool { return uses(m.Shown(), kind) }
+// ListsMoney reports whether the list shows an amount, in a column or on a phone.
+func (m *module) ListsMoney() bool {
+	return uses(m.Shown(), "money") || strings.Contains(strings.Join(m.Secondary(), " "), "formatMoney")
+}
 
 // maxSecondary is how many facts fit below the name on a phone, on one line or two.
 const maxSecondary = 3
 
 // Secondary is what a phone shows below the label, where there is no room for columns:
-// of the fields in the list the first choice, day, amount and yes or no, then what the
-// record belongs to, and another text.
+// the first choice, day, amount and yes or no, then what the record belongs to, and
+// another text. They need not be among the columns.
 func (m *module) Secondary() (parts []string) {
 	add := func(part string) {
 		if len(parts) < maxSecondary {
@@ -765,8 +768,8 @@ func (m *module) Secondary() (parts []string) {
 		}
 	}
 	first := func(show func(f field) string, kinds ...string) {
-		for _, f := range m.Shown() {
-			if slices.Contains(kinds, strings.TrimSuffix(f.Kind, "?")) {
+		for _, f := range m.Fields {
+			if f.JSON != m.Label.JSON && slices.Contains(kinds, strings.TrimSuffix(f.Kind, "?")) {
 				add(show(f))
 				return
 			}
