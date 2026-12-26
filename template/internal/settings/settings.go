@@ -24,6 +24,10 @@ const (
 const (
 	// MaxBodyBytes limits a request body, unless the operation sets its own limit.
 	MaxBodyBytes = 1 << 20 // 1 MB
+	// RequestReadTimeout is how long a request body may take to arrive, such as a file from
+	// a phone with a bad connection, unless the operation sets its own BodyReadTimeout. When
+	// the app stops, ShutdownTimeout cuts off an upload that needs longer than that.
+	RequestReadTimeout = 30 * time.Second
 	// ShutdownTimeout is how long open requests may take to finish when the app stops.
 	ShutdownTimeout = 8 * time.Second
 )
@@ -148,7 +152,7 @@ const (
 	BackupReplacedDays = 7
 	// BackupsKept is how many backups "app backup --keep" leaves in its folder on the
 	// server. A deploy makes one before it changes the tables, also if UsesBackups is
-	// false. Each is as large as the data, packed.
+	// false. Each is as large as the data, packed. It must be at least 1.
 	BackupsKept = 7
 )
 

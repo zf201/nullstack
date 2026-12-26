@@ -116,6 +116,9 @@ func (a *API) prepare(access Access, op *huma.Operation) {
 	if op.MaxBodyBytes == 0 {
 		op.MaxBodyBytes = settings.MaxBodyBytes // Huma has no limit of its own for uploads
 	}
+	if op.BodyReadTimeout == 0 {
+		op.BodyReadTimeout = requestReadTimeout // Huma's own is 5 seconds
+	}
 	a.operations = append(a.operations, OperationInfo{Method: op.Method, Path: op.Path, ID: op.OperationID, Access: access})
 }
 

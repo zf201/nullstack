@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"io"
@@ -11,6 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"example.com/app/internal/settings"
 )
 
 var discard = slog.New(slog.DiscardHandler)
@@ -133,6 +138,65 @@ func TestOptionsForAllReachesTheHandler(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusForbidden {
 		t.Errorf("status = %d, want that of the handler", res.StatusCode)
+	}
+}
+
+// A phone with a bad connection needs longer for a file than Huma would wait. But a body
+// that never comes ends, also where no operation reads it.
+func TestBodiesHaveTimeToArrive(t *testing.T) {
+	if settings.RequestReadTimeout < 10*time.Second {
+		t.Errorf("RequestReadTimeout = %v is short for a phone", settings.RequestReadTimeout)
+	}
+	defer func(d time.Duration) { requestReadTimeout = d }(requestReadTimeout)
+	requestReadTimeout = 500 * time.Millisecond
+
+	type input struct {
+		Body struct {
+			Name string `json:"name"`
+		}
+	}
+	mux := http.NewServeMux()
+	api := NewAPI(mux, "v1", nil, nobody{}, discard)
+	save := func(context.Context, *input) (*struct{}, error) { return nil, nil }
+	Register(api, Public(), huma.Operation{OperationID: "save", Method: "POST", Path: "/api/public"}, save)
+	Register(api, SignedIn(), huma.Operation{OperationID: "save-mine", Method: "POST", Path: "/api/mine"}, save)
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config = newServer(mux, discard)
+	srv.Start()
+	defer srv.Close()
+
+	for name, c := range map[string]struct {
+		path   string
+		pause  time.Duration // in the middle of the body
+		status int
+	}{
+		"slow":                      {"/api/public", 200 * time.Millisecond, http.StatusNoContent},
+		"never":                     {"/api/public", time.Minute, http.StatusRequestTimeout},
+		"never, and not signed in":  {"/api/mine", time.Minute, http.StatusUnauthorized},
+		"never, where nothing is":   {"/api/nothing", time.Minute, http.StatusNotFound},
+		"never, outside of the API": {"/nothing", time.Minute, http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(4 * time.Second)) // shorter than Huma's own limit
+			io.WriteString(conn, "POST "+c.path+" HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 14\r\n\r\n{\"name\"")
+			if c.pause < time.Second {
+				time.Sleep(c.pause)
+				io.WriteString(conn, ":\"Ana\"}")
+			}
+			res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatalf("no answer: %v", err)
+			}
+			res.Body.Close()
+			if res.StatusCode != c.status {
+				t.Errorf("status = %d, want %d", res.StatusCode, c.status)
+			}
+		})
 	}
 }
 

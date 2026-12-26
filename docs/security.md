@@ -12,7 +12,7 @@ This page says what a new project protects, how, and what is still missing.
 
 - **Every operation says who may call it.** Without `httpx.SignedIn()` or `httpx.Public()`, the app does not start. `null routes` shows the list.
 - **Signing in** works without passwords, with a code by mail that works once. The database holds only hashes of codes and sessions. See [Accounts and sign-in](sign-in.md#how-it-is-protected).
-- **Input is checked twice**: by the tags on the Go types, and by the service. The database has limits of its own. A request may have 1 MB.
+- **Input is checked twice**: by the tags on the Go types, and by the service. The database has limits of its own. A request may have 1 MB, and 30 seconds to arrive (`MaxBodyBytes` and `RequestReadTimeout` in `settings.go`).
 - **SQL is never put together from text.** The generated code sends the values separately from the SQL.
 - **Other sites cannot change data for your user.** When a page of another site sends a request that can change data (POST, PUT, PATCH, DELETE), it is refused, unless [`AllowedOrigins`](settings.md#allowed-origins) lists that site. So you need no CSRF tokens, as long as you follow one rule: **never change data in a GET operation**. A GET from another site does run, although that site cannot read the answer.
 - **The browser loads only from your own app.** A Content Security Policy blocks other addresses and all inline scripts and styles. Other sites cannot show your app in a frame. This holds for the built app: under `null dev` the pages come from Vite, without this policy, so try the built app before you rely on something from another address. To allow an address, see [Settings](settings.md#constants-in-settingsgo).
