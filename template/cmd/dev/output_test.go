@@ -124,8 +124,8 @@ func TestLogForPeople(t *testing.T) {
 			entry(`"level":"INFO","msg":"a      b","x":"c     17:00:02"`),
 			head + `a<6 spaces>b x="c<5 spaces>17:00:02"` + "\n",
 		},
-		"a detail":             {entry(`"level":"DEBUG","msg":"cache"`), head + "debug cache\n"},
-		"a warning":            {entry(`"level":"WARN","msg":"slow"`), head + "! slow\n"},
+		"a detail":  {entry(`"level":"DEBUG","msg":"cache"`), head + "debug cache\n"},
+		"a warning": {entry(`"level":"WARN","msg":"slow"`), head + "! slow\n"},
 		"an error with a stack": {
 			entry(`"level":"ERROR","msg":"panic","error":"oh no","stack":"one\n\ttwo\n"`),
 			head + "✗ panic error=\"oh no\"\n                 │ stack:\n                 │ one\n                 │ \ttwo\n",
