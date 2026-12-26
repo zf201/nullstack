@@ -68,16 +68,18 @@ func TestHelpOfOwnCommands(t *testing.T) {
 
 // Projects cannot import this module, but their commands look the same.
 func TestProjectsLookTheSame(t *testing.T) {
-	here, err := os.ReadFile("console.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	there, err := os.ReadFile(filepath.Join(templateFolder(t), "cmd", "dev", "console.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(here) != string(there) {
-		t.Error("console.go and template/cmd/dev/console.go differ: copy the change to the other one")
+	for _, name := range []string{"console.go", "logline.go"} {
+		here, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		there, err := os.ReadFile(filepath.Join(templateFolder(t), "cmd", "dev", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(here) != string(there) {
+			t.Errorf("%s and template/cmd/dev/%s differ: copy the change to the other one", name, name)
+		}
 	}
 }
 
