@@ -18,7 +18,7 @@ A name says which app, the host of its [`BASE_URL`](settings.md#base_url), when 
 
 - **Uploaded files, and everything else that is not in the database.** If your app keeps files, back them up separately.
 - **The settings of the server**, such as passwords. Keep a copy where your team keeps its secrets.
-- **The rows of the tables in `BackupWithoutRows`** in `internal/settings/settings.go`, such as the cache. The tables are there, but empty. Add a table to that list if its rows are of no use after a restore, or would let somebody sign in. A test fails if a table in the list does not exist, or if another table refers to its rows.
+- **The rows of the tables in `BackupWithoutRows`** in `internal/settings/settings.go`, such as the cache. The tables are there, but empty. A table with the same name in another schema, such as of another app, keeps its rows. Add a table to that list if its rows are of no use after a restore, or would let somebody sign in. A test fails if a table in the list does not exist, or if another table refers to its rows.
 
 ## Set it up
 

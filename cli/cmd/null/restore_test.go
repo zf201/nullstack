@@ -147,6 +147,17 @@ func TestRestore(t *testing.T) {
 		t.Error("it runs, or something was changed")
 	}
 
+	t.Log("the host has made the schema of the backup")
+	asAna("shop", `CREATE SCHEMA "my App"; CREATE TABLE "my App".t (id int)`)
+	s.Shell(`PGPASSWORD=root-secret pg_dump -Fc -h 127.0.0.1 -p ` + port + ` -U postgres shop > apps/shop/backups/schema.dump`)
+	asAna("shop", `DROP SCHEMA "my App" CASCADE`)
+	asAna("next", `CREATE SCHEMA "my App"`)
+	got = answer("next", "backups/schema.dump")
+	if code := got.End(); code != 1 || !strings.Contains(got.Output(), "already exists") || !strings.Contains(got.Output(), `Delete the empty one in the new database, DROP SCHEMA "my App", and restore again`) {
+		t.Errorf("exit code %d\n%s", code, got.Output())
+	}
+	asAna("next", `DROP SCHEMA "my App"`)
+
 	t.Log("from the storage, while the app is stopped")
 	got = answer("next", inStorage)
 	if code := got.End(); code != 0 {

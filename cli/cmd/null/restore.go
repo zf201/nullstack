@@ -380,6 +380,11 @@ FOR command IN SELECT unnest(array_agg(format($f$DROP %s IF EXISTS %s CASCADE$f$
 ) AS mine WHERE owner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
 LOOP EXECUTE command; END LOOP; END $$`
 
+var (
+	schemaExists = regexp.MustCompile(`schema "(.+)" already exists`)
+	plainName    = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`) // that SQL takes without quotes
+)
+
 // run does it. Every error says how the app is then, and what to do.
 func (r *restoration) run() error {
 	const again = "To try again: null restore "
@@ -413,6 +418,13 @@ func (r *restoration) run() error {
 			state = "The new database is still empty. "
 		case strings.Contains(err.Error(), "it is loaded"):
 			state = "The new database has the backup in it, so take another one, or empty it. "
+		}
+		if schema := schemaExists.FindStringSubmatch(err.Error()); schema != nil {
+			name := schema[1]
+			if !plainName.MatchString(name) {
+				name = `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+			}
+			state += "The backup makes this schema itself.\nDelete the empty one in the new database, DROP SCHEMA " + remote.Printable(name) + ", and restore again. "
 		}
 		return r.failed("Load", err, stays+"\n"+state+again+r.name)
 	}
