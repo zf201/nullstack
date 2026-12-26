@@ -37,7 +37,13 @@ type site struct {
 // with few processors it can be more than Go would allow.
 func TestMain(m *testing.M) {
 	flag.Parse()
-	flag.Set("test.parallel", "6")
+	parallel := "6"
+	flag.Visit(func(f *flag.Flag) { // unless go test -parallel says something else
+		if f.Name == "test.parallel" {
+			parallel = f.Value.String()
+		}
+	})
+	flag.Set("test.parallel", parallel)
 	os.Exit(m.Run())
 }
 
@@ -765,13 +771,31 @@ func TestHiddenSockets(t *testing.T) {
 	}
 }
 
+// Most versions start at once, and say so before the script looks.
+func TestHiddenSocketsAtOnce(t *testing.T) {
+	s := newSite(t, "/home/site/app", quick)
+	s.script(replaceOnce(t, s.Shell(`cat "$1/remote.sh"`, s.base), "/proc/net/tcp", "/proc/net/hidden"))
+	first, second := version(1), version(2)
+	s.runs(first, "")
+	s.put(second, "")
+	stop := s.traffic(resets)
+	for _, command := range []string{"activate " + second, "rollback", "activate " + first, "activate " + second, "activate " + second, "rollback"} {
+		s.want(0, "live", nil, command)
+	}
+	stop()
+	s.wantLive(first, "")
+}
+
 func TestHiddenSocketsWithoutProof(t *testing.T) {
 	s := newSite(t, "/home/site/app", quick+" START_SECONDS=6")
 	s.script(replaceOnce(t, s.Shell(`cat "$1/remote.sh"`, s.base), "/proc/net/tcp", "/proc/net/hidden"))
+	s.addPlaces()
 	s.runs(version(1), "")
+	// For bash this is the same as the clock of the server set back by an hour.
+	s.Write(s.base+"/at-helper", "SECONDS=$((SECONDS - 3600))\n", "600")
 	s.put(version(2), "slow-start-silent")
 	stop := s.traffic(0)
-	if stderr := s.failing(1, "activate "+version(2)); !strings.Contains(stderr, "did not get ready") {
+	if stderr := s.failing(1, "activate "+version(2)); !strings.Contains(stderr, "did not get ready") || !strings.Contains(stderr, "not in the usual words") {
 		t.Errorf("stderr:\n%s", stderr)
 	}
 	stop()
@@ -795,6 +819,30 @@ func TestNothingRuns(t *testing.T) {
 	}
 	s.goLive(version(2)) // nothing of it is in the way
 	s.wantLive(version(2), "")
+}
+
+// A version that ran well and does not start for a reason that passes is started again.
+func TestStartsWhenTheReasonIsGone(t *testing.T) {
+	s := newSite(t, "/home/site/app", quick)
+	first, second := version(1), version(2)
+	s.runs(first, first) // as after a rollback: there is no other version to go back to
+	s.put(second, "")
+	for _, command := range []string{"activate " + first, "activate " + second} {
+		s.Shell(`touch "$1/database-is-down"`, s.base)
+		s.want(3, "version "+first+" is started again and again", nil, command)
+		if st := s.status(); st.Live == nil || *st.Live != first {
+			t.Errorf("%s: status = %+v, want %s to stay live", command, st, first)
+		}
+		s.Shell(`rm "$1/database-is-down"`, s.base)
+		s.waitFor(first)
+		s.wantLive(first, "")
+	}
+	// Also by cron and start.php, if run.sh was killed meanwhile.
+	s.Shell(`touch "$1/database-is-down"`, s.base)
+	s.want(3, "nothing runs", nil, "activate "+first)
+	s.Shell(`rm "$1/database-is-down"; pkill -9 -f 'run[.]sh clean'; pkill -9 -xf './app serve'; bash "$1/run.sh"`, s.base)
+	s.waitFor(first)
+	s.wantLive(first, "")
 }
 
 func TestMissingTools(t *testing.T) {
@@ -976,7 +1024,7 @@ func TestLostConnection(t *testing.T) {
 // with the name of the place.
 var places = []struct{ name, line string }{
 	{"helper", `  launch "$1" "$PORT" "$log" "$option"`},
-	{"link", `  mv -Tf app.next app || return 2`},
+	{"link", `  mv -Tf app.next app || { [ -n "${3-}" ] && ln -sfn "releases/$1/app" app; } || return 2`},
 	{"previous", `  mv -f previous.next previous`},
 	{"stopped", `  stop $before`},
 	{"run", `  bash ./run.sh 9>&-`},

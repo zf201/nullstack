@@ -129,6 +129,9 @@ func backup(folder string) {
 
 func serve(jobs bool) {
 	port, secret := settings()
+	if _, err := os.Stat("database-is-down"); err == nil && jobs { // so that it works on trial
+		fail("the database does not answer")
+	}
 	switch {
 	case broken == "crash", broken == "crash-jobs-at-once" && jobs:
 		fail("\x1b[31mcannot start")
@@ -180,7 +183,9 @@ func serve(jobs bool) {
 	if err != nil {
 		fail(err.Error())
 	}
-	if broken != "slow-start-silent" {
+	if broken == "slow-start-silent" {
+		fmt.Println("ready, but not in the usual words")
+	} else {
 		fmt.Printf(`{"msg":"listening","version":%q,"jobs":%t}`+"\n", version, jobs)
 	}
 	srv := &http.Server{Handler: mux}
