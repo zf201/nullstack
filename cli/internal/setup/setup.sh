@@ -1042,7 +1042,13 @@ fill() {
   [[ $answer != '1 '* ]] || fail "it is loaded, but its tables are in the schema ${answer#1 }, where the app does not look: the address has to end with ?search_path= and this name"
   [[ $(query "$url" "SELECT count(*), '' FROM goose_db_version") == [1-9]* ]] || fail "it is loaded, but has no migrations, so it is no backup of this app"
   [ "$3" = keep ] || answer=$(query "$url" "SET lock_timeout = '10s'; TRUNCATE river_job") && [[ $answer != *ERROR* ]] || fail "it is loaded, but the jobs that were waiting could not be deleted"
-  while IFS= read -r answer; do tell rows "$answer"; done < <(reach "$url" && psql -X -w -A -t -q -F ' ' 2>/dev/null << 'END'
+  rows "$url"
+}
+
+# rows <DATABASE_URL> tells the largest tables of people, each with its number of rows in front.
+rows() {
+  local line
+  while IFS= read -r line; do tell rows "$line"; done < <(reach "$1" && psql -X -w -A -t -q -F ' ' 2>/dev/null << 'END'
 SET statement_timeout = '60s';
 SELECT format('SELECT count(*), %L FROM %I.%I', relname, nspname, relname)
 FROM pg_class JOIN pg_namespace AS n ON n.oid = relnamespace
@@ -1050,6 +1056,36 @@ WHERE relkind IN ('r', 'p') AND nspname !~ '^pg_' AND nspname <> 'information_sc
 ORDER BY pg_table_size(pg_class.oid) DESC, relname LIMIT 8 \gexec
 END
   )
+}
+
+# present [DATABASE_URL]: what is in that database now, or in the one of the app, and where
+# that is. Without an answer it says nothing: a restore may be needed just because of that.
+present() {
+  local url=${1-}
+  [ -n "$url" ] || { value DATABASE_URL; url=$REPLY; }
+  [ -n "$url" ] && has psql && (reach "$url") || return 0
+  (reach "$url"; [[ $PGHOST != *:* ]] || PGHOST="[$PGHOST]"; tell host "$PGHOST:$PGPORT")
+  rows "$url"
+}
+
+# contents <file in backups> tells each table in it with its number of rows, and "counted" if
+# it has seen all of it. pg_restore only writes SQL here, which awk counts as it passes:
+# nothing gets on a disk or into a database.
+contents() {
+  local all line
+  tool || return 0
+  all=$(
+    set -o pipefail
+    timeout 120 "$RESTORE" --data-only --file=- < "$base/backups/$1" 2>/dev/null | LC_ALL=C awk '
+      inside && $0 == "\\." { inside = 0; print n, name; next }
+      inside { n++; next }
+      /^COPY .* FROM stdin;$/ {
+        name = $0; n = 0; inside = 1
+        sub(/^COPY (public\.)?/, "", name); sub(/ \(.*$/, "", name); sub(/ +FROM stdin;$/, "", name)
+      }' | sort -rn
+  ) || return 0
+  while IFS= read -r line; do [ -z "$line" ] || tell rows "$line"; done <<< "$all"
+  tell counted yes
 }
 
 # older <version of the server as a number>: it does not know all that this pg_restore says.
@@ -1156,11 +1192,13 @@ main() {
   begin='# BEGIN nullstack' end='# END nullstack'
   cron_begin="# BEGIN nullstack $base" cron_end="# END nullstack $base"
   case $what in
-    look | folder | settings | try_begin | try_way | try_back | try_end | proven | connect | disconnect | unstart | started | schedule | keys | restart | stop | database | dumps | readable | try_new | token | load | upgrade | save | hello) "$what" "$@" ;;
+    look | folder | settings | try_begin | try_way | try_back | try_end | proven | connect | disconnect | unstart | started | schedule | keys | restart | stop | database | dumps | readable | contents | present | try_new | token | load | upgrade | save | hello) "$what" "$@" ;;
     list) [ -e "$base/remote.sh" ] || fail "there is no app of null in $base"; tell live "$(live)"
       [ ! -e "$base/restart-due" ] || tell restart_due yes
       [ ! -e "$base/stopped" ] || tell stopped yes
       tell scripts "$(cat "$base/remote.sh" "$base/run.sh" | sha256sum | head -c 12)"
+      # Those of an older null: they may know how to stop the app, and to leave it so.
+      grep -qF '"person stop"' "$base/remote.sh" && grep -q stopped "$base/run.sh" && tell can_stop yes
       tell web "$(SSH_ORIGINAL_COMMAND=web bash "$base/remote.sh" read 2>/dev/null)"
       tell_settings ;;
     set) lock; due; put "$1" "$2"; tell live "$(live)" ;;

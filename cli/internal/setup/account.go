@@ -265,6 +265,7 @@ type Standing struct {
 	Due        bool   // the settings have changed since the last good start
 	WebDiffers bool   // the web server has another PORT or PROXY_SECRET than .env
 	Scripts    string // compare with server.Scripts
+	CanStop    bool   // the scripts know how to stop the app, also if they are not those of this null
 	Stopped    bool   // by a person: nothing starts the app but a restart, a deploy or a rollback
 }
 
@@ -272,7 +273,7 @@ type Standing struct {
 func (a *Account) Standing(ctx context.Context) (Standing, error) {
 	f, err := a.call(ctx, "list")
 	return Standing{Live: f.one("live"), Due: f.one("live") != "" && f.yes("restart_due"), WebDiffers: f.one("web") == "differs", Scripts: f.one("scripts"),
-		Stopped: f.yes("stopped")}, err
+		CanStop: f.yes("can_stop"), Stopped: f.yes("stopped")}, err
 }
 
 // Restart starts the live version again without a break, also one that a person has stopped. If it does not work with its

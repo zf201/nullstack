@@ -38,6 +38,19 @@ func TestStop(t *testing.T) {
 		t.Errorf("status --json = %d, %s", code, stdout)
 	}
 
+	t.Log("scripts of another null: they stop the app if they know how to")
+	s.Shell(`cd apps/shop && cp remote.sh good.sh && echo '# another' >> remote.sh && rm stopped`)
+	s.Shell(`bash /home/site/apps/shop/run.sh`)
+	session = s.terminal("stop")
+	session.Answer("Stop it now? Type yes:", "yes")
+	s.ends(session, 0, "✓ Stop", "null setup")
+	if got := s.Shell(`pgrep -xf './app serve' || true`); got != "" {
+		t.Errorf("still running: %s", got)
+	}
+	s.Shell(`cd apps/shop && sed -i 's/person stop/person nothing/' remote.sh`)
+	s.ends(s.terminal("stop"), 1, "The app was not stopped", "null setup", "is safe")
+	s.Shell(`cd apps/shop && mv good.sh remote.sh`)
+
 	t.Log("neither a setting nor null setup starts it")
 	session = s.terminal("env", "set", "SMTP_URL")
 	session.Answer("SMTP_URL:", "smtp://mail.example.com:587")
@@ -104,10 +117,20 @@ func TestLostDatabase(t *testing.T) {
 	}
 	s.commit("Next")
 
+	s.Shell(`touch apps/shop/has-backups`)
+	if _, stdout, _ := finish(t, s.null("status")); !strings.Contains(stdout, "✓ Backup") {
+		t.Errorf("status:\n%s", stdout)
+	}
 	s.Shell(`echo goose_db_version > apps/shop/tables-of-test`)
 	code, stdout, _ := finish(t, s.null("status"))
 	if code != 1 || !strings.Contains(stdout, "✗ Database") || !strings.Contains(stdout, "lacks tables that this version had: customers") || !strings.Contains(stdout, "null restore") || strings.Contains(stdout, "null deploy") {
 		t.Errorf("status = %d\n%s", code, stdout)
+	}
+	if hint := strings.LastIndex(stdout, "nly if you know that nothing is missing"); hint < strings.LastIndex(stdout, "null env set DATABASE_URL") || !strings.Contains(stdout, "Only one table is gone") {
+		t.Errorf("the file tables comes last:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "✓ Backup") || !strings.Contains(stdout, "nobody has looked at what is in it") {
+		t.Errorf("a backup that nobody knows:\n%s", stdout)
 	}
 	session := s.terminal("deploy")
 	session.Expect("The database lacks tables that the live version had: customers.")

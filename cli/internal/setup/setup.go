@@ -664,6 +664,9 @@ var hints = map[string]string{
 // Hint says what the value of a setting looks like, or "". For an address with a password it
 // also says what people do not expect.
 func Hint(name string) string {
+	if name == "DATABASE_URL" { // people type the example, and hear that nothing answers there
+		return hints[name] + "\n127.0.0.1 is only an example: the mail or the control panel of the host says which it is\n" + encode
+	}
 	if addresses[name] != nil {
 		return hints[name] + "\n" + encode
 	}

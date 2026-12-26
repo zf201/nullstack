@@ -77,7 +77,9 @@ func TestRestore(t *testing.T) {
 
 	t.Log("the list, also without a person")
 	code, stdout, stderr := finish(t, s.null("restore"))
-	for _, text := range []string{inStorage, "! the newest backup is too old", "backups/" + dump, "less than a minute old"} {
+	s.Shell(`cd apps/shop/backups && cp -p "$1" 20260131T140731Z-v1.by-hand.dump`, dump)
+	code, stdout, stderr = finish(t, s.null("restore"))
+	for _, text := range []string{inStorage, "! the newest backup is too old", "backups/" + dump + " ", "less than a minute old, of a deploy", "20260131T140731Z-v1.by-hand.dump ", "less than a minute old, made by a person: nothing deletes it"} {
 		if !strings.Contains(stdout, text) {
 			t.Errorf("the list has no %q", text)
 		}
@@ -102,8 +104,12 @@ func TestRestore(t *testing.T) {
 
 	t.Log("databases that do not fit")
 	session := s.terminal("restore", inStorage)
+	session.Expect("null backup verify " + inStorage)
 	session.Expect("What people have entered since then is not in it")
+	session.Expect("The database of the app still has 5001 customers")
+	session.Expect("Only one table is gone")
 	session.Expect("If somebody has broken in")
+	session.Expect("leads to 127.0.0.1:" + port)
 	for _, c := range [][2]string{
 		{"mysql://a", "must start with postgres://"},
 		{strings.Replace(address(port, "next"), "s%2Fc", "wrong", 1), "It does not accept the password"},
@@ -116,6 +122,7 @@ func TestRestore(t *testing.T) {
 		session.Answer("Address of the new database:", c[0])
 		session.Expect(c[1])
 	}
+	session.Expect("It has 5001 customers")
 	session.Expect("psql -h 127.0.0.1 -p " + port + " -U ana -d shop -c 'DO ")
 	session.Answer("Address of the new database:", address(port, "next"))
 	session.Answer("Type shop to ", "yes")
@@ -145,6 +152,17 @@ func TestRestore(t *testing.T) {
 	os.Remove(filepath.Join(s.root, "damaged-next"))
 	if running() != "" || s.Shell(`cat apps/shop/.env`) != env || query("next", "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'") != "0" {
 		t.Error("it runs, or something was changed")
+	}
+
+	t.Log("what is in a backup on the server, before anything is asked")
+	asAna("fourth", "CREATE TABLE goose_db_version AS SELECT 1 AS id; CREATE TABLE customers (id int); CREATE TABLE river_job AS SELECT 7 AS id")
+	s.Shell(`PGPASSWORD=root-secret pg_dump -Fc -h 127.0.0.1 -p ` + port + ` -U postgres fourth > apps/shop/backups/empty.dump`)
+	asAna("fourth", "DROP TABLE goose_db_version, customers, river_job")
+	for name, says := range map[string]string{dump: "5000 customers", "empty.dump": "no rows of people at all"} {
+		p := s.terminal("restore", "backups/"+name)
+		p.Expect(says)
+		p.Answer("Address of the new database:", "")
+		s.ends(p, 1, "nothing was changed")
 	}
 
 	t.Log("the host has made the schema of the backup")

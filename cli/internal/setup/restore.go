@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -11,7 +12,8 @@ import (
 // This is the part of null restore on the server. Nothing of it changes the database that the
 // app has: a backup goes into another one, and then the app gets the address of that.
 
-// Dump is a backup that a deploy has left on the server before it applied migrations.
+// Dump is a backup in the folder backups on the server: a deploy has made it before it applied
+// migrations, or a person.
 type Dump struct {
 	Name string // of the file in the folder backups
 	Size int64
@@ -29,6 +31,43 @@ func (a *Account) Dumps(ctx context.Context) (all []Dump, err error) {
 		}
 	}
 	return all, err
+}
+
+// ofDeploy is how the app names the backups of deploys. It deletes old ones of those, and no
+// others: see keep.go of the template.
+var ofDeploy = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+\.dump$`)
+
+// ByPerson reports whether it stays until somebody deletes it.
+func (d Dump) ByPerson() bool {
+	return !ofDeploy.MatchString(d.Name) || strings.HasSuffix(d.Name, ".by-hand.dump")
+}
+
+// Contents returns the tables in a dump on the server that have rows of people, each with its
+// number of rows in front, the largest first. counted is false if the server could not
+// read all of it in time.
+func (a *Account) Contents(ctx context.Context, dump string) (rows []string, counted bool, err error) {
+	f, err := a.call(ctx, "contents", dump)
+	return ofPeople(f["rows"]), f.yes("counted"), err
+}
+
+// Present returns the same for the largest tables of a database, and the host and port of
+// its address. An empty address is the database that the app has. If that does not answer,
+// there are no rows.
+func (a *Account) Present(ctx context.Context, address string) (host string, rows []string, err error) {
+	f, err := a.call(ctx, "present", address)
+	return f.one("host"), ofPeople(f["rows"]), err
+}
+
+// ofPeople leaves out empty tables, and those that the app fills by itself.
+func ofPeople(rows []string) (all []string) {
+	for _, row := range rows {
+		n, table, _ := strings.Cut(row, " ")
+		name := table[strings.LastIndex(table, ".")+1:]
+		if n != "0" && name != "job_keys" && !strings.HasPrefix(name, "goose_") && !strings.HasPrefix(name, "river_") {
+			all = append(all, row)
+		}
+	}
+	return all
 }
 
 // byHand is what is left if this server cannot do it.

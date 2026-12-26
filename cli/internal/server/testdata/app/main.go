@@ -75,8 +75,8 @@ func main() {
 		fmt.Println(`{"version":"` + version + `","database":"nothing answers","pendingMigrations":[],"failedJobs24h":0,"tables":null,"lastBackup":null,"backupProblem":""}`)
 	case args == "status --json":
 		json.NewEncoder(os.Stdout).Encode(map[string]any{"version": version, "pendingMigrations": pending(),
-			"failedJobs24h": 0, "tables": tables(), "lastBackup": nil, "backupProblem": "", "database": "ok"})
-	case len(os.Args) == 4 && strings.HasPrefix(args, "backup --keep "):
+			"failedJobs24h": 0, "tables": tables(), "lastBackup": lastBackup(), "backupProblem": "", "database": "ok"})
+	case len(os.Args) == 4 && strings.HasPrefix(args, "backup --deploy "):
 		backup(os.Args[3])
 	case args == "serve":
 		serve(true)
@@ -86,6 +86,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: app <command>")
 		os.Exit(2)
 	}
+}
+
+// lastBackup is a time only for the tests that make the file has-backups.
+func lastBackup() any {
+	if isFile("has-backups") {
+		return time.Now().Add(-14 * time.Minute)
+	}
+	return nil
 }
 
 func isFile(name string) bool { _, err := os.Stat(name); return err == nil }

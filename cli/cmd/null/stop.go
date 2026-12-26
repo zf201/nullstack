@@ -42,8 +42,9 @@ func (c *serverCommand) stop() error {
 	if now.Live == "" {
 		return errors.New("no version is live yet, so there is nothing to stop")
 	}
-	if now.Scripts != server.Scripts() { // those of before may start it again
-		return errors.New("the app was not stopped. " + sentence(needsSetup(now.Scripts, false)) + ".\nThen null stop")
+	old := now.Scripts != server.Scripts()
+	if old && !now.CanStop { // they would start it again
+		return errors.New("the app was not stopped. " + sentence(needsSetup(now.Scripts, false)) + ".\nThat is safe while the app runs, and shows first what it changes. Then null stop")
 	}
 	text := "Visitors then see a short page that it is closed for now, and jobs and mails wait. What it does\n" +
 		"just now gets up to 20 seconds to finish. It stays stopped, also after a restart of the server,\nuntil null restart starts it. The database does not change."
@@ -67,6 +68,9 @@ func (c *serverCommand) stop() error {
 		finding{mark: fine, what: "Address", text: s.target.Address + " says that it is closed for now"}.write(c.out)
 	default: // such as one that is not connected yet
 		finding{mark: warn, what: "Address", text: s.target.Address + " " + why, fix: "look at it in a browser. The app itself is stopped"}.write(c.out)
+	}
+	if old {
+		finding{mark: warn, what: "Server", text: sentence(needsSetup(now.Scripts, false)) + ".\nnull restore needs that first. It leaves the app stopped"}.write(c.out)
 	}
 	fmt.Fprintf(c.out, "\nTo start it again: %s\n", paint(c.out, cyan, "null restart"))
 	return nil

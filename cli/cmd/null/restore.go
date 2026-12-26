@@ -68,7 +68,7 @@ func (c *serverCommand) listBackups() error {
 		fmt.Fprintln(c.out, "none: UsesBackups is false in internal/settings/settings.go")
 	}
 
-	fmt.Fprintf(c.out, "\n%s\n", paint(c.out, bold, "On the server, from before migrations"))
+	fmt.Fprintf(c.out, "\n%s\n", paint(c.out, bold, "On the server"))
 	account, end, err := c.account()
 	if err != nil {
 		return err
@@ -84,9 +84,13 @@ func (c *serverCommand) listBackups() error {
 		fmt.Fprintln(c.out, "none")
 	}
 	for _, d := range dumps {
-		fmt.Fprintf(c.out, "backups/%s   %s   %s old\n", d.Name, fileSize(d.Size), ago(time.Since(d.Made)))
+		from := "of a deploy, from before its migrations"
+		if d.ByPerson() {
+			from = "made by a person: nothing deletes it"
+		}
+		fmt.Fprintf(c.out, "backups/%s   %s   %s old, %s\n", d.Name, fileSize(d.Size), ago(time.Since(d.Made)), from)
 	}
-	fmt.Fprintf(c.out, "\nTo give the app the data of one of them: %s\n", paint(c.out, cyan, "null restore <name>"))
+	fmt.Fprintf(c.out, "\nTo give the app the data of one of them: %s\nIt shows first what is in one on the server. For one in the storage: null backup verify <name>\n", paint(c.out, cyan, "null restore <name>"))
 	return nil
 }
 
@@ -133,7 +137,18 @@ type restoration struct {
 	same     bool   // it is the one that the app has already, and it is empty
 	unsafe   bool   // see setup.Look
 	token    string
+
+	rows    []string // the tables of people in the dump on the server, if they are counted
+	counted bool
+	present []string // the same of the database that the app has now
+	host    string   // of that, with the port
 }
+
+// onlyOneTable is where to read about the way that keeps the rest.
+const onlyOneTable = `"Only one table is gone" in the documentation, Backups`
+
+// tables is a few of them in one line.
+func tables(rows []string) string { return remote.Printable(strings.Join(few(rows, 5), ", ")) }
 
 // restore loads a backup into a new database, and then gives that to the app. The one that the
 // app has never changes, so until the last steps the way back is null restart.
@@ -164,6 +179,9 @@ func (c *serverCommand) restore(name string, keepJobs bool) error {
 	}
 	r.live = now.Live
 	if err := r.find(); err != nil {
+		return err
+	}
+	if err := r.look(); err != nil {
 		return err
 	}
 	r.show()
@@ -275,12 +293,33 @@ func (p *plainBackup) end() error {
 	return nil
 }
 
+// look counts what is in the backup and in the database of the app, so that a person can
+// compare before anything stops.
+func (r *restoration) look() (err error) {
+	defer during(r.out, "counting rows")()
+	if r.dump != "" {
+		if r.rows, r.counted, err = r.account.Contents(r.ctx, r.dump); err != nil {
+			return err
+		}
+	}
+	r.host, r.present, err = r.account.Present(r.ctx, "")
+	return err
+}
+
 // show says what a restore means, so that nobody finds out later.
 func (r *restoration) show() {
 	fmt.Fprintf(r.out, "%s\n\n", paint(r.out, bold, "Restore "+r.serverCommand.name+" on "+r.target.Address))
 	line := func(name, text string) { fmt.Fprintf(r.out, "%-12s%s\n", name, text) }
 	line("backup", r.name)
 	line("made", r.made.Local().Format("2006-01-02 15:04")+", "+ago(time.Since(r.made))+" ago")
+	switch {
+	case r.dump == "":
+		line("contents", "to see its tables and rows first: null backup verify "+r.name)
+	case !r.counted:
+		line("contents", "not known: the server could not count its rows")
+	case len(r.rows) > 0:
+		line("contents", tables(r.rows))
+	}
 	line("app", r.describe(r.live)+", which stays")
 	line("database", "a new one, which you name now. If the one of the app has data, that does not change")
 	if r.keepJobs {
@@ -289,7 +328,13 @@ func (r *restoration) show() {
 		line("jobs", "those that were waiting are deleted, so no mail goes out twice")
 	}
 	fmt.Fprintln(r.out)
+	if r.counted && len(r.rows) == 0 {
+		r.warn("This backup has no rows of people at all. The first ones of a new app are like that, and one that was made after the data was gone.")
+	}
 	r.warn("What people have entered since then is not in it.")
+	if len(r.present) > 0 {
+		r.warn("The database of the app still has " + tables(r.present) + ".\nWhat is newer there than the backup is not in the backup.\nIf only one table is gone, do not restore everything: " + onlyOneTable + ".")
+	}
 	r.warn("If somebody has broken in, take a backup from before that day.")
 	address, _ := url.Parse(r.target.Address)
 	if r.dump == "" && !strings.Contains(path.Base(r.name), "-"+address.Hostname()+"-") {
@@ -302,6 +347,9 @@ func (r *restoration) askDatabase() error {
 	fmt.Fprintf(r.out, "\n%s\n%s\n", "Make a new, empty database in the control panel of the host, and a user with all rights for it.",
 		"Then type its address. You do not see what you type. Press Enter alone to stop here.")
 	fmt.Fprintln(r.out, paint(r.out, faint, setup.Hint("DATABASE_URL")))
+	if r.host != "" {
+		fmt.Fprintln(r.out, paint(r.out, faint, "the address that the app has now leads to "+remote.Printable(r.host)))
+	}
 	for {
 		value, err := r.terminal.Hidden(r.ctx, "Address of the new database")
 		if err != nil {
@@ -324,7 +372,11 @@ func (r *restoration) askDatabase() error {
 			r.warn(sentence(fit.Problem) + ".")
 			continue
 		case fit.Things > 0:
-			r.warn(r.notEmpty(value, fit))
+			has := r.present
+			if !fit.Same {
+				_, has, _ = r.account.Present(r.ctx, value) // without an answer the text says less
+			}
+			r.warn(r.notEmpty(value, fit, has))
 			continue
 		}
 		if fit.Older && r.unsafe {
@@ -337,7 +389,7 @@ func (r *restoration) askDatabase() error {
 }
 
 // notEmpty says how to make room. null never does that itself.
-func (r *restoration) notEmpty(address string, fit setup.Fit) string {
+func (r *restoration) notEmpty(address string, fit setup.Fit, has []string) string {
 	text := fmt.Sprintf("This database is not empty: there are %d tables or other things in it. Take another one.", fit.Things)
 	if fit.Same {
 		text = "This is the database that the app has now. Take another one, so that nothing is lost."
@@ -355,6 +407,12 @@ func (r *restoration) notEmpty(address string, fit setup.Fit) string {
 	stop := ""
 	if fit.Same {
 		stop = "  null stop\n  ssh in, and make a copy first: cd " + shellWord(r.target.Folder) + " && ./app backup --keep backups\n"
+	}
+	if len(has) > 0 {
+		text += "\nIt has " + tables(has) + "."
+		if fit.Same {
+			text += " What is newer there than the backup would be lost.\nIf only one table is gone, do not empty it: " + onlyOneTable + "."
+		}
 	}
 	return text + "\nIf the host gives you only this one, you can empty it. That DELETES EVERYTHING in it, for good:\n" + stop +
 		"  on the server, all of this, which asks for the password:\n\n" + psql + " -c '" + emptyDatabase + "'\n\n" +

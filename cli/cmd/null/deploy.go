@@ -411,7 +411,7 @@ func (d *deployment) send() error {
 		return err
 	}
 	if len(d.pending) > 0 {
-		if _, err := d.step("Backup", nil, "backup "+d.version, nil, nil, firstLine("on the server, in backups/")); err != nil {
+		if _, err := d.step("Backup", nil, "backup "+d.version, nil, nil, backupLine); err != nil {
 			return d.failed("Backup", err, "Without a backup null does not change the database. "+again)
 		}
 		if err := d.migrate(); err != nil {
@@ -447,6 +447,15 @@ func (c *counted) Read(p []byte) (int, error) {
 
 // firstLine takes what the server says as the text of a step, or another text if it says
 // nothing.
+// backupLine also says if old ones of deploys were deleted for this one.
+func backupLine(out string) string {
+	text := firstLine("on the server, in backups/")(out)
+	if n := strings.Count("\n"+out, "\ndeleted "); n > 0 {
+		text += fmt.Sprintf(". %d old %s of deploys deleted", n, plural(n, "one", "ones"))
+	}
+	return text
+}
+
 func firstLine(otherwise string) func(string) string {
 	return func(out string) string {
 		if lines := deploy.Lines(out); len(lines) > 0 {

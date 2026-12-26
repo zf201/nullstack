@@ -141,7 +141,10 @@ func (s *session) appRows(st deploy.State, row func(m mark, what, text, fix stri
 			}
 			fix := "null restore brings them back from a backup. If it is the wrong database: null env set DATABASE_URL"
 			if !st.LostDatabase() {
-				fix += ".\nIf somebody has deleted them on purpose, delete the file tables in " + s.target.Folder + " on the server"
+				// The last one comes last and apart: somebody in a hurry may only want the red line gone.
+				fix = "null restore brings back a whole backup, without what is newer. For a few tables, better:\n" + onlyOneTable +
+					".\nIf it is the wrong database: null env set DATABASE_URL" +
+					"\n    Only if you know that nothing is missing, because somebody has deleted them on purpose:\n    delete the file tables in " + s.target.Folder + " on the server"
 			}
 			row(problem, "Database", text+strings.Join(few(st.MissingTables, 8), ", "), fix)
 		} else if n := len(a.PendingMigrations); n > 0 {
@@ -158,6 +161,8 @@ func (s *session) appRows(st deploy.State, row func(m mark, what, text, fix stri
 	switch {
 	case a.BackupProblem != "":
 		row(problem, "Backup", a.BackupProblem, "")
+	case a.LastBackup != nil && len(st.MissingTables) > 0: // it may be from after the loss
+		row(unchecked, "Backup", "the last one is "+ago(time.Since(*a.LastBackup))+" old, but nobody has looked at what is in it", "null backup verify shows its tables and rows")
 	case a.LastBackup != nil:
 		row(fine, "Backup", "the last one is "+ago(time.Since(*a.LastBackup))+" old", "")
 	default:
