@@ -32,6 +32,7 @@ On your computer the settings are in `.env`. `null new` makes it from `.env.exam
 - A real environment variable wins over `.env`.
 - One exception protects your data: if `DATABASE_URL` in the environment names another database than `.env`, `null dev` and the `null db` commands refuse to run. It is often left over from another project. Run `unset DATABASE_URL`, or change `.env`.
 - Each line is `NAME=value`. The value may be in quotes. A `#` starts a comment only at the start of a line.
+- On a server the settings are in the `.env` in the folder of the app. [`null env`](deploy.md#change-settings-on-the-server) changes them there.
 - `.env` is never committed. `.env.example` is, so it holds no secrets.
 - A message about a wrong setting never shows a password. If the database does not answer, what a command of the app prints says why, but not where it is. The log of the running app may name its host and user, but never the password.
 
@@ -84,7 +85,7 @@ openssl rand -hex 32
 
 The web server in front sends it with every request, in the header `X-Proxy-Secret`. Without it, or with another one, the app answers 403. Only `/health` needs none. So another customer of a shared server, who can reach the port of the app, cannot call it with a made-up `X-Forwarded-For`. [What the web server has to send](sign-in.md#what-the-web-server-has-to-send) shows how to set it.
 
-To change it, change it in the web server and in the environment, and restart the app. In between, people see an error.
+To change it, change it in the web server and in the environment, and restart the app. In between, people see an error. On a server that `null setup` has prepared, [`null` does it](deploy.md#change-settings-on-the-server).
 
 ## Backups
 

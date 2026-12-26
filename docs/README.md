@@ -14,11 +14,12 @@ This page lists the documentation, and says how to work on nullstack itself.
 | [Accounts and sign-in](sign-in.md) | see how people sign in, and give records an owner |
 | [Jobs and mail](jobs-and-mail.md) | do work in the background, or send mail |
 | [Cache](cache.md) | keep a slow result for a while |
+| [Deploy](deploy.md) | prepare a hosting account for a project, and change its settings there |
 | [Backups](backups.md) | save the database every day, test a restore, and get data back |
 | [Logs](logs.md) | find out what the app did |
 | [Security](security.md) | see what is protected, and what is not yet |
 
-Coming: deployment to a server.
+Coming: the deploy itself. The account can be prepared already.
 
 Inside a project, `AGENTS.md` holds the rules for changing code. Here it is [template/AGENTS.md](../template/AGENTS.md).
 

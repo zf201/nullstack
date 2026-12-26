@@ -1,6 +1,6 @@
 # Commands
 
-This page lists every command: those of `null`, those of a project, and those of the app itself.
+This page lists every command: those of `null`, those for the server, those of a project, and those of the app itself.
 
 In a terminal, `null` lists the commands of the project you are in, and `null check --help` says more about one of them.
 
@@ -54,6 +54,33 @@ Installs the newest release of `null`. It never changes a project.
 | Flag | Meaning |
 |---|---|
 | `--check` | only say whether there is a newer release |
+
+## The server of a project
+
+These are also part of `null` itself, but need a project. They use your own access with ssh. [Deploy](deploy.md) explains them step by step.
+
+### `null setup`
+
+Prepares a hosting account for the project: it asks where the server is, looks at it, and lists everything that it would change. After you have typed `yes`, it makes the folder of the app, its first settings, two keys with few rights, and the connection of the web server to the app. It can run again at any time, and only does what is missing.
+
+| Flag | Meaning |
+|---|---|
+| `--dry-run` | end after the list of changes |
+
+It needs a person at a terminal, also with the flag, and ends with exit code 2 if there is none. No flag says yes for you.
+
+### `null env`
+
+Lists the settings on the server by name, and says whether each is set. It never shows a value.
+
+```sh
+null env set SMTP_URL
+null env remove REDIS_URL
+```
+
+`null env set` asks for the value without showing it, or reads it from a pipe. It is never on a command line, neither here nor on the server. It only takes names that are in the project's `.env.example`. `null env remove` asks before it removes one. Both then offer to restart the app, which otherwise goes on with the old settings.
+
+Changing something needs a person at a terminal; without one the exit code is 2. The list works without.
 
 ## In a project
 

@@ -89,7 +89,7 @@ jobs:
           cache-dependency-path: cli/go.mod
       # Go does not notice changes of the template, which is outside the module, so
       # it could repeat an old result.
-      # On Linux this includes deploys to a server in a container; macOS has no Docker here.
+      # On Linux this includes setup of and deploys to a server in a container; macOS has no Docker here.
       - run: go test -race -count=1 -timeout 20m ./...
       - run: go vet ./...
       - name: gofmt
@@ -102,7 +102,7 @@ jobs:
         run: >-
           docker run --rm --network none -v "$GITHUB_WORKSPACE:/mnt:ro"
           koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
-          cli/internal/server/remote.sh cli/internal/server/run.sh
+          cli/internal/server/remote.sh cli/internal/server/run.sh cli/internal/setup/setup.sh
 
   # What a user gets: a new project, which has to pass its own checks.
   new-project:

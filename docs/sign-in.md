@@ -95,7 +95,7 @@ The app listens only on its own computer, behind a web server. That one has to s
 - **`X-Proxy-Secret`** with the value of [`PROXY_SECRET`](settings.md#proxy_secret). It proves that the request comes through the web server. If there are several values, the last one counts.
 - **`X-Forwarded-For`**, whose last entry is the address of the visitor. The limits need it.
 
-Put the secret in place of `<PROXY_SECRET>`:
+On a hosting account [`null setup`](deploy.md) does all of this. Elsewhere, put the secret in place of `<PROXY_SECRET>`:
 
 - **nginx:** `proxy_set_header X-Proxy-Secret "<PROXY_SECRET>";`, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header Host $host;`
 - **Caddy:** `header_up X-Proxy-Secret "<PROXY_SECRET>"` in the block of `reverse_proxy`. It does the rest by itself.

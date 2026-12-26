@@ -1,0 +1,137 @@
+# Deploy
+
+This page shows how to put a project online on a hosting account: what the account needs, and how `null setup` prepares it.
+
+You need no root access and no Docker on the server. The app runs as an ordinary program of your account. The web server of the host stays in front of it, and passes each request on.
+
+## What the account needs
+
+| Needed | Why |
+|---|---|
+| ssh with a shell | `null` works through it |
+| Linux on x86_64 or aarch64 | for these it builds the app |
+| Apache, or a web server that reads `.htaccess` like Apache, with `mod_rewrite`, `mod_proxy`, `mod_proxy_http` and `mod_headers` | it passes requests on to the app |
+| permission to run a program all the time | the app is one |
+| Postgres 13 or newer, and `pg_dump` that is not older | the data, and a copy of it before a deploy changes tables |
+| a domain with a valid certificate that already leads to a folder of the account | the app only works with `https://` |
+| PHP that may start programs | it starts the app when a visitor finds it stopped |
+| cron, if there is one | it starts the app after a restart of the server |
+
+Ask the host whether its terms allow a program that runs all the time. `null setup` finds out about most of the rest, and changes nothing if something important is missing.
+
+**Give each app an account of its own.** Whatever runs in an account can read everything in it: the files, the settings and the backups of all its apps. If somebody breaks into an old site next to your app, they have your app too.
+
+## Before you begin
+
+1. In the control panel of the host, add the domain, switch on HTTPS for it, and make a Postgres database with the encoding UTF8. Write down the name of the database, its user and its password.
+2. Make sure that you can log in yourself, with a key or a password: `ssh you@server.example.com`. `null setup` uses this access, and your ssh config.
+3. Find out which key the server has. Most hosts show its fingerprint, which starts with `SHA256:`, in the control panel or in their help.
+4. In `internal/settings/settings.go`, set [what production needs](settings.md#what-production-needs), and commit. This can also wait until the first deploy.
+
+## Prepare the account
+
+In the project:
+
+```sh
+null setup
+```
+
+A person has to do this, in a terminal. It goes like this:
+
+1. **It asks where the server is:** the address of the app, the server, the user, the port of ssh, and the folder of the domain. In brackets stands what it suggests; press Enter to take it.
+2. **It shows the key of the server.** Compare the fingerprint with the one of the host, and type `yes` only if it is the same. After that, `null` talks to no other server.
+3. **It looks at the account**, and says what it found. A `✗` has to be solved first.
+4. **It lists everything that it would change.** Nothing has changed so far. Only when you type `yes`, it begins. To see the list and stop there, use `null setup --dry-run`.
+5. **It does what is on the list**, and at one point `ssh-keygen` asks you for a passphrase, [see below](#two-keys).
+6. **It asks for the settings that only you know**, such as `DATABASE_URL`. You do not see what you type. Press Enter to leave one for later.
+7. **It says what is still missing**, and how to solve it.
+
+If the connection breaks or you stop it, run it again: it looks again, and only does the rest.
+
+**Is there a site in this folder already?** Its files stay, but visitors no longer see them: from the moment in which the web server is connected, all addresses lead to the app. Until the first deploy they see "Starting, one moment." So for a domain that people use, first try everything with another one, such as `new.shop.example.com`.
+
+## What it makes
+
+**In the project:** `deploy.json`, which says where the server is. It has no secrets, but git ignores it, because it is about your server and not about the code.
+
+**On your computer:** two keys and the confirmed key of the server, in `~/.config/nullstack/`, in a folder for this project and server.
+
+**On the server,** outside the web folder, a folder such as `~/apps/shop` that only your account can open:
+
+| File | What it is |
+|---|---|
+| `.env` | the settings, readable only by your account |
+| `remote.sh` | the only script that the two keys may run |
+| `run.sh` | keeps the app running |
+| `before-setup/` | copies of an `.htaccess` or a `start.php` that was changed |
+
+**In the web folder:** a part of `.htaccess` between the lines `# BEGIN nullstack` and `# END nullstack`, and `start.php`, which starts the app if it does not run. Your own lines in `.htaccess` stay, below that part. Do not change anything between the two lines: the next `null setup` writes it again.
+
+**In the crontab,** also between two such lines: one that starts the app after a restart of the server, and one that looks every 30 minutes whether it runs.
+
+### Two keys
+
+| Key | May | Asks for a passphrase |
+|---|---|---|
+| read | show the status and the log | no, so a coding agent can use it |
+| deploy | also deploy and go back | each time |
+
+On the server, both can only run `remote.sh`, which knows a short list of commands. They open no shell and copy no files. The passphrase of the deploy key is what keeps other programs on your computer from deploying, so `null setup` does not accept an empty one. Nobody can recover it: if you lose it, delete the files `deploy` and `deploy.pub` in the folder of the keys, and run `null setup` again.
+
+Each person has their own keys. A colleague gets the project, asks you for `deploy.json` or answers the questions again, and runs `null setup` with their own access to the account.
+
+To take the access of somebody away, delete their two lines in `~/.ssh/authorized_keys` on the server. At the end of each line stand the kind of key, the project, and the user and computer for which it was made. If they could also log in to the account, take that away too.
+
+### The secret of the web server
+
+The web server proves to the app [who it is](sign-in.md#what-the-web-server-has-to-send), with a secret in `.htaccess`. On a shared server other customers must not be able to read it. So `null setup` tries, in a folder of its own, which rights are enough for the web server and too few for all others, and uses those. If there are none, it changes nothing and says what to ask the host for.
+
+Which people share the server, and whether one of them is in a group with you, is only visible as far as the host shows it. Some hosts also use access lists in addition to the usual rights, and `null` does not read those.
+
+## Change settings on the server
+
+```sh
+null env
+```
+
+This lists the settings by name, and says whether each is set. It never shows a value.
+
+```sh
+null env set SMTP_URL
+null env remove REDIS_URL
+```
+
+`set` asks for the value without showing it. A long one can come from a file or another program: `null env set BACKUP_SECRET_KEY < secret.txt`. The app reads its settings only when it starts, so both offer to restart it. Visitors do not notice that: the app is first tried with the new settings, and if it does not start with them, the one that runs goes on.
+
+[Settings](settings.md) explains each of them. `PORT` and `PROXY_SECRET` have to be the same for the app and for the web server, so `null setup` makes them. For another secret:
+
+```sh
+null env remove PROXY_SECRET
+null setup
+```
+
+Until the app has restarted, about ten seconds, visitors see an error.
+
+## Run it again
+
+`null setup` can run at any time, and does only what is missing. Do it
+
+- after `null update`, to bring the scripts on the server up to date,
+- when the domain moves: answer `no` to the question whether `deploy.json` is right, and afterwards run `null env set BASE_URL`,
+- on the computer of a colleague,
+- if somebody changed `.htaccess`, its rights or the crontab.
+
+## If something goes wrong
+
+| It says | Do |
+|---|---|
+| the server does not let you in | try the `ssh` command that it shows. Until that works, `null` cannot either |
+| the server shows another key than the one you confirmed | ask the host whether it has changed the key. If not, somebody may sit in between: enter nothing. If it has, delete the file that the message names, and confirm the new key |
+| the address has no valid certificate, or does not show the files in the web folder | look in the control panel of the host whether the domain leads to this folder and has HTTPS. A new domain can take some hours |
+| the web server does not pass requests on, or refuses what null needs | ask the host for the modules that the message names |
+| other customers could read `.htaccess` | ask the host for one of the two things that the message names. If it offers neither, this account is not safe for the app |
+| the server does not accept the new keys | some hosts want each key approved in their control panel; the message names the file to add there |
+| the web server answers 500 with the new `.htaccess` | the old one is back already. Look into its error log, in the control panel, and at your own lines in the file |
+| start.php cannot start the app | the app works, but after a crash of its starter it waits for cron, up to 30 minutes. Ask the host to allow `exec` in PHP |
+
+To take everything back: delete the part between the two lines in `.htaccess`, `start.php`, the two lines in `~/.ssh/authorized_keys`, and those in the crontab (`crontab -e`). Then the old site is visible again. The folder of the app has your settings and backups, so delete it last.
