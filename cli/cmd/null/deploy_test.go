@@ -310,7 +310,7 @@ func TestDeploy(t *testing.T) {
 		session := s.terminal("deploy")
 		session.Expect("no migrations")
 		agree(session)
-		s.ends(session, 1, "cannot start", "Live is still "+second, "The database was not changed", "null logs")
+		s.ends(session, 1, "cannot start", "Live is still "+second, "The database was not changed", "Correct the code")
 		s.smooth("crash", stop)
 	})
 
@@ -425,7 +425,7 @@ func TestDeployWithABadConnection(t *testing.T) {
 	session.Expect("The connection broke")
 	session.Expect("answers again")
 	session.Answer("Enter passphrase", passphrase)
-	s.ends(session, 0, "Visitors do not get the app yet", "null setup connects", "Live: "+version)
+	s.ends(session, 0, "has them already", "Visitors do not get the app yet", "null setup connects", "Live: "+version)
 	s.Shell(`mv htaccess public_html/.htaccess`)
 
 	// While somebody else deploys, and then in the middle of the switch.

@@ -151,7 +151,7 @@ The message says which step failed and why, which version is live, whether the d
 | It says | Do |
 |---|---|
 | the check says that a setting is missing or wrong | `null env set <NAME>`; a constant in `settings.go` needs a commit |
-| the version does not work, so it does not go live | the end of its output is below that line. If it says too little: `null logs` |
+| the version does not work, so it does not go live | the end of its output is below that line. If it was live for a moment, `null logs` shows more. A version that was only tried writes nothing there |
 | a migration failed | that one was not applied, so you may change its file. Do not change those before it: they are applied |
 | the connection broke | wait. `null` asks the server what is true, and goes on; it may need your passphrase again. If it gives up, `null status` shows what is live |
 | another deploy is running | `null` waits up to 3 minutes. The step of a deploy that was broken off counts too, until the server has finished it |

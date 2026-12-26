@@ -69,7 +69,7 @@ func (c *serverCommand) rollback() error {
 		return st.Works(target), err
 	}
 	if _, err := s.step("Go back", nil, "rollback", nil, isBack, func(string) string { return "tried on the server, and then switched" }); err != nil {
-		return fail(err, "null logs shows what the app wrote. Often the way out is a new version: correct the code, commit, and null deploy")
+		return fail(err, lastWords+" Often the way out is a new version: correct the code, commit, and null deploy")
 	}
 	if err := s.addressShows(target, false); err != nil {
 		return err

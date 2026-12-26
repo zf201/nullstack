@@ -131,6 +131,10 @@ func (d *deployment) isClean() error {
 	return fmt.Errorf("only what is committed can be deployed, and these files are not:\n%s\nCommit them, or put them aside with git stash -u", strings.Join(few(files, 10), "\n"))
 }
 
+// lastWords is where to look after a version did not work. A version on trial does not write
+// into the log.
+const lastWords = "Above is the end of what the app wrote. If it was live for a moment, null logs shows more."
+
 // few keeps a list short enough for a screen.
 func few(list []string, most int) []string {
 	if len(list) <= most {
@@ -381,7 +385,7 @@ func (d *deployment) send() error {
 		return st.Works(d.version), err
 	}
 	if _, err := d.step("Go live", nil, "activate "+d.version, nil, isLive, func(string) string { return "tried on the server, and then switched" }); err != nil {
-		return d.failed("Go live", err, "null logs shows what the app wrote. Correct the code, commit, and null deploy")
+		return d.failed("Go live", err, lastWords+" Correct the code, commit, and null deploy")
 	}
 	return nil
 }
@@ -453,6 +457,9 @@ func (d *deployment) askAboutMore() error {
 	}
 	if len(queue) > 0 {
 		finding{mark: fine, what: "Migrations", text: "also of the job queue: " + strings.Join(few(queue, 8), ", ")}.write(d.out)
+	}
+	if len(d.pending) == 0 && len(d.shown) > 0 {
+		finding{mark: fine, what: "Migrations", text: "the database has them already, from an earlier try"}.write(d.out)
 	}
 	if len(more) == 0 {
 		return nil
