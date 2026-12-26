@@ -54,9 +54,10 @@ func (r Repo) git(ctx context.Context, args ...string) (string, error) {
 }
 
 func git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	// No hooks: reading must not run code. No translated messages.
+	// No hooks: reading must not run code. No translated messages. No git replace, which
+	// shows other content under the hash of a commit.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-C", dir}, args...)...)
-	cmd.Env = append(append(os.Environ(), "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0"), env...)
+	cmd.Env = append(append(os.Environ(), "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_REPLACE_OBJECTS=1"), env...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -149,7 +150,20 @@ func (r Repo) Between(ctx context.Context, from, to Commit) ([]Commit, error) {
 
 const migrations = "db/migrations"
 
-// Migrations lists the files of the migrations in a commit, in their order.
+// Submodules lists the folders of a commit that are other repositories. Their files are not
+// in the commit, so a build would lack them.
+func (r Repo) Submodules(ctx context.Context, c Commit) (folders []string, err error) {
+	out, err := r.git(ctx, "ls-tree", "-r", "-z", "--full-tree", c.Hash)
+	for entry := range strings.SplitSeq(out, "\x00") {
+		if about, name, _ := strings.Cut(entry, "\t"); strings.HasPrefix(about, "160000 ") {
+			folders = append(folders, remote.Printable(name))
+		}
+	}
+	return folders, err
+}
+
+// Migrations lists the files of the migrations in a commit, in their order. The names are as
+// they are, because they are compared with those of the server: they may not be printable.
 func (r Repo) Migrations(ctx context.Context, c Commit) (names []string, err error) {
 	out, err := r.git(ctx, "ls-tree", "--name-only", "-z", c.Hash, migrations+"/")
 	for name := range strings.SplitSeq(out, "\x00") {

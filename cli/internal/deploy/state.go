@@ -80,11 +80,16 @@ func Without(all, some []string) []string {
 	return slices.DeleteFunc(slices.Clone(all), func(s string) bool { return slices.Contains(some, s) })
 }
 
+// refusal is what an app says to a request without the right secret, see httpx/proxy.go in
+// the template. A test compares them.
+const refusal = "only answers through its web server"
+
 // Sight is what a visitor of the address gets.
 type Sight int
 
 const (
 	Shown     Sight = iota // the version
+	Odd                    // the version, but its first page is not as it should be
 	Elsewhere              // something that is neither the app nor the page of null: the web server may not be connected
 	Broken                 // the web server is connected, but the app does not get through
 )
@@ -104,10 +109,20 @@ func Visit(ctx context.Context, client *http.Client, address, version string) (S
 	switch {
 	case health.OK && health.Version == version:
 		// /health is free, but all else needs the secret that .htaccess and .env share.
-		if res, _, err := get(ctx, client, address+"/"); err == nil && res.StatusCode == http.StatusForbidden {
-			return Broken, "answers 403: the web server and the app may not have the same PROXY_SECRET"
+		res, body, err := get(ctx, client, address+"/")
+		if err != nil {
+			return Odd, "shows the version at /health, but / does not answer: " + remote.Printable(err.Error())
 		}
-		return Shown, ""
+		// Every answer of the app has this header, and that of a web server rarely.
+		fromApp := res.Header.Get("Content-Security-Policy") != ""
+		switch code := res.StatusCode; {
+		case code == http.StatusForbidden && strings.Contains(string(body), refusal):
+			return Broken, "answers 403: the web server and the app do not have the same PROXY_SECRET"
+		case code < 400, fromApp && (code == http.StatusUnauthorized || code == http.StatusForbidden):
+			return Shown, ""
+		default:
+			return Odd, fmt.Sprintf("shows the version at /health, but / answers %d", code)
+		}
 	case health.OK && health.Version != "":
 		return Broken, "shows version " + remote.Printable(health.Version) + ": the domain may lead to another server, or something in between keeps old answers"
 	case res.StatusCode == http.StatusServiceUnavailable && strings.Contains(string(body), "<p>Starting"):

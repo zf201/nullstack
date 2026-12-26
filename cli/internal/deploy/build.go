@@ -27,7 +27,14 @@ type Binary struct {
 // Build builds a commit in the folder work. The same commit gives the same bytes, with the
 // same versions of Go and Node.js: that is how a second try finds its upload on the server.
 func (r Repo) Build(ctx context.Context, c Commit, arch, work string) (b Binary, err error) {
+	if work, err = filepath.EvalSymlinks(work); err != nil {
+		return b, err
+	}
 	root, err := r.Export(ctx, c, work)
+	if err != nil {
+		return b, err
+	}
+	workspace, err := onlyFromRepo(ctx, root, filepath.Join(work, "code"))
 	if err != nil {
 		return b, err
 	}
@@ -37,7 +44,7 @@ func (r Repo) Build(ctx context.Context, c Commit, arch, work string) (b Binary,
 	b.File = filepath.Join(work, "app")
 	// -trimpath: without the folders of this computer. The flags are also in GOFLAGS, because
 	// something there wins over the ones that a person has set with go env -w.
-	err = run(ctx, root, []string{"GOFLAGS=-trimpath", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + arch, "GOAMD64=v1", "GOARM64=v8.0"},
+	err = run(ctx, root, []string{"GOWORK=" + workspace, "GOFLAGS=-trimpath", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + arch, "GOAMD64=v1", "GOARM64=v8.0"},
 		"go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w -X main.version="+c.Version(), "-o", b.File, "./cmd/app")
 	if err != nil {
 		return b, err
@@ -51,6 +58,93 @@ func (r Repo) Build(ctx context.Context, c Commit, arch, work string) (b Binary,
 	b.Size, err = io.Copy(sum, file)
 	b.Sum = fmt.Sprintf("%x", sum.Sum(nil))
 	return b, err
+}
+
+// onlyFromRepo refuses Go code from a folder outside of the repository: it is not in the
+// commit, so the same version could be something else tomorrow. It returns the go.work that
+// counts, or off.
+func onlyFromRepo(ctx context.Context, root, top string) (workspace string, err error) {
+	type file struct {
+		Replace []struct {
+			New struct{ Path, Version string }
+		}
+		Use []struct{ DiskPath string }
+	}
+	read := func(kind, name string) (f file, err error) {
+		cmd := exec.CommandContext(ctx, "go", kind, "edit", "-json", name)
+		cmd.Dir = filepath.Dir(name)
+		cmd.Env = append(cmd.Environ(), "GOFLAGS=", "GOWORK=off")
+		out, err := cmd.Output()
+		if err == nil {
+			err = json.Unmarshal(out, &f)
+		}
+		if err != nil {
+			err = fmt.Errorf("go does not understand %s: %w", filepath.Base(name), err)
+		}
+		return f, err
+	}
+	inside := func(from, folder string) (string, error) {
+		full := filepath.Join(filepath.Dir(from), folder)
+		if real, err := filepath.EvalSymlinks(full); err == nil {
+			full = real
+		}
+		if below, err := filepath.Rel(top, full); filepath.IsAbs(folder) || err != nil || below == ".." || strings.HasPrefix(below, "../") {
+			return "", fmt.Errorf("%s takes code from %s, which is outside of this repository and so not in the commit.\nMove it into the repository, or use a published version", filepath.Base(from), remote.Printable(folder))
+		}
+		return full, nil
+	}
+
+	workspace, modules := "off", []string{filepath.Join(root, "go.mod")}
+	for dir := root; ; dir = filepath.Dir(dir) {
+		if name := filepath.Join(dir, "go.work"); isFile(name) {
+			workspace = name
+			break
+		}
+		if dir == top || dir == filepath.Dir(dir) {
+			break
+		}
+	}
+	var files []string
+	if workspace != "off" {
+		f, err := read("work", workspace)
+		if err != nil {
+			return "", err
+		}
+		files = append(files, workspace)
+		for _, use := range f.Use {
+			folder, err := inside(workspace, use.DiskPath)
+			if err != nil {
+				return "", err
+			}
+			modules = append(modules, filepath.Join(folder, "go.mod"))
+		}
+	}
+	for _, name := range append(files, modules...) {
+		kind := "mod"
+		if name == workspace {
+			kind = "work"
+		}
+		f, err := read(kind, name)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err != nil {
+			return "", err
+		}
+		for _, r := range f.Replace {
+			if r.New.Version == "" { // a folder
+				if _, err := inside(name, r.New.Path); err != nil {
+					return "", err
+				}
+			}
+		}
+	}
+	return workspace, nil
+}
+
+func isFile(name string) bool {
+	info, err := os.Stat(name)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // buildWeb builds the web app, which the binary then has in it. The packages are those of

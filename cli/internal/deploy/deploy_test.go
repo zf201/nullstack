@@ -224,6 +224,82 @@ func TestBuildFails(t *testing.T) {
 	}
 }
 
+// What is not in the commit must not get into its version.
+func TestOnlyTheCommitIsBuilt(t *testing.T) {
+	fakeNPM(t)
+	top, r := newRepo(t)
+	build := func(subject string) error {
+		t.Helper()
+		inGit(t, top, "add", "-A")
+		inGit(t, top, "commit", "-q", "--allow-empty", "-m", subject)
+		c, err := r.Head(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.Build(t.Context(), c, "amd64", t.TempDir())
+		return err
+	}
+	outside := t.TempDir()
+	write(t, outside, "go.mod", "module other\n")
+	write(t, top, "lib/go.mod", "module lib\n\ngo 1.26.0\n")
+	const module = "module shop\n\ngo 1.26.0\n"
+	for name, c := range map[string]struct {
+		mod, work string
+		refused   bool
+	}{
+		"a folder of the repository": {module + "replace lib => ../lib\n", "", false},
+		"a published version":        {module + "replace a.test/b => a.test/c v1.0.0\n", "", false},
+		"a folder above it":          {module + "replace other => ../../other\n", "", true},
+		"an absolute folder":         {module + "replace other => " + outside + "\n", "", true},
+		"a workspace":                {module, "go 1.26.0\n\nuse (\n\t./shop\n\t./lib\n)\n", false},
+		"a workspace that leaves":    {module, "go 1.26.0\n\nuse (\n\t./shop\n\t../other\n)\n", true},
+		"its replace":                {module, "go 1.26.0\n\nuse ./shop\n\nreplace other => ../other\n", true},
+	} {
+		write(t, r.Root, "go.mod", c.mod)
+		os.Remove(filepath.Join(top, "go.work"))
+		if c.work != "" {
+			write(t, top, "go.work", c.work)
+		}
+		err := build(name)
+		if c.refused != (err != nil && strings.Contains(err.Error(), "outside of this repository")) || !c.refused && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	os.Remove(filepath.Join(top, "go.work"))
+	write(t, r.Root, "go.mod", module)
+	if err := os.Symlink(outside, filepath.Join(top, "link")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, r.Root, "go.mod", module+"replace other => ../link\n")
+	if err := build("a link"); err == nil || !strings.Contains(err.Error(), "outside of this repository") {
+		t.Errorf("a link that leads out: %v", err)
+	}
+
+	// git replace shows other content under the same hash.
+	write(t, r.Root, "db/migrations/00003_c.sql", "SELECT 3;\n")
+	inGit(t, top, "add", "-A")
+	inGit(t, top, "commit", "-q", "-m", "Real")
+	c, _ := r.Head(t.Context())
+	inGit(t, top, "replace", "HEAD", "HEAD~1")
+	if now, err := r.Head(t.Context()); err != nil || now != c {
+		t.Errorf("replaced: %+v, %v; want %+v", now, err, c)
+	}
+	if names, err := r.Migrations(t.Context(), c); err != nil || len(names) != 3 {
+		t.Errorf("migrations of the real commit: %q, %v", names, err)
+	}
+	inGit(t, top, "replace", "-d", "HEAD")
+
+	if folders, err := r.Submodules(t.Context(), c); err != nil || len(folders) != 0 {
+		t.Errorf("submodules: %q, %v", folders, err)
+	}
+	inGit(t, top, "update-index", "--add", "--cacheinfo", "160000,"+c.Hash+",vendored/lib")
+	inGit(t, top, "commit", "-q", "-m", "Submodule")
+	c, _ = r.Head(t.Context())
+	if folders, err := r.Submodules(t.Context(), c); err != nil || !slices.Equal(folders, []string{"vendored/lib"}) {
+		t.Errorf("submodules: %q, %v", folders, err)
+	}
+}
+
 func TestParseState(t *testing.T) {
 	st, err := ParseState(`{"app": {"version": "v", "database": "ok\u001b[2J", "pendingMigrations": null}, "running": true, "live": "v", "previous": null, "releases": ["v"], "alsoRunning": []}`)
 	if err != nil || !st.Works("v") || st.Works("w") || st.Previous != "" || st.App.Database != "ok[2J" {
@@ -242,11 +318,21 @@ func TestParseState(t *testing.T) {
 
 func TestVisit(t *testing.T) {
 	var status int
-	var body, location string
+	var body, location, page string
+	var ofApp bool
 	front := http.StatusOK
+	content, err := os.ReadFile("../../../template/internal/platform/httpx/proxy.go")
+	if err != nil || !strings.Contains(string(content), refusal) {
+		t.Errorf("the template does not say %q: %v", refusal, err)
+	}
+	const good, noSecret = `{"ok":true,"version":"v"}`, "This app " + refusal + "."
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
+			if ofApp {
+				w.Header().Set("Content-Security-Policy", "default-src 'self'")
+			}
 			w.WriteHeader(front)
+			_, _ = w.Write([]byte(page))
 			return
 		}
 		if location != "" {
@@ -263,15 +349,23 @@ func TestVisit(t *testing.T) {
 		front          int
 		want           Sight
 		says           string
+		ofApp          bool
+		page           string
 	}{
-		"the version":      {200, `{"ok":true,"version":"v"}`, "", 200, Shown, ""},
-		"another version":  {200, `{"ok":true,"version":"w"}`, "", 200, Broken, "version w"},
-		"another secret":   {200, `{"ok":true,"version":"v"}`, "", 403, Broken, "PROXY_SECRET"},
-		"the page of null": {503, "<p>Starting, one moment.</p>", "", 200, Broken, "PORT"},
-		"an old site":      {404, "not found", "", 200, Elsewhere, "answers 404"},
-		"a redirect":       {301, "", "https://www.example.com/", 200, Elsewhere, "https://www.example.com/"},
+		"the version":        {200, good, "", 200, Shown, "", false, ""},
+		"another version":    {200, `{"ok":true,"version":"w"}`, "", 200, Broken, "version w", false, ""},
+		"another secret":     {200, good, "", 403, Broken, "PROXY_SECRET", false, noSecret},
+		"the app wants 401":  {200, good, "", 401, Shown, "", true, ""},
+		"the app wants 403":  {200, good, "", 403, Shown, "", true, ""},
+		"a server wants 401": {200, good, "", 401, Odd, "/ answers 401", false, ""},
+		"a server says 403":  {200, good, "", 403, Odd, "/ answers 403", false, ""},
+		"no first page":      {200, good, "", 404, Odd, "/ answers 404", true, ""},
+		"a broken page":      {200, good, "", 500, Odd, "/ answers 500", true, ""},
+		"the page of null":   {503, "<p>Starting, one moment.</p>", "", 200, Broken, "PORT", false, ""},
+		"an old site":        {404, "not found", "", 200, Elsewhere, "answers 404", false, ""},
+		"a redirect":         {301, "", "https://www.example.com/", 200, Elsewhere, "https://www.example.com/", false, ""},
 	} {
-		status, body, location, front = c.status, c.body, c.location, c.front
+		status, body, location, front, ofApp, page = c.status, c.body, c.location, c.front, c.ofApp, c.page
 		if got, why := Visit(t.Context(), client, site.URL, "v"); got != c.want || !strings.Contains(why, c.says) {
 			t.Errorf("%s: %d, %q", name, got, why)
 		}
