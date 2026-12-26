@@ -14,16 +14,24 @@ import (
 
 func statusCommand(args []string, stdout, stderr io.Writer) int {
 	asJSON := slices.Contains(args, "--json")
-	for _, arg := range args {
-		if arg != "--json" {
-			return refuse(stderr, "status", arg)
-		}
+	well, problem := true, stderr
+	var said strings.Builder
+	if asJSON {
+		problem = io.MultiWriter(stderr, &said)
 	}
-	well := true
-	code := onServer("status", stdout, stderr, false, func(c *serverCommand) (err error) {
-		well, err = c.status(asJSON)
-		return err
-	})
+	code := 0
+	if i := slices.IndexFunc(args, func(arg string) bool { return arg != "--json" }); i >= 0 {
+		code = refuse(problem, "status", args[i])
+	} else {
+		code = onServer("status", stdout, problem, false, func(c *serverCommand) (err error) {
+			well, err = c.status(asJSON)
+			return err
+		})
+	}
+	if asJSON && code != 0 {
+		// A program always gets an object, and can tell "not known" from "not well".
+		_ = json.NewEncoder(stdout).Encode(map[string]string{"error": strings.TrimSpace(said.String())})
+	}
 	if code == 0 && !well {
 		return 1
 	}
@@ -58,10 +66,11 @@ func (c *serverCommand) status(asJSON bool) (well bool, err error) {
 	well = st.Live != "" && st.Running && problem == "" && st.App != nil && st.App.Database == "ok" && st.App.BackupProblem == ""
 	if asJSON {
 		return well, json.NewEncoder(c.out).Encode(struct {
+			Error          string `json:"error"` // always empty here
 			Address        string `json:"address"`
 			AddressProblem string `json:"addressProblem"` // empty if it shows the live version
 			deploy.State
-		}{s.target.Address, problem, st})
+		}{"", s.target.Address, problem, st})
 	}
 	s.table(st, problem)
 	return well, nil
@@ -292,8 +301,13 @@ func (l *logReader) write(lines []string) {
 	var out strings.Builder
 	for _, line := range lines {
 		e, ok := readEntry(line)
-		if !person || !ok {
+		if !person {
 			out.WriteString(visible(line) + "\n")
+			continue
+		}
+		margin := "\n" + strings.Repeat(" ", len(time.TimeOnly)+2)
+		if !ok { // not from the log of the app, so it must not look like an entry
+			out.WriteString(margin[1:] + paint(l.out, faint, "│ ") + oneLine(line) + "\n")
 			continue
 		}
 		at := e.at.Local()
@@ -301,7 +315,6 @@ func (l *logReader) write(lines []string) {
 			l.day = day
 			out.WriteString(paint(l.out, bold, day) + "\n")
 		}
-		margin := "\n" + strings.Repeat(" ", len(time.TimeOnly)+2)
 		out.WriteString(paint(l.out, faint, at.Format(time.TimeOnly)) + "  " + strings.ReplaceAll(e.write(l.out), "\n", margin) + "\n")
 	}
 	if out.Len() > 0 {

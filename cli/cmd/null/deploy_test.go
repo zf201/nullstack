@@ -28,6 +28,22 @@ func TestOnlyAPersonMayDeploy(t *testing.T) {
 			t.Errorf("null %v = %d, %q; want 2", args, code, stderr)
 		}
 	}
+	// A program gets JSON, whatever happens.
+	for _, test := range []struct {
+		dir, says string
+		args      []string
+	}{
+		{root, "settings", []string{"status", "--json"}},
+		{root, "does not take", []string{"status", "--json", "x"}},
+		{t.TempDir(), "project", []string{"status", "--json"}},
+	} {
+		code, stdout, stderr := finish(t, null(t, test.dir, test.args...))
+		var got map[string]any
+		if err := json.Unmarshal([]byte(stdout), &got); err != nil || code == 0 || stderr == "" || !strings.Contains(fmt.Sprint(got["error"]), test.says) {
+			t.Errorf("null %v = %d, %q, %q", test.args, code, stdout, stderr)
+		}
+		t.Logf("%s", stdout)
+	}
 	for _, args := range [][]string{{"deploy", "--yes"}, {"rollback", "shop"}, {"restart", "--force"}, {"status", "x"}, {"logs", "x"}, {"logs", "0"}, {"logs", "5001"}, {"logs", "5", "6"}} {
 		if code, _, stderr := finish(t, null(t, root, args...)); code != 2 || stderr == "" {
 			t.Errorf("null %v = %d, %q; want 2 and why", args, code, stderr)
@@ -147,6 +163,9 @@ func (s *shop) live() string {
 	return s.Shell(`cd apps/shop; v=$(readlink app); v=${v#releases/}; printf %s "${v%/app}"`)
 }
 
+// Clients have to read each answer to its end. Docker Desktop has 10,536 ports for its side of
+// the connections, and those that are closed before use them up: then requests end with EOF.
+
 // visitors ask for a page all the time, until stop, which returns how many did and how many
 // got something else than the app.
 func (s *shop) visitors() (stop func() (asked, failed int64)) {
@@ -200,6 +219,17 @@ func TestDeploy(t *testing.T) {
 		os.Remove(filepath.Join(s.root, "new.txt"))
 		s.ends(s.terminal("deploy"), 1, "MailFrom, AlertEmail, BackupPublicKey")
 		s.ready()
+		s.migration("00001_\x1b[2J.sql", "")
+		s.commit("A name that steers the terminal")
+		s.ends(s.terminal("deploy"), 1, `00001_\x1b[2J.sql`, "rename it")
+		os.Remove(filepath.Join(s.root, "db/migrations", s.names[0]))
+		s.names = nil
+		s.commit("Without it")
+		s.git("update-index", "--add", "--cacheinfo", "160000,"+s.git("rev-parse", "HEAD")+",vendored")
+		s.git("commit", "-q", "-m", "A submodule")
+		os.Mkdir(filepath.Join(s.root, "vendored"), 0o755) // as git leaves it after a clone
+		s.ends(s.terminal("deploy"), 1, "submodules", "vendored")
+		os.Remove(filepath.Join(s.root, "vendored"))
 		write(t, s.root, "cmd/dev/main.go", strings.Replace(fakeDev, `case "fail":`, `case "fail", "check":`, 1))
 		s.commit("A check that fails")
 		s.ends(s.terminal("deploy"), 1, "null check does not pass")
@@ -257,8 +287,14 @@ func TestDeploy(t *testing.T) {
 		}
 		code, stdout, _ := alone("status", "--json")
 		var st map[string]any
-		if err := json.Unmarshal([]byte(stdout), &st); err != nil || code != 0 || st["live"] != first || st["running"] != true || st["addressProblem"] != "" || st["app"].(map[string]any)["database"] != "ok" {
+		if err := json.Unmarshal([]byte(stdout), &st); err != nil || code != 0 || st["live"] != first || st["running"] != true || st["addressProblem"] != "" || st["error"] != "" || st["app"].(map[string]any)["database"] != "ok" {
 			t.Errorf("status --json: %v", err)
+		}
+		s.network.down.Store(true)
+		code, stdout, _ = alone("status", "--json")
+		s.network.down.Store(false)
+		if st = nil; json.Unmarshal([]byte(stdout), &st) != nil || code != 1 || len(st) != 1 || st["error"] == "" {
+			t.Errorf("status --json without a server: %d, %q", code, stdout)
 		}
 		s.Shell(`cd apps/shop && printf '%s\n' '{"time":"2026-12-24T17:00:07.06+01:00","level":"ERROR","msg":"oh no","input":"\u001b[2J"}' '{"time":"2026-12-24T17:00:08.06+01:00","level":"INFO","msg":"request","method":"GET","route":"/x","status":502,"durationMs":1}' '{"time":"2026-12-24T17:00:09.06+01:00","level":"INFO","msg":"fine"}' "$(printf 'panic \033[2J')" >> logs/app.log`)
 		if code, stdout, _ := alone("logs"); code != 0 || !strings.Contains(stdout, `"msg":"fine"`) || !strings.Contains(stdout, `panic \x1b[2J`) || strings.Contains(stdout, "\x1b") {
@@ -310,7 +346,7 @@ func TestDeploy(t *testing.T) {
 		session := s.terminal("deploy")
 		session.Expect("no migrations")
 		agree(session)
-		s.ends(session, 1, "cannot start", "Live is still "+second, "The database was not changed", "Correct the code")
+		s.ends(session, 1, "cannot start", "Live is still "+second, "This deploy has not changed the database", "Correct the code")
 		s.smooth("crash", stop)
 	})
 
@@ -340,7 +376,7 @@ func TestDeploy(t *testing.T) {
 		s.GoLive(appFolder, "20270101-120000-abcdef1")
 		session.Type("shop")
 		session.Answer("Enter passphrase", passphrase)
-		s.ends(session, 1, "somebody else has deployed 20270101-120000-abcdef1", "Live is now 20270101-120000-abcdef1", "was not changed")
+		s.ends(session, 1, "20270101-120000-abcdef1 is live now, and you have agreed to replace "+second, "Live is now 20270101-120000-abcdef1", "has not changed the database")
 
 		// And one whose commit is not here.
 		session = s.terminal("deploy")
@@ -365,7 +401,7 @@ func TestDeploy(t *testing.T) {
 
 		pid := s.Shell(`pgrep -xf './app serve'`)
 		session = s.terminal("restart")
-		session.Answer("Type shop to ", "shop")
+		session.Answer("Restart it now? Type yes:", "yes")
 		s.ends(session, 0, "✓ Restart", "shows it")
 		if s.Shell(`pgrep -xf './app serve'`) == pid {
 			t.Error("the app was not restarted")
@@ -374,7 +410,10 @@ func TestDeploy(t *testing.T) {
 
 		s.Shell(`cd apps/shop && cp -p .env .env.good && sed -i 's/^PROXY_SECRET=.*/PROXY_SECRET=short/' .env`)
 		session = s.terminal("restart")
-		session.Answer("Type shop to ", "shop")
+		session.Answer("Restart it now? Type yes:", "no")
+		s.ends(session, 1, "nothing was changed")
+		session = s.terminal("restart")
+		session.Answer("Restart it now? Type yes:", "yes")
 		s.ends(session, 1, "at least 32 characters", "null env set")
 		s.Shell(`cd apps/shop && mv .env.good .env`)
 	})
@@ -396,12 +435,142 @@ func TestDeploy(t *testing.T) {
 		session.Expect("also needs 1 migration")
 		session.Expect("00004_bad.sql")
 		session.Answer("Type shop to apply", "no")
-		s.ends(session, 1, "nothing was changed")
+		s.ends(session, 1, "stopped. The new version stays")
 		session = s.terminal("deploy") // now it is on the server, which knows
 		session.Expect("1 migration, after a backup")
 		agree(session)
 		s.ends(session, 0, "Live: "+version)
+
+		// Reading may take longer than the login lives, so it needs the passphrase again.
+		s.GoLive(appFolder, "20270203-120000-abcdef2")
+		s.migration("00005_more.sql", "")
+		version = s.commit("More")
+		session = s.terminal("deploy")
+		agree(session)
+		session.Answer("Type shop to apply", "shop")
+		session.Answer("Enter passphrase", passphrase)
+		s.ends(session, 0, "Live: "+version)
+		s.doesNotSay(session, "The connection broke")
 	})
+}
+
+// The tests run null as a program of its own, so its times come from the environment.
+func init() {
+	for name, limit := range map[string]*time.Duration{"BUSY_FOR": &busyFor, "OWN_FOR": &ownFor} {
+		if d, err := time.ParseDuration(os.Getenv(name)); err == nil {
+			*limit = d
+		}
+	}
+}
+
+// doesNotSay fails if a session has claimed one of these.
+func (s *shop) doesNotSay(session *ptytest.Session, texts ...string) {
+	s.t.Helper()
+	for _, text := range texts {
+		if strings.Contains(session.Output(), text) {
+			s.t.Errorf("it says %q", text)
+		}
+	}
+}
+
+// Only the server knows whether the database has changed. Without its answer null must not
+// say that a migration may be edited: it may be applied a second later.
+func TestLostInAMigration(t *testing.T) {
+	t.Setenv("OWN_FOR", "3s")
+	s := newShop(t)
+	s.ready()
+	s.commit("First")
+	// A program that knows the passphrase does not get asked: a person has to type it.
+	write(t, s.home, "askpass", "#!/bin/sh\ntouch "+filepath.Join(s.home, "asked")+"\necho '"+passphrase+"'\n")
+	if err := os.Chmod(filepath.Join(s.home, "askpass"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSH_ASKPASS", filepath.Join(s.home, "askpass"))
+	t.Setenv("SSH_ASKPASS_REQUIRE", "force")
+	t.Setenv("DISPLAY", ":0")
+	session := s.terminal("deploy")
+	agree(session)
+	s.ends(session, 0)
+	if _, err := os.Stat(filepath.Join(s.home, "asked")); err == nil {
+		t.Error("ssh took the passphrase from a program")
+	}
+
+	hold := func() { s.Shell(`touch apps/shop/hold`) }
+	free := func() {
+		s.Shell(`rm apps/shop/hold; for i in $(seq 100); do pgrep -xf 'releases/[^ ]+/app migrate' > /dev/null || exit 0; sleep .1; done; exit 1`)
+	}
+	cutInMigration := func() *ptytest.Session {
+		session := s.terminal("deploy")
+		agree(session)
+		session.Expect("✓ Backup")
+		s.Shell(`for i in $(seq 300); do pgrep -xf 'releases/[^ ]+/app migrate' > /dev/null && exit; sleep .1; done; exit 1`)
+		s.network.cut()
+		session.Expect("The connection broke")
+		session.Expect("answers again")
+		return session
+	}
+	unknown := []string{"Whether the database has changed is not known", "Do not change the files of these migrations", "null deploy of the same commit"}
+	wrong := []string{"database was not changed", "has not changed the database", "may be changed"}
+
+	s.broken = "held-migrate"
+	s.migration("00001_slow.sql", "")
+	s.commit("Slow")
+	hold()
+	session = cutInMigration()
+	for range 3 {
+		session.Answer("Enter passphrase", "wrong")
+	}
+	s.ends(session, 1, append(unknown, "00001_slow.sql")...)
+	s.doesNotSay(session, wrong...)
+	free()
+
+	// The right passphrase, but its own migration takes longer than null waits.
+	s.migration("00002_slow.sql", "")
+	version := s.commit("Slower")
+	hold()
+	session = cutInMigration()
+	session.Answer("Enter passphrase", passphrase)
+	session.Expect("what the lost connection had begun")
+	s.ends(session, 1, append(unknown, "another deploy is running")...)
+	s.doesNotSay(session, wrong...)
+	free()
+
+	// What the message promises.
+	session = s.terminal("deploy")
+	session.Expect("no migrations")
+	agree(session)
+	s.ends(session, 0, "Live: "+version)
+}
+
+// The person has agreed to one change. While null waits for the deploy of somebody else, that
+// deploy makes it another one.
+func TestSomebodyElseDuringTheWait(t *testing.T) {
+	s := newShop(t)
+	s.ready()
+	const first, second, third, fourth = "20270101-120000-abcdef1", "20270102-120000-abcdef2", "20270103-120000-abcdef3", "20270104-120000-abcdef4"
+	for _, version := range []string{first, second} {
+		s.GoLive(appFolder, version)
+	}
+	// It has the lock until the file is gone, and then leaves another version live.
+	deploys := func(version, before string) {
+		s.Shell(`cd apps/shop; touch hold; (flock 9; while [ -e hold ]; do sleep .1; done; echo "$2" > previous; ln -sfn "releases/$1/app" app) 9>> deploy.lock > /dev/null 2>&1 &
+			for i in $(seq 50); do flock -n deploy.lock true 2> /dev/null || exit 0; sleep .1; done`, version, before)
+	}
+	for _, test := range []struct{ command, version, before string }{{"rollback", third, second}, {"deploy", fourth, third}} {
+		if test.command == "deploy" {
+			s.commit("Mine")
+		}
+		deploys(test.version, test.before)
+		session := s.terminal(test.command)
+		agree(session)
+		session.Expect("Another deploy is running")
+		s.Shell(`rm apps/shop/hold`)
+		s.ends(session, 1, "omebody else has deployed in the meantime: "+test.version+" is live now", "At this moment "+test.version+" is live", "Talk to them")
+		s.doesNotSay(session, "✓ Go", "shows it")
+		if s.live() != test.version {
+			t.Errorf("%s: live is %s, want %s of the other person", test.command, s.live(), test.version)
+		}
+	}
 }
 
 func TestDeployWithABadConnection(t *testing.T) {
@@ -415,7 +584,7 @@ func TestDeployWithABadConnection(t *testing.T) {
 	s.commit("Never works")
 	session := s.terminal("deploy")
 	agree(session)
-	s.ends(session, 1, "nothing runs now", "No version is live, as before", "The database was changed: 00001_base.sql")
+	s.ends(session, 1, "nothing runs now", "No version was live before", "The database was changed: 00001_base.sql")
 	s.broken = ""
 	version := s.commit("First")
 	session = s.terminal("deploy")
@@ -455,7 +624,7 @@ func TestDeployWithABadConnection(t *testing.T) {
 	session.Expect("✓ Check")
 	s.Shell(`for i in $(seq 300); do pgrep -xf 'releases/[^ ]+/app serve --no-jobs' > /dev/null && exit; sleep .1; done; exit 1`)
 	session.Press("\x03")
-	s.ends(session, 130, "The server finishes the step")
+	s.ends(session, 130, "If the server has begun this step, it finishes it")
 	for range 300 {
 		if s.live() == version {
 			break

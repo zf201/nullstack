@@ -35,8 +35,11 @@ type deployment struct {
 	pending []string     // those that the server really lacks
 	// database says what happened to it so far, for the message after a failure.
 	database string
-	touched  bool // a command that changes something for visitors or in the database was sent
+	touched  bool // a step has begun that changes something for visitors or in the database
 }
+
+// notTouched is true as long as no command was sent that could change the database.
+const notTouched = "This deploy has not changed the database."
 
 // deploy does everything first that can fail on this computer. Only after the person has
 // agreed does anything reach the server.
@@ -47,7 +50,7 @@ func (c *serverCommand) deploy() error {
 	}
 	defer s.close()
 	fmt.Fprintf(c.out, "%s\n\n", paint(c.out, bold, "Deploy "+c.name+" to "+s.target.Address))
-	d := &deployment{session: s, database: "The database was not changed."}
+	d := &deployment{session: s, database: notTouched}
 	if err := d.prepare(); err != nil {
 		return err
 	}
@@ -76,6 +79,7 @@ func (c *serverCommand) deploy() error {
 	if err := d.confirm("deploy this to " + d.host()); err != nil {
 		return err
 	}
+	d.agreed = d.unchanged
 	if err := d.send(); err != nil {
 		return err
 	}
@@ -96,6 +100,20 @@ func (d *deployment) prepare() (err error) {
 	}
 	if err := d.isClean(); err != nil {
 		return err
+	}
+	if folders, err := d.repo.Submodules(d.ctx, d.commit); err != nil {
+		return err
+	} else if len(folders) > 0 {
+		return fmt.Errorf("this repository has submodules, which null cannot deploy, because their files are not in the commit: %s.\nPut their files into the repository itself, or use a published package", strings.Join(few(folders, 5), ", "))
+	}
+	names, err := d.repo.Migrations(d.ctx, d.commit)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if visible(name) != name {
+			return fmt.Errorf("the name of the migration %q has characters that cannot be shown: rename it, and commit", name)
+		}
 	}
 	d.version = d.commit.Version()
 	finding{mark: fine, what: "Commit", text: d.commit.Short() + "  " + d.commit.Subject}.write(d.out)
@@ -133,7 +151,7 @@ func (d *deployment) isClean() error {
 
 // lastWords is where to look after a version did not work. A version on trial does not write
 // into the log.
-const lastWords = "Above is the end of what the app wrote. If it was live for a moment, null logs shows more."
+const lastWords = "Above is what the server says. If the version was live for a moment, null logs shows more."
 
 // few keeps a list short enough for a screen.
 func few(list []string, most int) []string {
@@ -364,18 +382,12 @@ func (d *deployment) send() error {
 	if err := d.askAboutMore(); err != nil {
 		return err
 	}
-	if err := d.unchanged(); err != nil {
-		return d.failed("Live version", err, "Look at what is live now: null status. Then null deploy, if you still want it")
-	}
 	if len(d.pending) > 0 {
 		if _, err := d.step("Backup", nil, "backup "+d.version, nil, nil, firstLine("on the server, in backups/")); err != nil {
 			return d.failed("Backup", err, "Without a backup null does not change the database. "+again)
 		}
 		if err := d.migrate(); err != nil {
 			return err
-		}
-		if err := d.unchanged(); err != nil {
-			return d.failed("Live version", err, "Look at what is live now: null status. Then null deploy, if you still want it")
 		}
 	}
 
@@ -384,7 +396,7 @@ func (d *deployment) send() error {
 		st, err := d.settled()
 		return st.Works(d.version), err
 	}
-	if _, err := d.step("Go live", nil, "activate "+d.version, nil, isLive, func(string) string { return "tried on the server, and then switched" }); err != nil {
+	if _, err := d.step("Go live", nil, "activate "+d.version+" "+orNone(d.before.Live), nil, isLive, func(string) string { return "tried on the server, and then switched" }); err != nil {
 		return d.failed("Go live", err, lastWords+" Correct the code, commit, and null deploy")
 	}
 	return nil
@@ -468,24 +480,33 @@ func (d *deployment) askAboutMore() error {
 	if err := d.listMigrations(more); err != nil {
 		return err
 	}
-	return d.confirm("apply them too, after a backup")
+	d.logout() // it would end by itself while the person reads
+	err = d.confirm("apply them too, after a backup. The server then needs your passphrase again")
+	if errors.Is(err, errStopped) {
+		return errors.New("stopped. The new version stays on the server beside the live one, and this deploy has changed nothing else")
+	}
+	return err
 }
 
-// unchanged makes sure that the live version is still the one that the person has seen.
+// unchanged makes sure that the live version is still the one that the person has seen. The
+// new one may be live too: a repeated command finds it so.
 func (d *deployment) unchanged() error {
 	st, err := d.state(d.ctx)
-	if isLost(err) {
-		if err = d.waitForServer(); err == nil {
-			st, err = d.state(d.ctx)
-		}
-	}
 	if err != nil {
 		return err
 	}
 	if st.Live != d.before.Live && st.Live != d.version {
-		return fmt.Errorf("somebody else has deployed %s in the meantime, and you have agreed to replace %s", orNothing(st.Live), orNothing(d.before.Live))
+		return &changed{fmt.Sprintf("somebody else has deployed in the meantime: %s is live now, and you have agreed to replace %s", orNothing(st.Live), orNothing(d.before.Live))}
 	}
 	return nil
+}
+
+// orNone is how remote.sh calls it that no version is live.
+func orNone(version string) string {
+	if version == "" {
+		return "none"
+	}
+	return version
 }
 
 func orNothing(version string) string {
@@ -498,7 +519,6 @@ func orNothing(version string) string {
 func (d *deployment) migrate() error {
 	d.touched = true
 	n := len(d.pending)
-	d.database = "Whether the database has changed is not known: null status shows what is live, and the next null deploy which migrations are missing."
 	_, err := d.step("Migrate", nil, "migrate "+d.version, nil, nil, func(string) string {
 		return fmt.Sprintf("%d %s applied", n, plural(n, "migration", "migrations"))
 	})
@@ -509,34 +529,61 @@ func (d *deployment) migrate() error {
 		}
 		return nil
 	}
-	if d.ctx.Err() == nil {
-		// Each one is applied completely or not at all, so what is missing says it.
-		if left, askErr := d.ask(); askErr == nil {
-			if applied := deploy.Without(d.pending, left); len(applied) > 0 {
-				d.database = "The database was changed, up to the migration that failed: " + strings.Join(few(applied, 8), ", ") + "."
-			} else {
-				d.database = "The database was not changed."
-			}
+	todo := "Look at null status, and then null deploy again"
+	if d.unanswered {
+		// Not even the list of missing migrations tells: while one runs, it is still missing.
+		d.database = "Whether the database has changed is not known, and the server may still be working on it."
+		todo = "Do not change the files of these migrations: " + strings.Join(few(d.pending, 8), ", ") + ".\n" +
+			"null status shows what is live, but not this. null deploy of the same commit does: it waits until the server has finished, and then sees what is missing"
+	}
+	// This text comes from the step itself, under the lock, so nothing runs any more. Each
+	// migration is applied completely or not at all, so what is missing says it.
+	if failedWith(err, 1, "the migration failed") {
+		left, askErr := d.ask()
+		applied := deploy.Without(d.pending, left)
+		switch {
+		case askErr != nil:
+			d.database = "Whether the database has changed is not known, because the server does not say which migrations are missing."
+			todo = "Do not change the files of the migrations yet. null deploy shows before its question which ones are missing"
+		case len(applied) > 0:
+			d.database = "The database was changed, up to the migration that failed: " + strings.Join(few(applied, 8), ", ") + "."
+			todo = "Correct the migration that failed, commit, and null deploy. It was not applied, so its file may be changed"
+		default:
+			d.database = "The database was not changed."
+			todo = "Correct the migration that failed, commit, and null deploy. It was not applied, so its file may be changed"
 		}
 	}
-	return d.failed("Migrate", err, "Correct the migration that failed, commit, and null deploy. It was not applied, so its file may be changed")
+	return d.failed("Migrate", err, todo)
 }
 
 // failed says where a deploy has stopped, what the server said, what is live, what happened
-// to the database, and what to do.
+// to the database, and what to do. todo is for the case that the server has said that the
+// step failed; the others have the same answer for each step.
 func (d *deployment) failed(step string, err error, todo string) error {
 	if d.ctx.Err() != nil {
 		d.interrupted()
 		return err
 	}
+	switch {
+	case d.unanswered && step == "Migrate": // todo says it
+	case isChanged(err):
+		todo = "Talk to them, and look at null status. Then null deploy, if you still want it"
+	case d.unanswered:
+		todo = "The server may still be working on this step. Look at null status, and then null deploy again: it goes on from there"
+	case isBusy(err):
+		todo = "Wait until null status shows only one version, and then null deploy again"
+	case !isRefusedOrFailed(err):
+		todo = "This step was not done. When the reason is solved: null deploy"
+	case failedWith(err, 2, "this key may"):
+		todo = "The scripts on the server are older than this null: null setup brings them up to date. Then null deploy"
+	}
 	return fmt.Errorf("%s: %w\n\n%s\n%s\n%s", step, err, d.liveNow(err, d.before.Live), d.database, todo)
 }
 
-// liveNow says what runs after a failure. The server is asked, because null may have lost
-// the connection at the wrong moment.
+// liveNow says what runs after a failure. Only the server knows, so it is asked.
 func (s *session) liveNow(err error, before string) string {
 	if nothingRuns(err) && before == "" {
-		return "No version is live, as before."
+		return "Nothing runs, as the server says above. No version was live before."
 	}
 	if nothingRuns(err) {
 		return "At that moment nothing ran on the server, as it says above. null status shows whether the app has started since."
@@ -544,9 +591,11 @@ func (s *session) liveNow(err error, before string) string {
 	st, stateErr := s.state(s.ctx)
 	switch {
 	case stateErr != nil:
-		return "The server does not answer now. Before, " + orNothing(before) + " was live; null status shows it when the server is back."
+		return "What is live is not known, because the server does not answer now. Before, it was " + orNothing(before) + "; null status shows it when the server is back."
+	case len(st.AlsoRunning) > 0:
+		return "At this moment " + orNothing(st.Live) + " is live, and " + strings.Join(st.AlsoRunning, ", ") + " runs beside it: the server may still be switching. null status shows how it ends."
 	case !st.Running && st.Live == "":
-		return "No version is live yet."
+		return "No version is live."
 	case !st.Running:
 		return "Live is " + st.Live + ", but it does not run at this moment. null status shows whether it has started since."
 	case st.Live == before:
@@ -559,8 +608,8 @@ func (s *session) liveNow(err error, before string) string {
 func (d *deployment) interrupted() {
 	fmt.Fprintln(d.out)
 	if d.touched {
-		d.warn("The server finishes the step that it has begun. null status shows what is live, and null deploy goes on from there.")
+		d.warn("If the server has begun this step, it finishes it. null status shows what is live, and null deploy goes on from there. " + d.database)
 		return
 	}
-	d.warn("Live is still " + orNothing(d.before.Live) + ". " + d.database)
+	d.warn("This deploy has changed nothing that is live. " + d.database)
 }

@@ -51,24 +51,42 @@ func (c *serverCommand) rollback() error {
 			s.warn("If the rollback had begun, the server finishes it. null status shows what is live.")
 			return err
 		}
-		return fmt.Errorf("%w\n\n%s\nThe database was not changed.\n%s", err, s.liveNow(err, before.Live), todo)
+		switch {
+		case isChanged(err):
+			todo = "Talk to them, and look at null status. Then decide again"
+		case s.unanswered:
+			todo = "The server may still be working on it. Look at null status, and then null rollback again, if it is still needed"
+		case isBusy(err):
+			todo = "Wait until null status shows only one version, and then decide again"
+		case !isRefusedOrFailed(err):
+			todo = "The rollback was not done. When the reason is solved: null rollback"
+		case failedWith(err, 2, "this key may"):
+			todo = "The scripts on the server are older than this null: null setup brings them up to date"
+		}
+		return fmt.Errorf("%w\n\n%s\nA rollback does not change the database.\n%s", err, s.liveNow(err, before.Live), todo)
+	}
+	// The server goes back to what is the previous version at that moment. A repeated
+	// rollback finds the target live already.
+	s.agreed = func() error {
+		now, err := s.state(c.ctx)
+		if err == nil && now.Live != target && (now.Live != before.Live || now.Previous != target) {
+			err = &changed{fmt.Sprintf("somebody else has deployed in the meantime: %s is live now, and before it was %s.\nYou have agreed to go back from %s to %s", orNothing(now.Live), orNothing(now.Previous), before.Live, target)}
+		}
+		return err
 	}
 	if err := s.login(); err != nil {
 		return fail(err, "Try again: null rollback")
-	}
-	// The server goes back to what is the previous version at that moment.
-	now, err := s.state(c.ctx)
-	if err == nil && (now.Live != before.Live || now.Previous != target) {
-		err = fmt.Errorf("somebody else has deployed in the meantime: %s is live now, and before it was %s", orNothing(now.Live), orNothing(now.Previous))
-	}
-	if err != nil {
-		return fail(err, "Look at null status, and then decide again")
 	}
 	isBack := func() (bool, error) {
 		st, err := s.settled()
 		return st.Works(target), err
 	}
-	if _, err := s.step("Go back", nil, "rollback", nil, isBack, func(string) string { return "tried on the server, and then switched" }); err != nil {
+	out, err := s.step("Go back", nil, "rollback "+before.Live, nil, isBack, func(string) string { return "tried on the server, and then switched" })
+	// Without an answer, isBack has looked.
+	if said := deploy.Lines(out); err == nil && len(said) > 0 && said[len(said)-1] != "live: "+target {
+		err = &changed{fmt.Sprintf("the server has gone back to another version than %s. It says: %s", target, said[len(said)-1])}
+	}
+	if err != nil {
 		return fail(err, lastWords+" Often the way out is a new version: correct the code, commit, and null deploy")
 	}
 	if err := s.addressShows(target, false); err != nil {
@@ -107,14 +125,18 @@ func (s *session) showWhatStays(live, target string) error {
 		fmt.Fprintf(s.out, "%-12s%s\n", "database", "stays as it is; both versions have the same migrations")
 		return nil
 	}
-	fmt.Fprintf(s.out, "%-12s%s\n%-12s%s\n", "database", "stays as it is. These migrations of the newer version stay:", "", strings.Join(few(stay, 15), "\n"+strings.Repeat(" ", 12)))
+	var shown []string
+	for _, name := range few(stay, 15) {
+		shown = append(shown, visible(name))
+	}
+	fmt.Fprintf(s.out, "%-12s%s\n%-12s%s\n", "database", "stays as it is. These migrations of the newer version stay:", "", strings.Join(shown, "\n"+strings.Repeat(" ", 12)))
 	for _, name := range stay {
 		reasons, err := s.repo.Safe(s.ctx, from, name)
 		if err != nil {
 			return err
 		}
 		if len(reasons) > 0 {
-			s.warn(name + " was marked as safe only for the version that it replaced: " + strings.Join(reasons, "; ") + ".\nCheck that " + target + " works with it.")
+			s.warn(visible(name) + " was marked as safe only for the version that it replaced: " + strings.Join(reasons, "; ") + ".\nCheck that " + target + " works with it.")
 		}
 	}
 	return nil
@@ -148,8 +170,14 @@ func (c *serverCommand) restart() error {
 		return errors.New("no version is live yet, so there is nothing to restart: null deploy")
 	}
 	fmt.Fprintf(c.out, "%s\n\n%s\n", paint(c.out, bold, "Restart "+c.name+" on "+s.target.Address), "Live is "+s.describe(live)+".\nIt is first tried with its settings, so visitors do not notice.")
-	if err := s.confirm("restart it"); err != nil {
+	// Only a yes, as after null env set: a restart takes nothing away.
+	fmt.Fprintln(c.out)
+	agreed, err := c.terminal.Yes(c.ctx, "Restart it now?")
+	if err != nil {
 		return err
+	}
+	if !agreed {
+		return errStopped
 	}
 	fmt.Fprintln(c.out)
 	begin := time.Now()

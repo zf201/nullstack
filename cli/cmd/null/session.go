@@ -16,8 +16,9 @@ import (
 
 // Times of the talk with the server. A test shortens them.
 var (
-	busyFor    = 3 * time.Minute // to wait for the deploy of somebody else
-	silentFor  = 3 * time.Minute // to wait for a server that does not answer
+	busyFor    = 3 * time.Minute  // to wait for the deploy of somebody else
+	ownFor     = 65 * time.Minute // for a command of this call that lost its connection; a migration may take an hour
+	silentFor  = 3 * time.Minute  // to wait for a server that does not answer
 	addressFor = 15 * time.Second
 	pause      = 2 * time.Second
 )
@@ -38,6 +39,12 @@ type session struct {
 	reader *remote.Connection // status, logs, pending: without a passphrase
 	writer *remote.Connection // nil until the person has logged in
 	losses int
+	// agreed reports whether the server is still as the person has seen it. It is asked
+	// before each command of the deploy key, also after waiting; nil if nothing was agreed.
+	agreed func() error
+	// unanswered says that the server may still be working on the last command, or has done
+	// it, and has not said so. Until it answers, nobody knows what the command has changed.
+	unanswered bool
 }
 
 func (c *serverCommand) session() (*session, error) {
@@ -57,6 +64,11 @@ func (c *serverCommand) session() (*session, error) {
 
 func (s *session) close() {
 	s.reader.Close()
+	s.logout()
+}
+
+// logout ends the login of the deploy key.
+func (s *session) logout() {
 	if s.writer != nil {
 		s.writer.Close()
 		s.writer = nil
@@ -115,16 +127,26 @@ func (s *session) login() error {
 
 func isLost(err error) bool { _, ok := errors.AsType[*remote.Lost](err); return ok }
 
-// isBusy reports whether the server refused a command only because of another deploy.
-func isBusy(err error) bool {
+func failedWith(err error, code int, text string) bool {
 	failed, ok := errors.AsType[*remote.Failed](err)
-	return ok && strings.Contains(failed.Said, "another deploy is running")
+	return ok && (code == 0 || failed.Code == code) && strings.Contains(failed.Said, text)
 }
 
+// isBusy reports whether the server refused a command only because of another deploy.
+func isBusy(err error) bool { return failedWith(err, 0, "another deploy is running") }
+
 // nothingRuns reports whether the server says that visitors get no answer.
-func nothingRuns(err error) bool {
-	failed, ok := errors.AsType[*remote.Failed](err)
-	return ok && failed.Code == 3
+func nothingRuns(err error) bool { return failedWith(err, 3, "") }
+
+// changed says that the server is not as the person has seen it when they agreed.
+type changed struct{ text string }
+
+func (e *changed) Error() string { return e.text }
+
+// isChanged also knows the answer of remote.sh, which looks once more under its lock.
+func isChanged(err error) bool {
+	_, ok := errors.AsType[*changed](err)
+	return ok || failedWith(err, 2, " is live now, and not ")
 }
 
 func (s *session) sleep(d time.Duration) error {
@@ -142,14 +164,18 @@ func (s *session) warn(text string) { finding{mark: warn, text: text}.brief(s.ou
 func (s *session) patient(call func() error) error {
 	for start, said := time.Now(), false; ; {
 		err := call()
-		if !isBusy(err) || time.Since(start) > busyFor {
+		limit, who := busyFor, "Another deploy is running"
+		if s.unanswered {
+			limit, who = ownFor, "The server is busy, most likely with what the lost connection had begun"
+		}
+		if !isBusy(err) || time.Since(start) > limit {
 			return err
 		}
 		if !said {
 			said = true
-			s.warn(fmt.Sprintf("Another deploy is running. Waiting for its end, up to %.0f minutes.", max(busyFor.Minutes(), 1)))
+			s.warn(fmt.Sprintf("%s. Waiting for its end, up to %s.", who, ago(limit)))
 		}
-		done := during(s.out, "waiting for the other deploy")
+		done := during(s.out, "waiting for the server")
 		err = s.sleep(pause)
 		done()
 		if err != nil {
@@ -163,24 +189,37 @@ func (s *session) patient(call func() error) error {
 // command allows. If the lost one did its work all the same, isDone may say so. busy starts
 // the moving line. It must not move while ssh asks for the passphrase.
 func (s *session) order(busy func() (done func()), command string, stdin func() io.Reader, isDone func() (bool, error)) (out, said string, err error) {
+	s.unanswered = false
 	for {
 		if err := s.login(); err != nil {
 			return "", "", err
 		}
 		err = s.patient(func() (err error) {
+			defer busy()()
+			if s.agreed != nil {
+				if err := s.agreed(); err != nil {
+					return err
+				}
+			}
 			var input io.Reader
 			if stdin != nil {
 				input = stdin()
 			}
-			defer busy()()
+			before := s.unanswered
+			s.unanswered = true
 			out, said, err = s.writer.Ask(s.ctx, input, command)
+			switch {
+			case failedWith(err, 2, ""), failedWith(err, 1, "in the folder of the app"):
+				s.unanswered = before // refused, or without the lock: this try has done nothing
+			case err == nil, failedWith(err, 1, ""), failedWith(err, 3, ""):
+				s.unanswered = false // it had the lock, so an earlier try is over too
+			}
 			return err
 		})
 		if !isLost(err) {
 			return out, said, err
 		}
-		s.writer.Close()
-		s.writer = nil
+		s.logout()
 		if s.losses++; s.losses > maxLosses {
 			return out, said, err
 		}
@@ -189,7 +228,11 @@ func (s *session) order(busy func() (done func()), command string, stdin func() 
 			return out, said, waitErr
 		}
 		if isDone != nil {
-			if done, doneErr := isDone(); doneErr != nil || done {
+			done, doneErr := isDone()
+			if done {
+				s.unanswered = false
+			}
+			if doneErr != nil || done {
 				return "", "", doneErr
 			}
 		}
@@ -279,6 +322,19 @@ func (s *session) addressShows(version string, first bool) error {
 	case sight == deploy.Shown:
 		finished(s.out, "Address", s.target.Address+" shows it", begin).write(s.out)
 		return nil
+	case sight == deploy.Odd:
+		finding{mark: warn, what: "Address", text: s.target.Address + " " + why, fix: "look at the page in a browser, and at null logs --errors"}.write(s.out)
+		return nil
+	}
+	// Somebody may have deployed since, or it may have crashed: then the address is right.
+	st, err := s.state(s.ctx)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%s %s.\nThe switch to %s was complete, but the server does not say how it is now (%w).\nLook at null status", s.target.Address, why, version, err)
+	case st.Live != version:
+		return fmt.Errorf("the switch to %s was complete, but %s is live now: somebody else has changed it since", version, orNothing(st.Live))
+	case !st.Running:
+		return fmt.Errorf("the switch to %s was complete, but it does not run at this moment.\nLook at null status and null logs", version)
 	case first && sight == deploy.Elsewhere:
 		// null setup can leave the site of before in place until there is something to show.
 		finding{mark: warn, what: "Address", text: s.target.Address + " " + why + ".\nVisitors do not get the app yet", fix: "null setup connects the web server to it"}.write(s.out)
