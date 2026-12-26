@@ -1,6 +1,6 @@
 # Commands
 
-This page lists every command: those of `null`, those of a project, and those of the app itself.
+This page lists every command: those of `null`, those for the server, those of a project, and those of the app itself.
 
 In a terminal, `null` lists the commands of the project you are in, and `null check --help` says more about one of them.
 
@@ -55,6 +55,114 @@ Installs the newest release of `null`. It never changes a project.
 |---|---|
 | `--check` | only say whether there is a newer release |
 
+## The server of a project
+
+These are also part of `null` itself, but need a project. [Deploy](deploy.md) explains them step by step. `null setup`, `null env`, `null restart`, `null stop` and `null restore` use your own access with ssh, the others the [two keys](deploy.md#two-keys) that `null setup` has made.
+
+Whatever changes the server needs a person at a terminal. Without one the exit code is 2, and no flag says yes for you. `null status`, `null logs` and the lists of `null env` and `null restore` work without, also for coding agents.
+
+### `null setup`
+
+Prepares a hosting account for the project: it asks where the server is, looks at it, and lists everything that it would change. After you have typed `yes`, it makes the folder of the app, its first settings, two keys with few rights, and the connection of the web server to the app. It can run again at any time: it tries what is there, and only does what is missing. If the web folder already shows a site, it suggests to connect the web server only after the first deploy, with a second `null setup`.
+
+| Flag | Meaning |
+|---|---|
+| `--dry-run` | end after the list of changes |
+
+It needs a person at a terminal, also with the flag, and ends with exit code 2 if there is none. No flag says yes for you.
+
+### `null env`
+
+Lists the settings on the server by name, and says whether each is set. It never shows a value.
+
+```sh
+null env set SMTP_URL
+null env remove REDIS_URL
+```
+
+`null env set` asks for the value without showing it, or reads it from a pipe, up to 64 KB. It is never on a command line, neither here nor on the server. It only takes names that are in the project's `.env.example`, and checks the form of an address with a password, in which [special characters must be encoded](deploy.md#change-settings-on-the-server). `null env remove` asks before it removes one. Both then offer to restart the app, which otherwise goes on with the old settings.
+
+Changing something needs a person at a terminal; without one the exit code is 2. The list works without.
+
+### `null deploy`
+
+Puts the last commit online. It runs `null check`, builds the commit, shows what is new, and asks you to type the name of the app. Then it uploads the build, checks it there, makes a backup and applies the migrations if there are any, tries the new version, and switches to it. If a step fails, the version that runs stays.
+
+```text
+✓ Upload           31 MB                                           12.4 s
+✓ Check            the settings are valid, and the database answers    0.4 s
+✓ Backup           kept backups/20270131T140731Z-20270131-140509-3f2a91c4b5d6.dump, 48211 bytes   0.6 s
+✓ Migrate          1 migration applied                              0.3 s
+✓ Go live          tried on the server, and then switched          11.8 s
+✓ Address          https://shop.example.com shows it                0.1 s
+```
+
+Files that are not committed are never part of it. The same commit gives the same version and, with the same Go and Node.js, the same bytes. After a failure or a lost connection, [run it again](deploy.md#if-a-deploy-fails).
+
+### `null rollback`
+
+Goes back to the version before, after showing which one that is and which migrations stay. It [does not change the database](deploy.md#go-back).
+
+### `null restart`
+
+Starts the live version again, so that it reads its settings. It asks for `yes`, and uses your own access with ssh. It is tried first, and if it does not start, the one that runs goes on. If it only fails after the trial, [visitors get no app](deploy.md#restart) until the setting is corrected; another version never takes its place. It also starts an app that a person has stopped.
+
+### `null stop`
+
+[Stops the app](deploy.md#stop-the-app), for an emergency. It asks for `yes`. Visitors see that the app is closed for now, jobs wait, and nothing starts it but a person: with `null restart`, or with `null deploy`, `null rollback` or `null restore`. It also works with the scripts of an older `null` on the server, if they know how to stop the app; otherwise `null setup` comes first.
+
+### `null restore`
+
+Gives the app the data of a backup, as on [the worst day](backups.md#the-worst-day). Without a name it only lists the backups: those in the storage, and those on the server, from deploys and from people.
+
+```sh
+null restore
+null restore daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age
+```
+
+It first shows what is in a backup on the server, and what the database of the app still has. Then it asks for the address of a new, empty database, tries it, shows what it is going to do, and asks you to type the name of the app. Then it stops the app, loads the backup into the new database, applies the migrations of the live version, gives the app the new address, and starts it. The database of before does not change, and its address stays on the server, in a file that is named at the end. A backup from the storage is decrypted on your computer and goes through ssh to the server; it is never on a disk without encryption.
+
+If a step fails, it says how the app is, and what to do. If you press Ctrl+C or the connection breaks, the server stops the loading, but finishes the later steps alone. A version has to be live, so on a new server `null deploy` comes first.
+
+| Flag | Meaning |
+|---|---|
+| `--keep-jobs` | keep the jobs that were waiting in the backup, such as mails; without it they are deleted, because most of them were done after the backup |
+
+### `null status`
+
+Shows the live version, how long it runs, whether the address shows it, and what the app says about its database, jobs and backups. The exit code is 1 if something is wrong or no version is live. It is 0 if a person has stopped the app, with a warning that says since when. It looks at the app as a whole: that a single page answers with an error is only in [`null logs`](#null-logs).
+
+| Flag | Meaning |
+|---|---|
+| `--json` | for programs |
+
+| Name in the JSON | Meaning |
+|---|---|
+| `error` | why the state is not known, such as a server that does not answer; then it is the only name, and the exit code is not 0. Empty if the state is known |
+| `address`, `addressProblem` | the address of the app, and why it does not show the live version; empty if it does |
+| `live`, `previous`, `releases` | versions: the one that is live, the one of a rollback, and all on the server. Empty if there is none |
+| `running`, `uptimeSeconds`, `memoryBytes` | of the app |
+| `alsoRunning` | versions that run beside it. There are some only during a deploy, or after one that was broken off |
+| `stopped` | since when a person has it stopped, such as `2027-01-31T14:07:31Z`; empty if it is not |
+| `missingTables` | tables that the database had after the last migration, and that are gone; empty if there are none. Then [data is lost](backups.md#the-worst-day), or `DATABASE_URL` leads to another database |
+| `diskBytes` | of the folder of the app, with its versions, logs and backups |
+| `webServerDiffers` | `true` if the web server has another `PORT` or `PROXY_SECRET` than the settings; then [no version can start](deploy.md#if-setup-goes-wrong) until `null setup` has run |
+| `scripts` | a short hash of the scripts on the server. Empty if they are older than this value |
+| `app` | what [`app status`](#app-status) says; `null` if it does not answer |
+
+### `null logs`
+
+Shows the last 100 lines of the [log](logs.md) on the server, or as many as you say, up to 5000. In a terminal the lines are laid out as under `null dev`. In a pipe they are JSON. What the app wrote to standard error, such as a crash, comes after them, on standard error.
+
+```sh
+null logs 500 --errors
+```
+
+| Flag | Meaning |
+|---|---|
+| `--errors` | only errors, requests that were answered with 500 or more, and lines that are no JSON, from the last 5000 lines |
+| `--follow` | go on with new lines, until Ctrl+C |
+
 ## In a project
 
 These belong to the project, in its `cmd/dev`, so each project keeps the commands it was made with. They work in every folder of the project. Without `null`, use `go run ./cmd/dev check` in the project's main folder.
@@ -103,7 +211,7 @@ If it was killed, the app and the web server may go on and keep the ports. The n
 
 ### `null check`
 
-Builds the Go code, compares the generated files with their sources, then runs the linters and all tests, and tries to build the web app. It changes no file, so the build that `web/dist` holds stays as it is. The database must run.
+Builds the Go code, compares the generated files with their sources, looks for [migrations that would break the running app](#unsafe-migrations), then runs the linters and all tests, and tries to build the web app. It changes no file, so the build that `web/dist` holds stays as it is. The database must run.
 
 | Flag | Meaning |
 |---|---|
@@ -125,6 +233,31 @@ If the Go code does not build, the checks that need it do not run, because they 
 If a check fails, you see the first failures with their file and line and the end of the output, at most about 60 lines, and a command that repairs them if there is one. The last line of a shortened output names a temporary file with all of it. The next failure of the same check replaces that file.
 
 If `web/package-lock.json` is not the one of the main branch, it also checks [the age of the packages](security.md#packages).
+
+#### Unsafe migrations
+
+During a deploy the old version of the app still runs on the new tables. So `null check` refuses a migration that
+
+- has `DROP`, `RENAME` or `SET SCHEMA`, except for a constraint that goes
+- changes the type of a column, or makes one `NOT NULL` without a default
+- adds a `UNIQUE`, `CHECK`, `FOREIGN KEY` or `PRIMARY KEY` to a table that was there, because the old version may write what it refuses
+- changes every row: `TRUNCATE`, or `DELETE` or `UPDATE` without a `WHERE`
+
+It says where:
+
+```text
+migrations
+db/migrations/00012_phone.sql:2: DROP COLUMN phone of customers: the old version may still use it
+```
+
+What the same file has made is free: a table, or a rule for a column that is new. So is a `CHECK` that replaces one with the same name, as when you [add a value to a choice](api-and-types.md#add-a-value-to-a-choice). For the rest, [make the change in two deploys](add-a-field.md#remove-or-change-a-field). When no version that still runs can fail, say why in a line of its own above the statement, or above its part:
+
+```sql
+-- safe: version 1.4.0, live since May, no longer reads it
+ALTER TABLE customers DROP COLUMN phone;
+```
+
+It reads all migrations. You may add such a comment to one that was applied: comments are no edit. It does not see what a function does that a migration calls, nor whether the new `CHECK` allows less than the one it replaces.
 
 ### `null gen`
 
@@ -249,7 +382,7 @@ If the commands of the project cannot be built, `null doctor` cannot run either.
 
 ### `null db up`
 
-Starts the database in Docker, unless one already answers at `DATABASE_URL`. It also removes old test databases, left by tests that were stopped.
+Starts the database in Docker, unless one already answers at `DATABASE_URL`. If `compose.yaml` names another version of Postgres than the one that runs, it says so, and how to get the new one, which deletes the data on your computer. It never does that itself. It also removes old test databases, left by tests that were stopped.
 
 ### `null db migrate`
 
@@ -356,6 +489,20 @@ If anything fails, no database is left. The new one belongs to a user that is no
 |---|---|
 | `--keep-jobs` | keep the jobs that were waiting on the server, such as mails; without it they are deleted, so that an app on this database does not do them again |
 
+### `null backup fetch`
+
+Downloads one backup and decrypts it, for `pg_restore`. [`null restore`](#null-restore) uses it; you need it only to restore [by hand](backups.md#by-hand).
+
+```sh
+null backup fetch daily/shop-app.example.com-20270131T030000Z-v1.4.0.dump.age --output shop.dump
+```
+
+| Flag | Meaning |
+|---|---|
+| `--output <file>` | write to this file, which only you can read, and which must not exist yet; without it, to standard output, which must not be a terminal |
+
+**The file is not encrypted, and holds the data of real people.** Delete it afterwards.
+
 ### `null backup rules`
 
 Shows after how many days the bucket deletes backups. It fails if that is not what `internal/settings/settings.go` says, or if the bucket keeps versions of its files and no rule removes the old ones.
@@ -377,7 +524,7 @@ go build ./cmd/app
 ./app serve
 ```
 
-It listens on `127.0.0.1` only, at `PORT`. In front of it goes a web server that handles HTTPS.
+It listens on `127.0.0.1` only, at `PORT`. In front of it goes a web server that handles HTTPS and, in production, [proves who it is](sign-in.md#what-the-web-server-has-to-send).
 
 ### `app serve`
 
@@ -386,6 +533,42 @@ Runs the web server and the jobs.
 | Flag | Meaning |
 |---|---|
 | `--no-jobs` | save jobs but do not run them |
+
+In production two processes of the same user can have the same port. So a new version can start before the old one stops, and a deploy does not interrupt the app. It takes the port only once it can answer. In the moment in which the old one leaves the port, a single request can fail. In development and tests the second one says that the port is taken. At a `SIGTERM` the app finishes what it does, for at most 17 seconds. To try another version next to the one that runs, use another port: `PORT=8081 app serve --no-jobs`.
+
+`GET /health` answers `{"ok":true,"version":"…"}` when the app is ready.
+
+### `app check`
+
+Says what would keep `app serve` from starting: wrong settings, a database that does not answer, a log file that cannot be written. It lists all wrong settings at once, without their values, and changes nothing. The exit code is 0 if all is well, and 1 if not. Pending migrations are no problem for it.
+
+### `app status`
+
+For programs that watch over the app:
+
+```sh
+app status --json
+```
+
+```json
+{"version":"v1.4.0","database":"ok","pendingMigrations":[],"tables":["customers","users"],"failedJobs24h":0,"lastBackup":"2027-01-31T03:00:00Z","backupProblem":""}
+```
+
+| Flag | Meaning |
+|---|---|
+| `--json` | required; there is no other form yet |
+
+| Name | Meaning |
+|---|---|
+| `version` | of this program, which need not be the one that runs |
+| `database` | `ok`, or why it cannot be used. Then the next three say nothing |
+| `pendingMigrations` | their names |
+| `tables` | the names of the tables, without the views, as SQL needs them: `customers`, but `"order"` with its quotes; `null` if they are not known |
+| `failedJobs24h` | how many jobs failed at their last attempt, in the last 24 hours. Some of them will be tried again |
+| `lastBackup` | when the last good [backup](backups.md) in the storage was made; `null` if there is none, if it cannot be asked, or if the app makes none |
+| `backupProblem` | what is wrong with the backups, such as that the last one is too old; empty if nothing is, or if the app makes none |
+
+The exit code is 0 also if something is wrong. The answer has no values of settings, except the host of `BASE_URL` in the name of a backup.
 
 ### `app migrate`
 
@@ -397,10 +580,11 @@ Applies the migrations that the database does not have yet.
 
 ### `app backup`
 
-Makes a [backup](backups.md) now, into the folder `other/`, and prints its name. It uses the settings of the app, and refuses if `UsesBackups` is `false`.
+Makes a [backup](backups.md) now, into the folder `other/`, and prints its name. It uses the settings of the app, and refuses if `UsesBackups` is `false`, except with `--keep`.
 
 | Flag | Meaning |
 |---|---|
+| `--keep <folder>` | [before a migration](backups.md#before-a-migration): save the database in this folder of the server, not encrypted, leave the newest 7 there, and then upload it. It works also if `UsesBackups` is `false`, without the upload |
 | `--status` | only show the last good backup of this app at this address, and its age; it fails if there is none, or if it is older than 48 hours |
 | `--test-alarm` | only send a test mail to [`AlertEmail`](settings.md#what-production-needs), as a failed backup would |
 

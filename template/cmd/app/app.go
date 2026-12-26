@@ -7,10 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -80,7 +78,9 @@ func newApp(cfg config.Config, pool *pgxpool.Pool, sender mail.Sender, appCache 
 	inProduction := cfg.Env == "production"
 	var handler http.Handler = mux
 	if inProduction {
-		handler = httpx.WarnUnforwarded(l, mux)
+		// The first is the outer one: only what the web server in front sends has an
+		// X-Forwarded-For that can be believed.
+		handler = httpx.OnlyFromProxy(cfg.ProxySecret, l, httpx.WarnUnforwarded(l, mux))
 	}
 	return httpx.SecurityHeaders(inProduction, handler), jobClient, nil
 }
@@ -115,16 +115,19 @@ func serve(ctx context.Context, stdout io.Writer, withJobs bool) (err error) {
 	}
 	defer app.close()
 
-	// Before the jobs start, so that a second instance, which finds the port
-	// taken, never runs any.
-	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)))
-	if err != nil {
-		return err
-	}
 	app.cache.Check(ctx)
 	warnPending(ctx, app.pool, l)
 	if withJobs {
 		warnBackup(ctx, cfg, l)
+	}
+	// In production the old and the new version share the port during a deploy, and from
+	// here on the new one gets half of the connections. So what can take long comes before
+	// this. The jobs come after it: an app that finds the port taken never runs any.
+	listener, err := httpx.Listen(ctx, cfg.Port, cfg.Env == "production")
+	if err != nil {
+		return err
+	}
+	if withJobs {
 		if err := app.jobs.Start(ctx); err != nil {
 			listener.Close()
 			return err
@@ -186,7 +189,7 @@ func open(ctx context.Context, cfg config.Config, stdout io.Writer, l *slog.Logg
 	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
-		return nil, err
+		return nil, withoutSettings(err)
 	}
 	store, closeStore, err := cache.New(cfg.CacheStore, cfg.RedisURL, pool)
 	if err != nil {
@@ -222,14 +225,17 @@ func warnPending(ctx context.Context, pool *pgxpool.Pool, l *slog.Logger) {
 // openLogFile reports a failure as a problem with the setting, without its value.
 func openLogFile(path string) (io.WriteCloser, error) {
 	file, err := log.OpenFile(path, settings.LogFileSize, settings.LogFiles)
-	var failed *fs.PathError
-	if errors.As(err, &failed) {
-		err = failed.Err
-	}
 	if err != nil {
-		return nil, fmt.Errorf("LOG_FILE cannot be opened: %w", err)
+		return nil, logFileProblem(err)
 	}
 	return file, nil
+}
+
+func logFileProblem(err error) error {
+	if failed, ok := errors.AsType[*fs.PathError](err); ok {
+		err = failed.Err
+	}
+	return fmt.Errorf("LOG_FILE cannot be opened: %w", err)
 }
 
 // closePool waits only a moment for connections in use: a request or job that was
@@ -258,7 +264,7 @@ func migrate(ctx context.Context, stdout, stderr io.Writer) error {
 	if err == nil && len(applied) == 0 {
 		fmt.Fprintln(stdout, "nothing to apply")
 	}
-	return err
+	return withoutSettings(err)
 }
 
 // migrationStatus prints the names of the pending migrations, one on each line, and
@@ -270,6 +276,15 @@ func migrationStatus(ctx context.Context, stdout io.Writer) error {
 	}
 	pending, err := db.Pending(ctx, cfg.DatabaseURL)
 	printLines(stdout, pending)
+	return withoutSettings(err)
+}
+
+// withoutSettings gives an error of a database that does not answer without the user, the
+// host and the name of the database: what a command says can leave the server.
+func withoutSettings(err error) error {
+	if db.Unreachable(err) {
+		return errors.New(db.Reason(err))
+	}
 	return err
 }
 

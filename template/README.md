@@ -33,6 +33,10 @@ If something does not work, `null doctor` says what is wrong and how to repair i
 
 `null` alone lists all commands. Without it, `go run ./cmd/dev check` does the same as `null check`.
 
+## Deploy
+
+`null setup` prepares a hosting account, once, and `null deploy` puts the last commit online. `null status` and `null logs` show how it is. See [Deploy](https://github.com/zf201/nullstack/blob/main/docs/deploy.md).
+
 ## Read more
 
 - [AGENTS.md](AGENTS.md): the map of the code and its rules, for people and coding agents

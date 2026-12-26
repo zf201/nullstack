@@ -45,4 +45,4 @@ If your shell does not find `null`, see [Getting started](docs/getting-started.m
 - [All pages](docs/README.md): structure, commands, settings, types, sign-in, jobs, cache, logs, security
 - [llms.txt](llms.txt): the same for coding agents
 
-**Status:** early. Deployment is coming.
+**Status:** early. `null setup` prepares a hosting account, and `null deploy` [puts the app online there](docs/deploy.md).

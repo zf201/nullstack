@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/s3"
+	"example.com/app/internal/settings"
 )
 
 // This part needs the private key, so it runs on a person's computer, never on the
@@ -33,22 +35,48 @@ func ParsePrivateKeys(keys string) (all []age.Identity, err error) {
 	return all, nil
 }
 
+// Read opens a backup and decrypts it while it is read: what a pg_restore understands. A
+// backup that is damaged or was cut off gives an error, but often only near its end.
+func Read(ctx context.Context, storage *s3.Client, name string, keys []age.Identity) (io.ReadCloser, error) {
+	file, err := storage.Get(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	plain, err := age.Decrypt(file, keys...)
+	if err == nil {
+		return &opened{name, plain, file}, nil
+	}
+	file.Close()
+	if _, wrong := errors.AsType[*age.NoIdentityMatchError](err); wrong {
+		return nil, fmt.Errorf("%s was made for another key than the private key here", name)
+	}
+	return nil, fmt.Errorf("%s cannot be decrypted: %w", name, err)
+}
+
+// opened is the plain backup, whose errors say what they mean.
+type opened struct {
+	name string
+	io.Reader
+	io.Closer
+}
+
+func (o *opened) Read(p []byte) (int, error) {
+	n, err := o.Reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = fmt.Errorf("%s is damaged, or was cut off on its way: %w", o.name, err)
+	}
+	return n, err
+}
+
 // Restore loads a backup into an empty database with the command, which has to be a
 // pg_restore that reads standard input and is all or nothing. The plain backup is
 // never on the disk.
 func Restore(ctx context.Context, storage *s3.Client, name string, keys []age.Identity, cmd *exec.Cmd) error {
-	file, err := storage.Get(ctx, name)
+	plain, err := Read(ctx, storage, name, keys)
 	if err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+		return err
 	}
-	defer file.Close()
-	plain, err := age.Decrypt(file, keys...)
-	if _, wrong := errors.AsType[*age.NoIdentityMatchError](err); wrong {
-		return fmt.Errorf("%s was made for another key than the private key here", name)
-	}
-	if err != nil {
-		return fmt.Errorf("%s cannot be decrypted: %w", name, err)
-	}
+	defer plain.Close()
 
 	source := &failingReader{r: plain}
 	said := &tail{}
@@ -70,7 +98,7 @@ func Restore(ctx context.Context, storage *s3.Client, name string, keys []age.Id
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case source.err != nil: // which is why pg_restore failed, if it did
-		return fmt.Errorf("%s is damaged, or was cut off on its way: %w", name, source.err)
+		return source.err
 	case err != nil && strings.Contains(said.String(), "unsupported version"):
 		return fmt.Errorf("%s was made by a newer pg_dump than the Postgres here can read: use the version of the server "+
 			"for the image in compose.yaml, or the one of its pg_dump if that is newer (%s)", name, said)
@@ -118,10 +146,76 @@ type failingReader struct {
 
 func (f *failingReader) Read(p []byte) (int, error) {
 	n, err := f.r.Read(p)
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		f.err = err
 	}
 	return n, err
+}
+
+// FindTables lets who uses the restored database at url find the tables of the app. On the
+// server they can be in a schema with the name of the user there, or in one that the address
+// there names. Postgres does not look into that here, and the app would make new ones.
+func FindTables(ctx context.Context, url string) error {
+	tables, err := Tables(ctx, url)
+	if err != nil {
+		return err
+	}
+	own, found := OwnTables(tables)
+	if !found {
+		return nil
+	}
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	var right bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT DISTINCT FROM to_regclass($2)", own+migrationsTable, migrationsTable).Scan(&right); err != nil || right {
+		return err
+	}
+	path := "public"
+	if own != "" {
+		path = strings.TrimSuffix(own, ".") + ", public" // Postgres has quoted it
+	}
+	_, err = pool.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{pool.Config().ConnConfig.Database}.Sanitize()+" SET search_path TO "+path)
+	return err
+}
+
+const migrationsTable = "goose_db_version"
+
+// OwnTables returns what stands before the names of the app's own tables in a restored
+// backup: nothing for the schema public, or a schema and a dot. It is false if there are no
+// migrations. Another app can have had its tables in the same database, so it takes the
+// schema with the most tables of settings.BackupWithoutRows, and of those the one that lacks
+// their rows, as the backup leaves out only its own.
+func OwnTables(tables []Table) (prefix string, found bool) {
+	rows := map[string]int64{}
+	for _, t := range tables {
+		rows[t.Name] = t.Rows
+	}
+	var best [4]int
+	for _, t := range tables {
+		before, ok := strings.CutSuffix(t.Name, migrationsTable)
+		if !ok || t.Rows == 0 || before != "" && !strings.HasSuffix(before, ".") {
+			continue
+		}
+		score := [4]int{1} // more than nothing
+		for _, name := range settings.BackupWithoutRows {
+			if n, ok := rows[before+name]; ok {
+				score[1]++
+				if n > 0 {
+					score[2]--
+				}
+			}
+		}
+		if before == "" {
+			score[3] = 1
+		}
+		if slices.Compare(score[:], best[:]) > 0 {
+			prefix, best = before, score
+		}
+	}
+	return prefix, best[0] > 0
 }
 
 // DropJobs deletes the jobs in the restored database at url: those that were waiting when
@@ -149,18 +243,19 @@ func Tables(ctx context.Context, url string) (all []Table, err error) {
 		return nil, err
 	}
 	defer pool.Close()
+	// Always with the schema: the search path of the database can lead to another table.
+	rows, _ := pool.Query(ctx, `SELECT quote_ident(schemaname) || '.' || quote_ident(tablename)
+		FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')`)
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Release()
 	if _, err := conn.Exec(ctx, "SET statement_timeout = 0"); err != nil { // a large table takes long to count
-		return nil, err
-	}
-	rows, _ := conn.Query(ctx, `SELECT format('%I.%I', schemaname, tablename) FROM pg_tables
-		WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1`)
-	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
 		return nil, err
 	}
 	for _, name := range names {
@@ -170,5 +265,6 @@ func Tables(ctx context.Context, url string) (all []Table, err error) {
 		}
 		all = append(all, t)
 	}
+	slices.SortFunc(all, func(a, b Table) int { return strings.Compare(a.Name, b.Name) })
 	return all, nil
 }

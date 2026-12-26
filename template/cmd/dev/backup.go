@@ -286,16 +286,13 @@ func compareSize(all []backup.Backup, name string) finding {
 // oddTables says what is wrong with the tables of a restored backup. How many rows
 // there should be only a person can tell.
 func oddTables(tables []backup.Table) (odd []error) {
-	rows := map[string]int64{}
-	for _, table := range tables {
-		rows[table.Name] = table.Rows
-	}
-	if rows["goose_db_version"] == 0 {
+	own, found := backup.OwnTables(tables)
+	if !found {
 		odd = append(odd, errors.New("it has no migrations, so it is no database of this app"))
 	}
 	for _, name := range settings.BackupWithoutRows {
-		if rows[name] > 0 {
-			odd = append(odd, fmt.Errorf("%s has rows, but should be in backups without them", name))
+		if slices.ContainsFunc(tables, func(t backup.Table) bool { return t.Name == own+name && t.Rows > 0 }) {
+			odd = append(odd, fmt.Errorf("%s has rows, but should be in backups without them", own+name))
 		}
 	}
 	return odd
@@ -332,6 +329,9 @@ func restoreNew(ctx context.Context, out io.Writer, storage *s3.Client, keys []a
 			err = backup.Restore(ctx, storage, name, keys, command)
 			done()
 		}
+	}
+	if err == nil {
+		err = backup.FindTables(ctx, r.address)
 	}
 	if err != nil {
 		return r, errors.Join(err, db.Drop(context.WithoutCancel(ctx), address, newName))
@@ -377,6 +377,58 @@ func backupRestore(ctx context.Context, t *tool, args []string) error {
   echo 'DROP DATABASE %s' | null db shell
 `, fine.on(t.out), names[0], r.Name, jobs, r.User, r.Name, r.Name)
 	return nil
+}
+
+// backupFetch only decrypts. All that it says goes to standard error, because the backup
+// may go to standard output.
+func backupFetch(ctx context.Context, t *tool, args []string) (err error) {
+	name, file := "", ""
+	switch {
+	case len(args) == 1:
+		name = args[0]
+	case len(args) == 3 && args[0] == "--output":
+		file, name = args[1], args[2]
+	case len(args) == 3 && args[1] == "--output":
+		name, file = args[0], args[2]
+	}
+	if name == "" || strings.HasPrefix(name, "-") || len(args) == 3 && file == "" {
+		return errors.New("name one backup, such as null backup list prints them, and perhaps --output <file>")
+	}
+	out := t.out
+	if c, ok := out.(*console); ok && file == "" {
+		if f, ok := c.w.(*os.File); ok && isTerminal(f) {
+			return errors.New("a backup is not for the screen: give it to another program, or use --output <file>")
+		}
+	}
+	storage, keys, err := backupAccess()
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		return errors.New(privateKeySetting + " is missing: without the private key a backup cannot be read")
+	}
+	plain, err := backup.Read(ctx, storage, name, keys)
+	if err != nil {
+		return err
+	}
+	defer plain.Close()
+	if file != "" {
+		f, openErr := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if openErr != nil {
+			return openErr
+		}
+		defer func() {
+			if closeErr := f.Close(); err == nil {
+				err = closeErr
+			}
+			if err != nil {
+				os.Remove(file) // half a backup is worse than none
+			}
+		}()
+		out = f
+	}
+	_, err = io.Copy(out, plain)
+	return err
 }
 
 // ruleID starts the names of the rules that null backup sets.

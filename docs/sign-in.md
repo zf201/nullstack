@@ -90,13 +90,21 @@ Say so on the profile page: change `deleteText` and `deleteWarning` in `web/src/
 
 ## What the web server has to send
 
-The app listens only on its own computer, behind a web server. The limits need to know where a request comes from, and for that the app takes **the last entry of `X-Forwarded-For`**, which the web server in front must add:
+The app listens only on its own computer, behind a web server. That one has to send two headers:
 
-- **nginx:** `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header Host $host;`
-- **Caddy** does both by itself.
-- **Apache** adds the entry by itself with `mod_proxy`. In an `.htaccess` file it cannot keep `Host`, which the app does not need. This example has **not been tried yet**:
+- **`X-Proxy-Secret`** with the value of [`PROXY_SECRET`](settings.md#proxy_secret). It proves that the request comes through the web server. If there are several values, the last one counts.
+- **`X-Forwarded-For`**, whose last entry is the address of the visitor. The limits need it.
+
+On a hosting account [`null setup`](deploy.md) does all of this. Elsewhere, put the secret in place of `<PROXY_SECRET>`:
+
+- **nginx:** `proxy_set_header X-Proxy-Secret "<PROXY_SECRET>";`, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header Host $host;`
+- **Caddy:** `header_up X-Proxy-Secret "<PROXY_SECRET>"` in the block of `reverse_proxy`. It does the rest by itself.
+- **Apache** adds the entry to `X-Forwarded-For` by itself with `mod_proxy`. In an `.htaccess` file it cannot keep `Host`, which the app does not need. It needs `mod_headers` too. `DirectoryIndex disabled` is for `/`: without it, Apache can ask the app for a file such as `index.php`, and the start page is a 404:
 
 ```apache
+DirectoryIndex disabled
+RequestHeader unset X-Forwarded-For
+RequestHeader set X-Proxy-Secret "<PROXY_SECRET>"
 RewriteEngine On
 RewriteCond %{REQUEST_URI} !^/\.well-known/
 RewriteRule ^(.*)$ http://127.0.0.1:8080/$1 [P,L]
@@ -104,4 +112,7 @@ RewriteRule ^(.*)$ http://127.0.0.1:8080/$1 [P,L]
 
 Behind a CDN, let the web server put the address that the CDN reports there; otherwise all visitors share the limits of one network. If the header is missing in production, or does not end with an address, the app logs an error, once after each start.
 
-Every program on the same computer can call the app directly, and write any address into the header. On a server that you share with strangers, that is not safe yet.
+Every program on the same computer can reach the port of the app, also those of other customers if you share the server. Without the secret, the app answers them with 403 and nothing else, and logs an error, once after each start. So:
+
+- **Nobody else may read the secret:** neither `.env` nor the file of the web server in which it stands.
+- **While the app does not run, another user of the server could take its port.** The web server would then send them what visitors send, with their cookies and the secret. The app cannot prevent that. If you see signs of it, change the secret and end all sessions with `DELETE FROM sessions`. Where this matters, use a server of your own.

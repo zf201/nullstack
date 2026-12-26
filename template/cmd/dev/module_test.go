@@ -268,6 +268,21 @@ func TestParentThatBelongsToAUser(t *testing.T) {
 		t.Errorf("parent = %+v; want the user in all of it", p)
 	}
 
+	// Its migration adds an index to the table of the parent, which null check must take.
+	m, err := newModule("sprockets", "", "name:string", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.OfUser = true
+	files := m.files()
+	sql, err := files[len(files)-1].render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines, texts := unsafeLines(t, string(sql)); len(lines) > 0 || !strings.Contains(string(sql), "CREATE UNIQUE INDEX") {
+		t.Errorf("the migration is unsafe in lines %v: %s\n%s", lines, texts, sql)
+	}
+
 	// Its names, written by hand, forget the user.
 	write(t, root, "internal/modules/machines/names.go", "package machines\nfunc (s *Service) Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) { return nil, nil }\n")
 	if _, err := findParent("machines"); err == nil || !strings.Contains(err.Error(), "must take the userID") {

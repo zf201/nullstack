@@ -22,6 +22,7 @@ import (
 func TestMain(m *testing.M) {
 	if os.Getenv("RUN_AS_NULL") != "" {
 		stage()
+		stageServer()
 		main()
 		os.Exit(0)
 	}
@@ -94,7 +95,7 @@ func main() {
 	switch os.Args[1] {
 	case "fail":
 		os.Exit(3)
-	case "env":
+	case "platform":
 		fmt.Println(os.Getenv("GOOS"), os.Getenv("GOARCH"))
 	case "pid":
 		fmt.Println(os.Getpid())
@@ -259,8 +260,9 @@ func TestRunsThroughALinkIntoAProject(t *testing.T) {
 
 func TestWithoutArgumentsTheProjectAnswers(t *testing.T) {
 	root := newProject(t, fakeDev)
-	if code, stdout, _ := finish(t, null(t, root)); code != 0 || stdout != "the project's help\n" {
-		t.Errorf("null = %d, %q; want the project's help", code, stdout)
+	code, stdout, _ := finish(t, null(t, root))
+	if below, ok := strings.CutPrefix(stdout, "the project's help\n\nServer\n"); code != 0 || !ok || !strings.Contains(below, "  setup ") || strings.Contains(below, "  new ") {
+		t.Errorf("null = %d, %q; want the project's help, and below it the commands for its server", code, stdout)
 	}
 }
 
@@ -473,7 +475,7 @@ func TestRemovesWhatIsOld(t *testing.T) {
 // The commands run on this computer, whatever the caller builds for.
 func TestBuildsForThisComputer(t *testing.T) {
 	root := newProject(t, fakeDev)
-	cmd := null(t, root, "env")
+	cmd := null(t, root, "platform")
 	cmd.Env = append(cmd.Env, "GOOS=plan9", "GOARCH=386")
 	if code, stdout, stderr := finish(t, cmd); code != 0 || stdout != "plan9 386\n" {
 		t.Errorf("null = %d, %q, %q; want the command to run, with the caller's settings", code, stdout, stderr)

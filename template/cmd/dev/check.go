@@ -30,6 +30,7 @@ func checkSteps(goPackages []string) []Step {
 	return []Step{
 		{Name: goBuild, Cmd: []string{"go", "build", "./..."}, Fix: "correct what is said above; if only something from a queries.sql is missing: null gen"},
 		{Name: "gofmt", Run: gofmt},
+		{Name: "migrations", Run: safeMigrations},
 		{Name: "web types", Dir: "web", Cmd: []string{"node_modules/.bin/tsc", "--noEmit"}},
 		{Name: "go vet", NeedsBuild: true, Cmd: []string{"go", "vet", "./..."}},
 		generatedStep(compareGenerated),

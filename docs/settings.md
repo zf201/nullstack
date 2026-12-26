@@ -8,6 +8,7 @@ This page explains every setting of the app, and where to put a new one.
 |---|---|---|
 | [`ENV`](#env), [`BASE_URL`](#base_url), [`APP_KEY`](#app_key), [`DATABASE_URL`](#database_url) | environment | `production`, the address, a new secret, the database |
 | [`SMTP_URL`](#smtp_url) | environment | the mail server; or [`MAIL_API_KEY`](#mail_api_key), if `UsesSMTP` is `false` |
+| [`PROXY_SECRET`](#proxy_secret) | environment | a secret that the web server in front sends with each request |
 | the five [`BACKUP_`](#backups) settings of the bucket | environment | where the backups go, unless `UsesBackups` is `false` |
 | [`REDIS_URL`](#redis_url) | environment | only if `CacheStore` is `"redis"` |
 | `MailFrom` | `settings.go` | the sender of the app's mail; an address at example.com, .org or .net is refused |
@@ -31,8 +32,9 @@ On your computer the settings are in `.env`. `null new` makes it from `.env.exam
 - A real environment variable wins over `.env`.
 - One exception protects your data: if `DATABASE_URL` in the environment names another database than `.env`, `null dev` and the `null db` commands refuse to run. It is often left over from another project. Run `unset DATABASE_URL`, or change `.env`.
 - Each line is `NAME=value`. The value may be in quotes. A `#` starts a comment only at the start of a line.
+- On a server the settings are in the `.env` in the folder of the app. [`null env`](deploy.md#change-settings-on-the-server) changes them there.
 - `.env` is never committed. `.env.example` is, so it holds no secrets.
-- A message about a wrong setting never shows a password. If the database does not answer, the message has its user, name, host and port.
+- A message about a wrong setting never shows a password. If the database does not answer, what a command of the app prints says why, but not where it is. The log of the running app may name its host and user, but never the password.
 
 `DATABASE_URL`, `SMTP_URL` and `REDIS_URL` can hold a password. Percent-encode special characters in it, such as `/` as `%2F` and `@` as `%40`.
 
@@ -73,6 +75,18 @@ The mail server. Required in production only; without it, mail is printed.
 
 The key for the API of a mail service. It takes the place of `SMTP_URL` if `UsesSMTP` in `internal/settings/settings.go` is `false`: see [Use a mail service](jobs-and-mail.md#use-a-mail-service).
 
+### `PROXY_SECRET`
+
+A secret of at least 32 random characters: letters, digits and `+ / = _ . ~ -`. Required in production only; everywhere else it is ignored. Make another one for each server:
+
+```sh
+openssl rand -hex 32
+```
+
+The web server in front sends it with every request, in the header `X-Proxy-Secret`. Without it, or with another one, the app answers 403. Only `/health` needs none. So another customer of a shared server, who can reach the port of the app, cannot call it with a made-up `X-Forwarded-For`. [What the web server has to send](sign-in.md#what-the-web-server-has-to-send) shows how to set it.
+
+To change it, change it in the web server and in the environment, and restart the app. In between, people see an error. On a server that `null setup` has prepared, [`null` does it](deploy.md#change-settings-on-the-server).
+
 ## Backups
 
 Production needs these, unless `UsesBackups` in `internal/settings/settings.go` is `false`. On your computer leave them empty, and there are none. As soon as one is set, all but `BACKUP_PG_DUMP` are required, and `AlertEmail` and `BackupPublicKey` in `settings.go` too. [Backups](backups.md) shows how to get the values.
@@ -99,7 +113,7 @@ The secret of that key.
 
 ### `BACKUP_PG_DUMP`
 
-The path of `pg_dump`, such as `/usr/lib/postgresql/19/bin/pg_dump`. Default: the one in `PATH`. It must not be older than the database server.
+The path of `pg_dump`, such as `/usr/lib/postgresql/19/bin/pg_dump`. Default: the one in `PATH`. It must not be older than the database server. `app backup --keep` and a deploy use it also if `UsesBackups` is `false`.
 
 ## Optional
 
@@ -162,12 +176,12 @@ Browsers send the cookie of the session only from sites under the same domain: `
 | Group | Holds |
 |---|---|
 | Time | the time zone of the app's users, for daily jobs and for what day it is |
-| Web server | the size of a request, the time to finish requests when the app stops |
+| Web server | the size of a request, how long it may take to arrive, the time to finish requests when the app stops |
 | Database | how many connections, how long to wait for them, how long a statement may take, how long a migration waits for a table in use |
 | Jobs | how many run at a time and for how long, and how long finished ones are kept |
 | Cache | where values are kept, limits in memory, time to wait, how often to clean up |
 | Mail | how mail leaves the app, its sender, how long sending may take |
-| Backups | whether there are any, who hears of failures, the public key, the name, when they are made and checked, how long one may take, how long they are kept |
+| Backups | whether there are any, who hears of failures, the public key, the name, when they are made and checked, how long one may take, how long they are kept, how many stay on the server |
 | Tables without rows in a backup | what a backup leaves out |
 | Storage | how much is in memory during an upload, how long a request may take |
 | Log file | size, and number of files |

@@ -177,8 +177,17 @@ func TestTakenDatabasePortIsNamed(t *testing.T) {
 // The port, the names and the password stand in three files.
 func TestStoppedDockerIsNamed(t *testing.T) {
 	bin := t.TempDir()
+	t.Setenv("PATH", bin) // before anything calls docker: the real one would start a database
+	for says, want := range map[string]string{
+		"FATAL:  database files are incompatible with server": "Name the old one again",
+		"Error: in 18+, these Docker images are configured":   "/var/lib/postgresql",
+	} {
+		program(t, bin, "docker", `case "$2" in logs) echo '`+says+`' ;; *) echo 'container exited (1)' >&2; exit 1 ;; esac`)
+		if err := startDatabase(t.Context(), io.Discard, "postgres://a:b@127.0.0.1:1/a?sslmode=disable"); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "DELETES the data") {
+			t.Errorf("startDatabase = %v; want %q", err, want)
+		}
+	}
 	program(t, bin, "docker", "echo 'failed to connect to the docker API at unix:///x.sock' >&2; exit 1")
-	t.Setenv("PATH", bin)
 	err := startDatabase(t.Context(), io.Discard, "postgres://a:b@127.0.0.1:1/a?sslmode=disable")
 	if err == nil || !strings.Contains(err.Error(), "failed to connect to the docker API") || !strings.HasSuffix(err.Error(), "\nDocker does not answer. To start it: "+startDocker(errNoAnswer)) {
 		t.Errorf("error = %v, want what Docker says and how to start it", err)
@@ -305,5 +314,19 @@ func TestResetRefusesWhileDevRuns(t *testing.T) {
 	defer func() { flock = syscall.Flock }()
 	if _, free := lockProject(syscall.LOCK_SH); !free {
 		t.Error("without locks null dev does not start")
+	}
+}
+
+func TestComposeVersion(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for content, want := range map[string]string{
+		"services:\n  postgres:\n    image: postgres:16-alpine\n":    "16",
+		"services:\n  postgres:\n    image: \"postgres:17.2\"\n":     "17",
+		"services:\n  postgres:\n    image: example.com/postgis:3\n": "",
+	} {
+		write(t, ".", "compose.yaml", content)
+		if got, err := composeVersion(); err != nil || got != want {
+			t.Errorf("composeVersion = %q, %v; want %q\n%s", got, err, want, content)
+		}
 	}
 }

@@ -35,9 +35,12 @@ var builtWeb = fstest.MapFS{
 	"assets/app-x1.js": {Data: []byte("run()")},
 }
 
+// testProxySecret is a PROXY_SECRET, which only production looks at.
+const testProxySecret = "s3cret-0123456789-0123456789-0123456789"
+
 func newTestApp(t *testing.T, env string, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
-	cfg := config.Config{Env: env, BaseURL: "http://127.0.0.1:8080", MailFrom: "app@example.com"}
+	cfg := config.Config{Env: env, BaseURL: "http://127.0.0.1:8080", MailFrom: "app@example.com", ProxySecret: testProxySecret}
 	h, _, err := newApp(cfg, pool, mail.NewConsole(io.Discard), testCache(t), builtWeb, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +83,7 @@ func TestHandlerRoutes(t *testing.T) {
 func TestSecurityHeaders(t *testing.T) {
 	pool := testkit.Database(t)
 	for env, hsts := range map[string]string{"production": "max-age=31536000", "development": "", "test": ""} {
-		client := testkit.Client(t, newTestApp(t, env, pool))
+		client := testkit.Client(t, newTestApp(t, env, pool)).With(httpx.ProxySecretHeader, testProxySecret)
 		for _, c := range []struct {
 			method, path string
 			status       int
@@ -128,7 +131,8 @@ func TestAllowedOriginsReachTheAPI(t *testing.T) {
 }
 
 func TestRunRejectsUnknownCommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run", "a", "extra"}, {"backup", "extra"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"serve", "extra"}, {"serve", "--no-jobs", "extra"}, {"migrate", "--nope"}, {"openapi", "extra"}, {"job"}, {"job", "run", "a", "extra"}, {"backup", "extra"},
+		{"check", "extra"}, {"status"}, {"status", "--json", "extra"}, {"backup", "--keep"}, {"backup", "--keep", ""}, {"backup", "--deploy"}, {"backup", "--deploy", "--keep"}, {"backup", "--keep", "--status"}} {
 		var stderr bytes.Buffer
 		code := run(context.Background(), args, &bytes.Buffer{}, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "serve") {
@@ -149,21 +153,30 @@ type serving struct {
 
 func startServe(t *testing.T, args ...string) serving {
 	t.Helper()
-	port := freePort(t)
-	addr := net.JoinHostPort("127.0.0.1", port)
+	return startServeAt(t, freePort(t), args...)
+}
+
+// startServeAt waits for the app's own word that it listens: another one may have the
+// port too.
+func startServeAt(t *testing.T, port string, args ...string) serving {
+	t.Helper()
 	t.Setenv("PORT", port)
+	addr := net.JoinHostPort("127.0.0.1", port)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	var stdout, stderr testkit.Buffer
 	exited := make(chan int, 1)
 	go func() { exited <- run(ctx, append([]string{"serve"}, args...), &stdout, &stderr) }()
+	log := stdout.String
+	if path := os.Getenv("LOG_FILE"); path != "" {
+		log = func() string { content, _ := os.ReadFile(path); return string(content) }
+	}
 	waitFor(t, "serve to listen on "+addr, func() bool {
-		c, err := net.Dial("tcp", addr)
-		if err == nil {
-			c.Close()
+		if len(exited) > 0 {
+			t.Fatalf("serve ended: %s", stderr.String())
 		}
-		return err == nil
+		return strings.Contains(log(), `"msg":"listening"`)
 	})
 	return serving{addr, &stdout, func() {
 		t.Helper()
@@ -445,6 +458,19 @@ func TestRunMigrateExitsOneWhenItFails(t *testing.T) {
 	code := run(context.Background(), []string{"migrate"}, io.Discard, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "cannot reach the database") || strings.Contains(stderr.String(), "s3cret") {
 		t.Errorf("run = %d, %q; want 1 and the reason without the password", code, stderr.String())
+	}
+}
+
+// Whoever may only read asks the server for these too, so they say nothing of the address.
+func TestCommandsDoNotSayWhereTheDatabaseIs(t *testing.T) {
+	changeConfig(t, func(cfg *config.Config) { cfg.Backup = nil })
+	setEnv(t, "DATABASE_URL", "postgres://s3cret-user:s3cret@127.0.0.1:1/s3cret-db?sslmode=disable")
+	for _, args := range [][]string{{"check"}, {"migrate"}, {"migrate", "--status"}, {"backup", "--keep", t.TempDir()}, {"serve", "--no-jobs"}} {
+		var output testkit.Buffer
+		code := run(t.Context(), args, &output, &output)
+		if said := output.String(); code != 1 || !strings.Contains(said, "nothing answers") || strings.Contains(said, "s3cret") || strings.Contains(said, "127.0.0.1") {
+			t.Errorf("%q = %d, %q; want 1 and the reason without values", args, code, said)
+		}
 	}
 }
 
