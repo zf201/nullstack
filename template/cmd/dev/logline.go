@@ -34,6 +34,16 @@ func visible(text string) string {
 	return out.String()
 }
 
+var manySpaces = regexp.MustCompile(` {4,}`)
+
+// shortSpaces counts long gaps instead of showing them. Where a terminal wraps, what comes
+// after a gap could look like an entry of its own.
+func shortSpaces(text string) string {
+	return manySpaces.ReplaceAllStringFunc(text, func(gap string) string { return fmt.Sprintf("<%d spaces>", len(gap)) })
+}
+
+func oneLine(text string) string { return shortSpaces(visible(text)) }
+
 // logEntry is a line that slog wrote as JSON. Its values can have equal names.
 type logEntry struct {
 	at             time.Time
@@ -85,7 +95,7 @@ var (
 // a request is only there if it failed: with it, one finds the other lines of the
 // request.
 func (e logEntry) write(w io.Writer) string {
-	text := visible(e.message)
+	text := oneLine(e.message)
 	isStatus := func(v logValue) bool { return v.name == "status" && httpStatus.MatchString(v.text) }
 	switch {
 	case e.message == "request" && slices.ContainsFunc(e.values, isStatus):
@@ -98,10 +108,10 @@ func (e logEntry) write(w io.Writer) string {
 		} else if status[0] == '4' {
 			status = paint(w, amber, status)
 		}
-		method, route := visible(e.take("method")), visible(cmp.Or(e.take("route"), "(no such route)"))
-		text = fmt.Sprintf("%-6s %-38s %s %s", method, route, status, paint(w, faint, fmt.Sprintf("%5s ms", visible(e.take("durationMs")))))
+		method, route := oneLine(e.take("method")), oneLine(cmp.Or(e.take("route"), "(no such route)"))
+		text = fmt.Sprintf("%-6s %-38s %s %s", method, route, status, paint(w, faint, fmt.Sprintf("%5s ms", oneLine(e.take("durationMs")))))
 		if id := e.take("requestId"); failed {
-			text += " " + paint(w, faint, " requestId="+visible(id))
+			text += " " + paint(w, faint, " requestId="+oneLine(id))
 		} else if len(e.values) > 0 {
 			text += " "
 		}
@@ -114,18 +124,19 @@ func (e logEntry) write(w io.Writer) string {
 	}
 	after := ""
 	for _, v := range e.values {
-		name, value := visible(v.name), v.text
+		name, value := oneLine(v.name), v.text
 		switch {
 		case strings.Contains(value, "\n"): // such as a stack
-			after += "\n" + paint(w, faint, name+":")
+			// The mark tells them from the next entry: a visitor may have typed one.
+			after += "\n" + paint(w, faint, "│ "+name+":")
 			for line := range strings.SplitSeq(strings.TrimSpace(value), "\n") {
-				after += "\n" + visible(line)
+				after += "\n" + paint(w, faint, "│ ") + visible(line)
 			}
 			continue
 		case !simpleValue.MatchString(value) || visible(value) != value:
 			value = strconv.Quote(value)
 		}
-		text += " " + paint(w, faint, name+"=") + value
+		text += " " + paint(w, faint, name+"=") + shortSpaces(value)
 	}
 	return text + after
 }
