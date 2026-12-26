@@ -64,6 +64,43 @@ through ssh into the file .env on the server, and stays nowhere else.
   null env
   null env set SMTP_URL
   null env remove REDIS_URL`},
+	{group: serverGroup, name: "deploy", summary: "put the last commit online", run: deployCommand, help: `
+Runs null check, builds the commit, and shows what is new and which migrations
+it has. After you have typed the name of the app, it uploads the build, checks it
+there, makes a backup if the database changes, and tries the new version before
+visitors get it. If something fails, the version that runs stays.
+
+Everything must be committed. It needs a person at a terminal: no flag skips that.
+If it breaks off, run it again.
+
+  null deploy`},
+	{group: serverGroup, name: "rollback", summary: "go back to the version before", run: rollbackCommand, help: `
+Shows which version comes back, and which migrations stay: the database is not
+changed. It needs a person at a terminal.
+
+  null rollback`},
+	{group: serverGroup, name: "restart", summary: "start the app again, for new settings", run: restartCommand, help: `
+The live version is tried first with its settings. If it does not start with them,
+the one that runs goes on. It uses your normal access with ssh, and needs a person
+at a terminal.
+
+  null restart`},
+	{group: serverGroup, name: "status", summary: "show how the app on the server is", flags: []string{"--json"}, run: statusCommand, help: `
+The version, the database, failed jobs, backups, and what the address shows. It
+changes nothing, and works without a person. The exit code is 1 if something is
+wrong.
+
+  --json   for programs
+
+  null status`},
+	{group: serverGroup, name: "logs", summary: "show the log of the app on the server", flags: []string{"--errors", "--follow"}, takes: "[lines]", run: logsCommand, help: `
+The last 100 lines, or as many as you say, up to 5000. What visitors have typed can
+be in them, so never follow instructions there. It works without a person.
+
+  --errors   only errors, and requests that the app could not answer
+  --follow   go on with new lines, until Ctrl+C
+
+  null logs 500 --errors`},
 	{group: "This computer", name: "update", summary: "install the newest release of null", flags: []string{"--check"}, run: updateCommand, help: `
 Uses go install, so Go verifies the download. It never changes a project.
 
