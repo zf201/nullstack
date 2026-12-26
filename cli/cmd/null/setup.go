@@ -581,6 +581,10 @@ func (c *serverCommand) offerRestart(a *setup.Account, live string) error {
 	if err != nil {
 		return err
 	}
+	if now.Stopped {
+		fmt.Fprintln(c.out, "The app is stopped, and reads it when you start it: null restart.")
+		return nil
+	}
 	if why := needsSetup(now.Scripts, now.WebDiffers); why != "" {
 		finding{mark: warn, text: "The app reads it only after a restart, which is not possible now: " + why}.brief(c.out)
 		return nil

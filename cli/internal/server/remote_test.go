@@ -157,6 +157,7 @@ type state struct {
 	Live, Previous                        *string
 	Releases, AlsoRunning                 []string
 	UptimeSeconds, MemoryBytes, DiskBytes int
+	Stopped                               string
 }
 
 func (s *site) status() (st state) {

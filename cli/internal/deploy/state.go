@@ -32,6 +32,8 @@ type State struct {
 	// server then starts no version, because visitors would not reach it.
 	WebServerDiffers bool   `json:"webServerDiffers"`
 	Scripts          string `json:"scripts"` // of the server, see server.Scripts; older ones do not say it
+	// Stopped is since when a person has stopped the app, or empty.
+	Stopped string `json:"stopped"`
 }
 
 // App is what the live version says about itself.
@@ -56,6 +58,7 @@ func ParseState(answer string) (s State, err error) {
 		return append([]string{}, list...) // never null in JSON
 	}
 	s.Live, s.Previous, s.Scripts = remote.Printable(s.Live), remote.Printable(s.Previous), remote.Printable(s.Scripts)
+	s.Stopped = remote.Printable(s.Stopped)
 	s.Releases, s.AlsoRunning = clean(s.Releases), clean(s.AlsoRunning)
 	if a := s.App; a != nil {
 		a.Version, a.Database, a.BackupProblem = remote.Printable(a.Version), remote.Printable(a.Database), remote.Printable(a.BackupProblem)
@@ -88,6 +91,9 @@ func Without(all, some []string) []string {
 // the template. A test compares them.
 const Refusal = "only answers through its web server"
 
+// ClosedPage is in the page of start.php while a person has stopped the app.
+const ClosedPage = "<p>Closed for now"
+
 // Sight is what a visitor of the address gets.
 type Sight int
 
@@ -95,6 +101,7 @@ const (
 	Shown     Sight = iota // the version
 	Odd                    // the version, but its first page is not as it should be
 	Elsewhere              // something that is neither the app nor the page of null: the web server may not be connected
+	Closed                 // the page that a person has stopped the app
 	Broken                 // the web server is connected, but the app does not get through
 )
 
@@ -129,6 +136,8 @@ func Visit(ctx context.Context, client *http.Client, address, version string) (S
 		}
 	case health.OK && health.Version != "":
 		return Broken, "shows version " + remote.Printable(health.Version) + ": the domain may lead to another server, or something in between keeps old answers"
+	case res.StatusCode == http.StatusServiceUnavailable && strings.Contains(string(body), ClosedPage):
+		return Closed, `shows "Closed for now", because a person has stopped the app`
 	case res.StatusCode == http.StatusServiceUnavailable && strings.Contains(string(body), "<p>Starting"):
 		return Broken, `shows "Starting, one moment.": the web server does not reach the app. PORT may not be the same in .env and in .htaccess`
 	case res.Header.Get("Location") != "":

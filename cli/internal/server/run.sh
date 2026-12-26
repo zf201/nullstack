@@ -4,6 +4,9 @@
 #
 # cron, start.php and remote.sh call it without knowing whether it already runs: the lock
 # allows one. It returns at once and goes on in the background.
+#
+# As long as the file stopped is there, nobody starts the app: a person has stopped it with
+# null stop. remote.sh takes the file away before it starts a version.
 set -u
 umask 077
 export LC_ALL=C PATH=/usr/local/bin:/usr/bin:/bin
@@ -40,6 +43,7 @@ complain() {
 # The whole file is read before anything runs, so replacing it does no harm.
 main() {
   local fd link begin code i pid='' limiter='' stopping='' pause=1 tool missing=''
+  [ ! -e stopped ] || exit 0
 
   for tool in $TOOLS; do
     command -v "$tool" > /dev/null || missing+=" $tool"
@@ -73,7 +77,7 @@ main() {
   limit_errors 9>&- &
   limiter=$!
 
-  while [ -z "$stopping" ] && [ -x app ]; do
+  while [ -z "$stopping" ] && [ ! -e stopped ] && [ -x app ]; do
     link=$(linked)
     begin=$SECONDS
     ./app serve < /dev/null >> "$errors" 2>&1 &
@@ -86,6 +90,7 @@ main() {
     done
     pid=''
     ((SECONDS - begin >= 10)) && pause=1
+    [ ! -e stopped ] || break
     if [ "$(linked)" != "$link" ]; then # another version
       pause=1
       continue
@@ -93,7 +98,7 @@ main() {
     [ -z "$stopping" ] || break
     echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) the app ended with exit code $code, next start in $pause s" >> "$errors"
     for ((i = 0; i < pause; i++)); do
-      [ -z "$stopping" ] && [ "$(linked)" = "$link" ] || break
+      [ -z "$stopping" ] && [ ! -e stopped ] && [ "$(linked)" = "$link" ] || break
       sleep 1
     done
     pause=$((pause < 30 ? pause * 2 : 60))

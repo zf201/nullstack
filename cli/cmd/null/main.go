@@ -85,6 +85,13 @@ the one that runs goes on. It uses your normal access with ssh, and needs a pers
 at a terminal.
 
   null restart`},
+	{group: serverGroup, name: "stop", summary: "stop the app until you start it again, in an emergency", run: stopCommand, help: `
+Visitors see a short page that it is closed for now, and jobs wait. It stays so,
+also after a restart of the server, until null restart, null deploy or null
+rollback starts it. It uses your normal access with ssh, and needs a person at a
+terminal.
+
+  null stop`},
 	{group: serverGroup, name: "status", summary: "show how the app on the server is", flags: []string{"--json"}, run: statusCommand, help: `
 The version, the database, failed jobs, backups, and what the address shows. It
 changes nothing, and works without a person. The exit code is 1 if something is

@@ -224,6 +224,7 @@ func (d *deployment) show() error {
 	line := func(name, text string) { fmt.Fprintf(d.out, "%-12s%s\n", name, text) }
 	line("from", d.describe(live))
 	line("to", d.describe(d.version))
+	d.warnIfStopped(d.before)
 	if len(d.before.AlsoRunning) > 0 {
 		d.warn("Another version runs beside the live one: somebody deploys now, or a deploy was broken off. This deploy ends that.")
 	}
@@ -587,14 +588,17 @@ func (d *deployment) failed(step string, err error, todo string) error {
 
 // liveNow says what runs after a failure. Only the server knows, so it is asked.
 func (s *session) liveNow(err error, before string) string {
-	if nothingRuns(err) && before == "" {
+	if nothingRuns(err) && !failedWith(err, 3, staysStopped) && before == "" {
 		return "Nothing runs, as the server says above. No version was live before."
 	}
-	if nothingRuns(err) {
+	if nothingRuns(err) && !failedWith(err, 3, staysStopped) {
 		return "At that moment nothing ran on the server, as it says above. null status shows whether the app has started since."
 	}
 	st, stateErr := s.state(s.ctx)
 	switch {
+	case stateErr == nil && st.Stopped != "" && !st.Running:
+		return "The app is stopped, as before. null restart starts " + st.Live + "."
+
 	case stateErr != nil:
 		return "What is live is not known, because the server does not answer now. Before, it was " + orNothing(before) + "; null status shows it when the server is back."
 	case len(st.AlsoRunning) > 0:

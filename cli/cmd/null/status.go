@@ -50,11 +50,9 @@ func (c *serverCommand) status(asJSON bool) (well bool, err error) {
 		done = during(c.out, "asking the server")
 	}
 	st, err := s.state(c.ctx)
-	problem := ""
+	problem, sight := "", deploy.Shown
 	if err == nil && st.Live != "" {
-		if sight, why := s.visit(st.Live, 0); sight != deploy.Shown {
-			problem = why
-		}
+		sight, problem = s.visit(st.Live, 0)
 	}
 	done()
 	if err != nil {
@@ -63,7 +61,12 @@ func (c *serverCommand) status(asJSON bool) (well bool, err error) {
 	if c.ctx.Err() != nil {
 		return false, c.ctx.Err()
 	}
-	well = st.Live != "" && st.Running && problem == "" && st.App != nil && st.App.Database == "ok" && st.App.BackupProblem == ""
+	// Stopped by a person is not wrong: they know it.
+	runs := st.Running && sight == deploy.Shown
+	if st.Stopped != "" {
+		runs = !st.Running && sight == deploy.Closed
+	}
+	well = st.Live != "" && runs && st.App != nil && st.App.Database == "ok" && st.App.BackupProblem == ""
 	if asJSON {
 		return well, json.NewEncoder(c.out).Encode(struct {
 			Error          string `json:"error"` // always empty here
@@ -72,19 +75,23 @@ func (c *serverCommand) status(asJSON bool) (well bool, err error) {
 			deploy.State
 		}{"", s.target.Address, problem, st})
 	}
-	s.table(st, problem)
+	s.table(st, sight, problem)
 	return well, nil
 }
 
 // table shows the state to people.
-func (s *session) table(st deploy.State, addressProblem string) {
+func (s *session) table(st deploy.State, sight deploy.Sight, addressProblem string) {
 	row := func(m mark, what, text, fix string) { finding{mark: m, what: what, text: text, fix: fix}.write(s.out) }
 	if st.Live == "" {
 		row(unchecked, "Version", "none is live yet", "null deploy")
 		return
 	}
 	row(fine, "Version", s.describe(st.Live), "")
-	if st.Running {
+	if st.Stopped != "" && st.Running {
+		row(problem, "App", "still runs, although a person has stopped it", "null stop again")
+	} else if st.Stopped != "" {
+		row(warn, "App", "stopped by a person since "+sinceWhen(st.Stopped), "null restart starts it")
+	} else if st.Running {
 		row(fine, "App", "runs for "+ago(time.Duration(st.UptimeSeconds)*time.Second)+", with "+megabytes(st.MemoryBytes)+" of memory", "")
 	} else {
 		row(problem, "App", "does not run", "null logs shows why; null restart starts it")
@@ -92,9 +99,12 @@ func (s *session) table(st deploy.State, addressProblem string) {
 	if len(st.AlsoRunning) > 0 {
 		row(warn, "App", "also running: "+strings.Join(st.AlsoRunning, ", ")+". A deploy is under way, or one was broken off", "if it stays: null deploy again, or null rollback")
 	}
-	if addressProblem == "" {
+	switch {
+	case sight == deploy.Shown:
 		row(fine, "Address", s.target.Address+" shows this version", "")
-	} else {
+	case sight == deploy.Closed && st.Stopped != "":
+		row(warn, "Address", s.target.Address+" says that it is closed for now", "")
+	default:
 		row(problem, "Address", s.target.Address+" "+addressProblem, "null setup looks at the web server")
 	}
 	if why := needsSetup(st.Scripts, st.WebServerDiffers); why != "" {

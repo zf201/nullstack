@@ -159,8 +159,12 @@ func (c *serverCommand) listSettings() error {
 	for _, name := range unknown {
 		c.setting(warn, name, "is on the server, but this version of the app does not know it")
 	}
+	if now.Stopped {
+		fmt.Fprintln(c.out)
+		finding{mark: warn, text: "A person has stopped the app: null restart starts it"}.brief(c.out)
+	}
 	why := needsSetup(now.Scripts, now.WebDiffers)
-	if why == "" && now.Due {
+	if why == "" && now.Due && !now.Stopped {
 		why = "the settings have changed since the last good start of the app: null restart"
 	}
 	if why != "" {

@@ -178,20 +178,29 @@ type Standing struct {
 	Due        bool   // the settings have changed since the last good start
 	WebDiffers bool   // the web server has another PORT or PROXY_SECRET than .env
 	Scripts    string // compare with server.Scripts
+	Stopped    bool   // by a person: nothing starts the app but a restart, a deploy or a rollback
 }
 
 // Standing asks for it.
 func (a *Account) Standing(ctx context.Context) (Standing, error) {
 	f, err := a.call(ctx, "list")
-	return Standing{Live: f.one("live"), Due: f.one("live") != "" && f.yes("restart_due"), WebDiffers: f.one("web") == "differs", Scripts: f.one("scripts")}, err
+	return Standing{Live: f.one("live"), Due: f.one("live") != "" && f.yes("restart_due"), WebDiffers: f.one("web") == "differs", Scripts: f.one("scripts"),
+		Stopped: f.yes("stopped")}, err
 }
 
-// Restart starts the live version again without a break. If it does not work with its
+// Restart starts the live version again without a break, also one that a person has stopped. If it does not work with its
 // settings on trial, the one that runs goes on, and the error says why. In it is a *remote.Failed with
 // the exit code of remote.sh: 2 is refused, such as when the web server has other settings
 // than .env, and 3 is that nothing runs.
 func (a *Account) Restart(ctx context.Context) error {
 	_, err := a.call(ctx, "restart")
+	return err
+}
+
+// Stop stops the app until a person starts it again. What it does just now gets up to 20
+// seconds to finish.
+func (a *Account) Stop(ctx context.Context) error {
+	_, err := a.call(ctx, "stop")
 	return err
 }
 

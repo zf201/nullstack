@@ -188,9 +188,10 @@ func (s *Setup) absent() (names []string) {
 }
 
 // mustRestart reports whether the live version runs with other settings than those in .env,
-// as far as anybody can tell. A restart too many does no harm: visitors do not notice it.
+// as far as anybody can tell. A restart too many does no harm: visitors do not notice it. If
+// a person has stopped the app, it reads its settings when they start it.
 func (s *Setup) mustRestart() bool {
-	return s.Live() != "" && (len(s.absent()) > 0 || s.seen.yes("restart_due") || s.refuses ||
+	return s.Live() != "" && !s.seen.yes("stopped") && (len(s.absent()) > 0 || s.seen.yes("restart_due") || s.refuses ||
 		len(s.seen["part"]) > 0 && !slices.Contains(s.seen["part"], "same")) // PORT or PROXY_SECRET may be new
 }
 
@@ -255,6 +256,9 @@ func (s *Setup) Notes() (notes []Note) {
 		text := base + ", from an earlier setup"
 		if live := f.one("live"); live != "" {
 			text = base + ", version " + live + " is live"
+			if f.yes("stopped") {
+				text += ", but a person has stopped it: null restart starts it"
+			}
 		}
 		add(Fine, "App folder", text, "")
 	}

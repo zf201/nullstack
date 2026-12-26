@@ -46,6 +46,7 @@ func (c *serverCommand) rollback() error {
 	if err := s.showWhatStays(before.Live, target); err != nil {
 		return err
 	}
+	s.warnIfStopped(before)
 	if err := s.confirm("go back on " + s.host()); err != nil {
 		return err
 	}
@@ -159,6 +160,8 @@ func restartProblem(err error) error {
 		return err
 	case isBusy(err):
 		return errors.New("another deploy is running, so the app was not restarted. When it is done: null restart")
+	case failedWith(err, 3, staysStopped):
+		return fmt.Errorf("the app does not start, so it stays stopped. The server says:\n%w\n\n%s", err, correct)
 	case nothingRuns(err):
 		return fmt.Errorf("the app does not start, and nothing runs now. The server says:\n%w\n\n"+
 			"Visitors get no app until this is corrected. The same version stays live, and the server goes on trying to start it.\n%s", err, correct)
@@ -214,10 +217,15 @@ func (c *serverCommand) restart() error {
 	if why := needsSetup(now.Scripts, now.WebDiffers); why != "" {
 		return errors.New("the app was not restarted. " + sentence(why) + ".\nIt also restarts the app, if that is needed")
 	}
-	fmt.Fprintf(c.out, "%s\n\n%s\n", paint(c.out, bold, "Restart "+c.name+" on "+s.target.Address), "Live is "+s.describe(live)+".\nIt is first tried with its settings, so visitors do not notice.")
+	title, how, question, doing, name := "Restart ", "It is first tried with its settings, so visitors do not notice.", "Restart it now?", "restarting the app", "Restart"
+	if now.Stopped {
+		title, how = "Start ", "A person has stopped it. From now on visitors get it again, and the jobs that waited run."
+		question, doing, name = "Start it now?", "starting the app", "Start"
+	}
+	fmt.Fprintf(c.out, "%s\n\n%s\n", paint(c.out, bold, title+c.name+" on "+s.target.Address), "Live is "+s.describe(live)+".\n"+how)
 	// Only a yes, as after null env set: a restart takes nothing away.
 	fmt.Fprintln(c.out)
-	agreed, err := c.terminal.Yes(c.ctx, "Restart it now?")
+	agreed, err := c.terminal.Yes(c.ctx, question)
 	if err != nil {
 		return err
 	}
@@ -226,7 +234,7 @@ func (c *serverCommand) restart() error {
 	}
 	fmt.Fprintln(c.out)
 	begin := time.Now()
-	err = s.patient(func() func() { return during(c.out, "restarting the app") }, func() error { return account.Restart(c.ctx) })
+	err = s.patient(func() func() { return during(c.out, doing) }, func() error { return account.Restart(c.ctx) })
 	if err != nil {
 		if c.ctx.Err() != nil {
 			s.warn("If the restart had begun, the server finishes it. null status shows how the app is.")
@@ -238,6 +246,6 @@ func (c *serverCommand) restart() error {
 		return restartProblem(err)
 	}
 	live = c.restarted(account, live)
-	finished(c.out, "Restart", live, begin).write(c.out)
+	finished(c.out, name, live, begin).write(c.out)
 	return s.addressShows(live, false)
 }

@@ -313,6 +313,7 @@ look() {
   fi
   [ "$(sum "$base/remote.sh")" = "$remote" ] && [ "$(sum "$base/run.sh")" = "$run" ] && tell scripts same
   tell live "$(live)"
+  [ ! -e "$base/stopped" ] || tell stopped yes
   [ ! -e "$base/restart-due" ] || tell restart_due yes
 
   # Settings.
@@ -823,6 +824,13 @@ restart() {
   ((code == 0)) || exit "$code"
 }
 
+# stop stops the app, until a person starts it again. The keys of null cannot do that.
+stop() {
+  SSH_ORIGINAL_COMMAND=stop bash "$base/remote.sh" person >&2
+  local code=$?
+  ((code == 0)) || exit "$((code <= 3 ? code : 1))"
+}
+
 # database: whether the database fits. The password is only in the environment of psql,
 # which other users cannot see.
 database() {
@@ -873,9 +881,10 @@ main() {
   begin='# BEGIN nullstack' end='# END nullstack'
   cron_begin="# BEGIN nullstack $base" cron_end="# END nullstack $base"
   case $what in
-    look | folder | settings | try_begin | try_way | try_back | try_end | proven | connect | disconnect | unstart | started | schedule | keys | restart | database | hello) "$what" "$@" ;;
+    look | folder | settings | try_begin | try_way | try_back | try_end | proven | connect | disconnect | unstart | started | schedule | keys | restart | stop | database | hello) "$what" "$@" ;;
     list) [ -e "$base/remote.sh" ] || fail "there is no app of null in $base"; tell live "$(live)"
       [ ! -e "$base/restart-due" ] || tell restart_due yes
+      [ ! -e "$base/stopped" ] || tell stopped yes
       tell scripts "$(cat "$base/remote.sh" "$base/run.sh" | sha256sum | head -c 12)"
       tell web "$(SSH_ORIGINAL_COMMAND=web bash "$base/remote.sh" read 2>/dev/null)"
       tell_settings ;;

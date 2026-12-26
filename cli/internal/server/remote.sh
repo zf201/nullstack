@@ -4,6 +4,9 @@
 #   remote.sh read      for the read key: status, logs, pending
 #   remote.sh deploy    for the deploy key: everything
 #
+# With "person" it also knows stop. No key can say that: null uses the normal access of a
+# person for it.
+#
 # What is asked for comes from the network as text, in SSH_ORIGINAL_COMMAND. It is
 # compared with a fixed list and never executed. This file lies in the folder of the app,
 # next to .env, and works only there.
@@ -19,7 +22,7 @@ cd -P -- "${0%/*}" || exit 2
 base=$PWD
 
 # What this needs besides bash. null setup reads this line and the one in run.sh.
-TOOLS='awk cat chmod curl cut du env find flock grep head ln mkdir mktemp mv paste pgrep ps readlink rm sed sha256sum sleep sort stat tail timeout touch tr'
+TOOLS='awk cat chmod curl cut date du env find flock grep head ln mkdir mktemp mv paste pgrep ps readlink rm sed sha256sum sleep sort stat tail timeout touch tr'
 
 VERSION='([0-9]{8}-[0-9]{6}-[0-9a-f]{7,12})'
 MAX_BYTES=200000000 # of an uploaded binary
@@ -34,6 +37,15 @@ clean=(env -i "PATH=$PATH" "HOME=$HOME" LC_ALL=C LOG_FILE=logs/app.log)
 say() { echo "$*" >&2; }
 fail() { say "$*"; exit 1; }
 refuse() { say "refused: $*"; exit 2; }
+
+# stopped prints since when a person wants the app to be stopped, or nothing. The file may
+# also be made by hand, with touch.
+stopped() {
+  local since
+  [ -e stopped ] || return 0
+  since=$(head -n 1 stopped | grep -xE '[-0-9TZ:]{20}') || since=$(date -u -r stopped +%Y-%m-%dT%H:%M:%SZ)
+  echo "$since"
+}
 
 # printable drops what could control the terminal of the reader.
 printable() { tr -d '\000-\010\013-\037\177'; }
@@ -309,6 +321,29 @@ stop() {
 # shellcheck disable=SC2046 # one argument for each process
 stop_helpers() { stop $(helpers); }
 
+# shut <since> stops the app, and keeps run.sh, start.php and cron from starting it. The
+# second line of the file is new each time, so that null restore notices if somebody has
+# started and stopped the app in between.
+shut() {
+  local i
+  { echo "$1"$'\n'"$$-$RANDOM$RANDOM" > stopped.next && mv -f stopped.next stopped; } || return 1
+  for ((i = 0; i < 20; i++)); do # run.sh may just start one
+    # shellcheck disable=SC2046 # one argument for each process
+    stop $(mains) $(helpers)
+    flock -w 1 run.lock true && [ -z "$(mains)" ] && return
+  done
+  return 1
+}
+
+halt() {
+  local since
+  [ -n "$(live)" ] || refuse "no version is live, so there is nothing to stop"
+  since=$(stopped)
+  since=${since:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
+  shut "$since" || fail "the app could not be stopped; is the disk full?"
+  echo "stopped: $since"
+}
+
 # try runs a version on a port of its own, where no visitor comes.
 try() {
   local i port worked=1 now end
@@ -415,6 +450,7 @@ switch() {
   # shellcheck disable=SC2086 # one argument for each process
   stop $before
   errors=$(place logs/stderr.log)
+  rm -f stopped
   bash ./run.sh 9>&-
   started "$1" "$before" "$place" "$errors" || return 1
   stop_helpers
@@ -431,9 +467,10 @@ last_words() {
 
 # change <version> <activate or rollback> ends the script.
 change() {
-  local version=$1 old kept next back='' due pid again=''
+  local version=$1 old kept next back='' due pid again='' since
   # null writes a new text there before it changes .env.
   due=$(cat restart-due 2>/dev/null)
+  since=$(stopped)
   hidden='' alone=''
   if [ "$both" != both ] && web_differs; then
     refuse "the web server has another PORT or PROXY_SECRET than .env, so visitors would get an error. null setup changes both together"
@@ -463,6 +500,7 @@ change() {
     0)
       [ "$(cat restart-due 2>/dev/null)" != "$due" ] || rm -f restart-due
       prune
+      [ -z "$since" ] || say "the app was stopped since $since, and runs again now"
       echo "live: $version"
       exit 0
       ;;
@@ -474,7 +512,11 @@ change() {
   esac
   say "version $version did not work when it went live. The end of its output:"
   last_words
-  if [ -n "$back" ]; then
+  if [ -n "$since" ]; then
+    # It runs no more than before. The next start is again that of the version of then.
+    shut "$since"
+    [ -z "$back" ] || { echo "$kept" > previous; ln -sfn "releases/$back/app" app.next && mv -Tf app.next app; }
+  elif [ -n "$back" ]; then
     switch "$back" "$kept" force && say "put back: $back"
   elif [ -n "$again" ]; then
     # The reason may pass, such as a slow database: run.sh goes on trying, and cron and
@@ -503,7 +545,9 @@ change() {
 failed() {
   local pid
   stop_helpers
-  if [ -n "$1" ]; then
+  if [ -e stopped ]; then
+    say "nothing runs: the app stays stopped, as before"
+  elif [ -n "$1" ]; then
     for pid in $(mains); do
       [ "$(version_of "$pid")" = "$1" ] && answers "$PORT" "$1" 1 && exit 1
     done
@@ -549,6 +593,7 @@ quote() { if [ -n "$1" ]; then echo "\"$1\""; else echo null; fi; }
 # status: alsoRunning has the versions of all processes besides the app that run.sh started
 # from the live version. It is empty, except during a deploy or if one was killed: then
 # visitors may get several versions, and repeating the deploy or a rollback ends that.
+# stopped is since when a person has stopped the app, or null.
 status() {
   local version app=null main='' pid others='' running=false uptime=0 memory=0 disk before differs=false scripts
   version=$(live)
@@ -572,8 +617,8 @@ status() {
   disk=$(du -sk . 2>/dev/null | cut -f 1)
   if web_differs; then differs=true; fi
   scripts=$(cat remote.sh run.sh | sha256sum | head -c 12) # null compares them with its own
-  printf '{"app": %s, "running": %s, "live": %s, "previous": %s, "releases": %s, "alsoRunning": %s, "uptimeSeconds": %d, "memoryBytes": %d, "diskBytes": %d, "webServerDiffers": %s, "scripts": "%s"}\n' \
-    "$app" "$running" "$(quote "$version")" "$(quote "$before")" "$(releases | list)" "$(list <<< "$others")" "${uptime:-0}" "$((${memory:-0} * 1024))" "$((${disk:-0} * 1024))" "$differs" "$scripts"
+  printf '{"app": %s, "running": %s, "live": %s, "previous": %s, "releases": %s, "alsoRunning": %s, "uptimeSeconds": %d, "memoryBytes": %d, "diskBytes": %d, "webServerDiffers": %s, "scripts": "%s", "stopped": %s}\n' \
+    "$app" "$running" "$(quote "$version")" "$(quote "$before")" "$(releases | list)" "$(list <<< "$others")" "${uptime:-0}" "$((${memory:-0} * 1024))" "$((${disk:-0} * 1024))" "$differs" "$scripts" "$(quote "$(stopped)")"
 }
 
 # logs prints the log, and to standard error what does not get into it: crashes, and
@@ -590,7 +635,7 @@ logs() {
 main() {
   local asked=${SSH_ORIGINAL_COMMAND-} tool missing=''
   both=${2-} # null setup says so, which changes .htaccess in the same moment. No key can
-  case ${1-} in read | deploy) ;; *) refuse "remote.sh needs read or deploy" ;; esac
+  case ${1-} in read | deploy | person) ;; *) refuse "remote.sh needs read or deploy" ;; esac
   for tool in $TOOLS; do
     command -v "$tool" > /dev/null || missing+=" $tool"
   done
@@ -607,6 +652,9 @@ main() {
     app 60 "${BASH_REMATCH[1]}" migrate --status || exit 1
   elif [ "$1" = read ]; then
     refuse "this key may: status, web, logs <1 to 5000>, pending <version>"
+  elif [ "$1 $asked" = "person stop" ]; then
+    lock 0
+    halt
   elif [[ $asked =~ ^put\ $VERSION\ ([0-9a-f]{64})$ ]]; then
     put "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
   elif [[ $asked =~ ^(check|backup|migrate|activate)\ $VERSION$ ]]; then

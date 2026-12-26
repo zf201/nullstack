@@ -272,7 +272,7 @@ func (s *Setup) visit(ctx context.Context, patience time.Duration) (good, broken
 		if err == nil && place == "/health" && healthy() {
 			s.refuses, err = s.refused(ctx)
 		}
-		if err == nil && (place == "/" || healthy() && !s.refuses) || ctx.Err() != nil || time.Now().After(deadline) {
+		if err == nil && (place == "/" || healthy() && !s.refuses || strings.Contains(a.body, deploy.ClosedPage)) || ctx.Err() != nil || time.Now().After(deadline) {
 			break
 		}
 		select {
@@ -291,6 +291,8 @@ func (s *Setup) visit(ctx context.Context, patience time.Duration) (good, broken
 		return "answers, but refuses visitors", "", nil
 	case place == "/health" && healthy():
 		return s.Target.Address + " shows the app", "", nil
+	case strings.Contains(a.body, deploy.ClosedPage):
+		return s.Target.Address + " says that it is closed for now, because the app is stopped", "", nil
 	case strings.Contains(a.body, "<?php"):
 		warn("PHP", "the web server does not run PHP for this domain. So visitors see the text of start.php when the app does not run", "switch PHP on for the domain in the control panel of the host")
 		return s.Target.Address + " leads to null", "", nil

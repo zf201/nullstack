@@ -78,7 +78,7 @@ func StartPHP(base string) (string, error) {
 	}
 	// Quoted for the shell and then for PHP. PHP's own escapeshellarg drops letters like
 	// č in some locales.
-	return strings.NewReplacer("@RUN@", php(ShellQuote(base+"/run.sh")), "@LOCK@", php(base+"/start.lock")).Replace(startPHP), nil
+	return strings.NewReplacer("@RUN@", php(ShellQuote(base+"/run.sh")), "@LOCK@", php(base+"/start.lock"), "@STOPPED@", php(base+"/stopped")).Replace(startPHP), nil
 }
 
 // secrets are the characters without a meaning in .htaccess, where $ and % have one that
