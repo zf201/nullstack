@@ -168,7 +168,7 @@ The database is gone, or its data is wrong. **Take your time: nothing before ste
 
    If only the code is wrong and the data is fine, you do not need the rest: `null rollback`.
 
-2. **If somebody has broken in,** first close the door: change the password of the hosting account and the one of the database, and ask the host for help. In step 4, take a backup from **before** that day.
+2. **If somebody has broken in,** first close the door: change the password of the hosting account and the one of the database, give the app the new one with `null env set DATABASE_URL` (answer no if it offers to start the app), and ask the host for help. In step 4, take a backup from **before** that day.
 
 3. **If the database still answers, keep a copy of it,** even of a broken one. On the server:
 
