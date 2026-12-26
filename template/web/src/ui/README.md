@@ -359,7 +359,7 @@ remove({ id: order.id, name: order.number }, () => route("/orders"));
 
 ### Table
 
-`src/ui/Table`: Records in rows. A click anywhere in a row opens it, "⋯" holds its actions, and on a phone the first column and secondary remain. For a page with a list use ListPage, which has a Table.
+`src/ui/Table`: Records in rows. A click anywhere in a row opens it, "⋯" holds its actions, and on a phone there is room for the first column, with secondary below it: give all others hideBelow: "sm". For a page with a list use ListPage, which has a Table.
 
 ```tsx
 <Table
@@ -368,8 +368,9 @@ remove({ id: order.id, name: order.number }, () => route("/orders"));
   rowHref={(order) => `/orders/${order.id}`}
   columns={[
     { header: "Number", cell: (order) => order.number },
-    { header: "Total", cell: (order) => order.total, align: "end", width: "sm:w-30" },
+    { header: "Total", cell: (order) => formatMoney(order.total), align: "end", hideBelow: "sm", width: "w-30" },
   ]}
+  secondary={(order) => [formatMoney(order.total)]}
 />
 ```
 

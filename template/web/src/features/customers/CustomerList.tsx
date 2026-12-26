@@ -37,10 +37,10 @@ export function CustomerList() {
         columns={[
           { header: "Name", cell: (customer) => customer.name },
           { header: "Email", cell: (customer) => customer.email, muted: true, hideBelow: "sm" },
-          { header: "Status", cell: (customer) => <StatusBadge status={customer.status} />, width: "w-24" },
+          { header: "Status", cell: (customer) => <StatusBadge status={customer.status} />, hideBelow: "sm", width: "w-24" },
           { header: "Added", cell: (customer) => <Time value={customer.createdAt} />, muted: true, hideBelow: "md", width: "sm:w-37" },
         ]}
-        secondary={(customer) => customer.email}
+        secondary={(customer) => [<StatusBadge status={customer.status} />, customer.email]}
         rowHref={(customer) => `/customers/${customer.id}`}
         rowName={(customer) => customer.name}
         rowActions={(customer) => [

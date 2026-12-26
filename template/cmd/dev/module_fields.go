@@ -130,7 +130,7 @@ func choiceKind(values []string) fieldKind {
 		sql:    "text NOT NULL CHECK ($col IN ('" + strings.Join(values, "', '") + "'))",
 		goType: "$Go", tag: `enum:"` + strings.Join(values, ",") + `"`, clean: "", fromRow: "$Go(row.$Go)",
 		control: `<Select {...form.field("$json")} options={$jsonOptions} />`, blank: `"` + values[0] + `"`,
-		show: "<$GoBadge $json={$it.$json} />", column: `, width: "` + width + `"`,
+		show: "<$GoBadge $json={$it.$json} />", column: `, hideBelow: "sm", width: "` + width + `"`,
 		one: "$pkg.$Go" + pascal(words(values[0])), other: "$pkg.$Go" + pascal(words(values[1])),
 		jsonOne: `"` + values[0] + `"`, jsonOther: `"` + values[1] + `"`, sqlOne: "'" + values[0] + "'", shown: `"` + sentence(words(values[0])) + `"`, tsOne: `"` + values[0] + `"`,
 		badJSON: `"?"`, badSQL: []string{"$col = '?'"},

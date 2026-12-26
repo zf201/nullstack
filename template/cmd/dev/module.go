@@ -740,25 +740,44 @@ func (m *module) ShowsDays() bool { return uses(m.Details(), "date") }
 
 func (m *module) InList(kind string) bool { return uses(m.Shown(), kind) }
 
-// Secondary is what a phone shows below the label: the first amount or day of the
-// list, or else what the record belongs to, or another text.
-func (m *module) Secondary() string {
-	for _, kind := range []string{"money", "date"} {
+// maxSecondary is how many facts fit below the name on a phone, on one line or two.
+const maxSecondary = 3
+
+// Secondary is what a phone shows below the label, where there is no room for columns:
+// of the fields in the list the first choice, day, amount and yes or no, then what the
+// record belongs to, and another text.
+func (m *module) Secondary() (parts []string) {
+	add := func(part string) {
+		if len(parts) < maxSecondary {
+			parts = append(parts, part)
+		}
+	}
+	first := func(show func(f field) string, kinds ...string) {
 		for _, f := range m.Shown() {
-			if f.Kind == kind {
-				return f.Show(m.Var)
+			if slices.Contains(kinds, strings.TrimSuffix(f.Kind, "?")) {
+				add(show(f))
+				return
 			}
 		}
 	}
-	if m.Parent != nil {
-		return m.Var + "." + m.Parent.NameJSON
+	if choices := m.ChoiceFields(); len(choices) > 0 {
+		add(choices[0].Cell(m.Var))
 	}
-	for _, f := range m.Shown() {
-		if f.Kind == "email" || f.Kind == "string" {
-			return m.Var + "." + f.JSON
+	// Without a heading, "–" would say nothing, and neither would "No".
+	filled := func(f field) string {
+		if !f.IsOptional() {
+			return f.Cell(m.Var)
 		}
+		return m.Var + "." + f.JSON + " !== null && " + f.Cell(m.Var)
 	}
-	return ""
+	first(filled, "date")
+	first(filled, "money")
+	first(func(f field) string { return fmt.Sprintf("%s.%s && %q", m.Var, f.JSON, f.Label) }, "bool")
+	if m.Parent != nil {
+		add(m.Var + "." + m.Parent.NameJSON)
+	}
+	first(func(f field) string { return f.Cell(m.Var) }, "email", "string")
+	return parts
 }
 
 // Note is the choice shown next to the title, and Details are the fields below it.

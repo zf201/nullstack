@@ -25,8 +25,12 @@ export type TableProps<Row> = {
   rows: Row[] | undefined;
   /** The first column is the name of the row, and the link if there is rowHref. */
   columns: Column<Row>[];
-  /** What the hidden columns said, as a second line on phones. */
-  secondary?: (row: Row) => ComponentChildren;
+  /**
+   * The line below the first column on phones: what somebody chooses a row by, such as its
+   * status and its day. There are no headings there, so each part has to be clear alone.
+   * Empty ones are left out.
+   */
+  secondary?: (row: Row) => ComponentChildren[];
   rowHref?: (row: Row) => string;
   /** The name of a row, for the label of its menu. */
   rowName?: (row: Row) => string;
@@ -41,8 +45,8 @@ const placeholders = ["w-2/5", "w-1/4", "w-3/5", "w-1/3", "w-1/2", "w-1/4", "w-2
 
 /**
  * Records in rows. A click anywhere in a row opens it, "⋯" holds its actions, and on
- * a phone the first column and secondary remain. For a page with a list use
- * ListPage, which has a Table.
+ * a phone there is room for the first column, with secondary below it: give all others
+ * hideBelow: "sm". For a page with a list use ListPage, which has a Table.
  *
  * @example
  * <Table
@@ -51,8 +55,9 @@ const placeholders = ["w-2/5", "w-1/4", "w-3/5", "w-1/3", "w-1/2", "w-1/4", "w-2
  *   rowHref={(order) => `/orders/${order.id}`}
  *   columns={[
  *     { header: "Number", cell: (order) => order.number },
- *     { header: "Total", cell: (order) => order.total, align: "end", width: "sm:w-30" },
+ *     { header: "Total", cell: (order) => formatMoney(order.total), align: "end", hideBelow: "sm", width: "w-30" },
  *   ]}
+ *   secondary={(order) => [formatMoney(order.total)]}
  * />
  */
 export function Table<Row extends { id: string }>({ label, rows, columns, secondary, rowHref, rowName, rowActions, busy, footer }: TableProps<Row>) {
@@ -118,7 +123,7 @@ export function Table<Row extends { id: string }>({ label, rows, columns, second
                     ) : (
                       content
                     )}
-                    {i === 0 && secondary && <span class="block truncate text-xs font-normal text-ink-2 sm:hidden">{secondary(row)}</span>}
+                    {i === 0 && secondary && <Secondary parts={secondary(row)} />}
                   </td>
                 );
               })}
@@ -137,6 +142,20 @@ export function Table<Row extends { id: string }>({ label, rows, columns, second
       </table>
       {footer && <div class="border-t border-line">{footer}</div>}
     </div>
+  );
+}
+
+function Secondary({ parts }: { parts: ComponentChildren[] }) {
+  const shown = parts.filter((part) => part !== undefined && part !== null && part !== false && part !== "");
+  if (shown.length === 0) return null;
+  return (
+    <span class="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs font-normal text-ink-2 sm:hidden">
+      {shown.map((part, i) => (
+        <span key={i} class="max-w-full truncate">
+          {part}
+        </span>
+      ))}
+    </span>
   );
 }
 

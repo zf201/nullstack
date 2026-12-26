@@ -169,7 +169,7 @@ The name is a plural, such as `projects` or `order-lines`.
 
 A `?` at the end means that the field may be empty. `bool` and choices always have a value.
 
-The list shows the name of the record and up to four more columns, or there would be no room: what it belongs to, each choice, then amounts, days and the others. A `text` is only on the page of the record. Change this in `columns` of the list.
+The list shows the name of the record and up to four more columns, or there would be no room: what it belongs to, each choice, then amounts, days and the others. A `text` is only on the page of the record. Change this in `columns` of the list. A phone has room for the name only, and for a line below it with up to three facts: the first choice, day, amount and yes or no, and what the record belongs to. That line is `secondary`.
 
 For a number that the app gives, such as 2026-001, leave it out and [add it afterwards](add-a-field.md#a-number-that-the-app-gives).
 

@@ -53,6 +53,12 @@ Then connect it:
 2. Add a line to `web/src/App.tsx`: `<Route path="/orders" component={OrdersPage} />`.
 3. Add a line to `web/src/nav.ts`: `{ href: "/orders", label: "Orders", icon: "package" }`.
 
+A phone has room for one column. Hide the others there with `hideBelow: "sm"`, and put what people choose a row by, such as its status and its day, into the line below the first column:
+
+```tsx
+secondary={(order) => [<StatusBadge status={order.status} />, order.dueOn && <Time value={order.dueOn} />]}
+```
+
 `CustomerList.tsx` also shows a filter, links to the detail page, and actions for each row.
 
 ## Make a form
