@@ -74,6 +74,10 @@ version_of() {
   done
 }
 
+# seconds counts from the start of the server. SECONDS of bash follows the time of day, so
+# a clock set back would make a wait much longer. It sets $now, to save a process.
+seconds() { read -r now _ 2>/dev/null < /proc/uptime || now=$SECONDS; now=${now%.*}; }
+
 # healthy <port> <version>
 healthy() {
   local answer
@@ -84,13 +88,16 @@ healthy() {
 # answers <port> <version> <times>: so many good answers in a row, each on a new
 # connection. A slow or a wrong one starts the count again, until START_SECONDS are over.
 answers() {
-  local n=0 end=$((SECONDS + START_SECONDS))
+  local n=0 now end
+  seconds
+  end=$((now + START_SECONDS))
   while ((n < $3)); do
     if healthy "$1" "$2"; then
       ((++n))
     else
       n=0
-      ((SECONDS < end)) || return 1
+      seconds
+      ((now < end)) || return 1
       sleep .1
     fi
   done
@@ -134,8 +141,10 @@ since() {
 # stays <pid> <port> <version> <times>: it does not end within the first seconds, and then
 # still answers.
 stays() {
-  local end=$((SECONDS + WATCH_SECONDS))
-  while ((SECONDS < end)); do
+  local now end
+  seconds
+  end=$((now + WATCH_SECONDS))
+  while seconds && ((now < end)); do
     alive "$1" || return 1
     sleep .2
   done
@@ -275,14 +284,16 @@ stop_helpers() { stop $(helpers); }
 
 # try runs a version on a port of its own, where no visitor comes.
 try() {
-  local i port worked=1 end=$((SECONDS + START_SECONDS))
+  local i port worked=1 now end
   for ((i = 0; i < 50; i++)); do
     port=$((20000 + RANDOM % 12000))
     [ "$port" != "$PORT" ] && ! (exec 3<> "/dev/tcp/127.0.0.1/$port") 2>/dev/null && break
   done
   rm -f logs/try.log
   launch "$1" "$port" logs/try.log LOG_FILE=
-  while ((SECONDS < end)); do
+  seconds
+  end=$((now + START_SECONDS))
+  while seconds && ((now < end)); do
     alive "$launched" || break
     if healthy "$port" "$1"; then
       stays "$launched" "$port" "$1" 3 && worked=0
@@ -300,8 +311,10 @@ try() {
 # started <version> <pids of before> <place in the log> <place in stderr.log>: waits until
 # run.sh has started it and it stays up.
 started() {
-  local pid main seen='' end=$((SECONDS + START_SECONDS))
-  while ((SECONDS < end)); do
+  local pid main seen='' now end
+  seconds
+  end=$((now + START_SECONDS))
+  while seconds && ((now < end)); do
     main=''
     for pid in $(mains); do
       [[ " $2 " == *" $pid "* ]] && continue
@@ -330,7 +343,7 @@ started() {
 # while the old one ends and run.sh starts the new one. It succeeds only if the helper has
 # the port and the new version was seen answering there.
 cover() {
-  local strays times=3 log=logs/stderr.log option=LOG_FILE=logs/app.log end=$((SECONDS + START_SECONDS))
+  local strays times=3 log=logs/stderr.log option=LOG_FILE=logs/app.log now end
   strays=$(helpers) # of a script that was killed; they may be all that answers now
   hidden=''
   if [ -z "$(sockets)" ]; then
@@ -339,8 +352,11 @@ cover() {
     rm -f "$log"
   fi
   launch "$1" "$PORT" "$log" "$option"
+  seconds
+  end=$((now + START_SECONDS))
   until listens "$launched" "$log" '0 0'; do
-    alive "$launched" && ((SECONDS < end)) || return 1
+    seconds
+    alive "$launched" && ((now < end)) || return 1
     sleep .1
   done
   # shellcheck disable=SC2086 # one argument for each process
@@ -362,19 +378,28 @@ switch() {
   fi
   # Both files are written before anything changes, because the disk may be full.
   { echo "$2" > previous.next && ln -sfn "releases/$1/app" app.next; } || [ -n "${3-}" ] || return 2
+  # Before the link changes: from then on the new version may start at any moment, and write
+  # that it listens before the next line here runs.
+  place=$(place logs/app.log)
   # run.sh notices a new link, also to the same version, and then does not wait.
-  mv -Tf app.next app || return 2
+  mv -Tf app.next app || { [ -n "${3-}" ] && ln -sfn "releases/$1/app" app; } || return 2
   mv -f previous.next previous
   before=$(mains | tr '\n' ' ')
   # shellcheck disable=SC2086 # one argument for each process
   stop $before
-  place=$(place logs/app.log)
   errors=$(place logs/stderr.log)
   bash ./run.sh 9>&-
   started "$1" "$before" "$place" "$errors" || return 1
   stop_helpers
   [ -z "$hidden" ] || { cat logs/helper.log >> logs/app.log && rm -f logs/helper.log; } 2>/dev/null
   answers "$PORT" "$1" 3
+}
+
+# last_words shows why a version failed. If the sockets are hidden, the helper has a log of
+# its own.
+last_words() {
+  tail -n 5 logs/stderr.log 2>/dev/null | printable >&2
+  [ -z "$hidden" ] || tail -n 5 logs/helper.log 2>/dev/null | printable >&2
 }
 
 # change <version> <activate or rollback> ends the script.
@@ -407,16 +432,20 @@ change() {
       ;;
     2)
       say "version $version did not get ready beside the one that runs, or the disk is full. The end of its output:"
-      tail -n 5 logs/stderr.log 2>/dev/null | printable >&2
+      last_words
       failed "$old"
       ;;
   esac
   say "version $version did not work when it went live. The end of its output:"
-  tail -n 5 logs/stderr.log 2>/dev/null | printable >&2
+  last_words
   if [ -n "$back" ]; then
     switch "$back" "$kept" force && say "put back: $back"
+  elif [ "$old" = "$version" ]; then
+    # A restart. It ran before, so the reason may pass, such as a slow database: run.sh goes
+    # on trying, and cron and start.php can start it too.
+    back=$old
   else
-    # Without its link run.sh ends. The app holds the lock too, so then nothing runs.
+    # A first version, which never worked: nobody may start it again. Without its link run.sh ends. The app holds the lock too, so then nothing runs.
     rm -f app
     # shellcheck disable=SC2046 # one argument for each process
     stop $(mains)
