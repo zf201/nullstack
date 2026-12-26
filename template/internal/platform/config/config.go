@@ -57,6 +57,7 @@ type choices struct {
 	mailFrom        string
 	alertEmail      string
 	backupPublicKey string
+	backupsKept     int
 	allowedOrigins  []string
 }
 
@@ -68,6 +69,7 @@ func fromSettings() choices {
 		mailFrom:        settings.MailFrom,
 		alertEmail:      settings.AlertEmail,
 		backupPublicKey: settings.BackupPublicKey,
+		backupsKept:     settings.BackupsKept,
 		allowedOrigins:  settings.AllowedOrigins,
 	}
 }
@@ -204,6 +206,9 @@ func load(getenv func(string) string, choice choices) (Config, error) {
 		found.constant("CacheStore", " must be postgres, memory or redis")
 	}
 
+	if choice.backupsKept < 1 { // "app backup --keep" works without UsesBackups too
+		found.constant("BackupsKept", " must be at least 1, or a deploy would delete the backup that it makes")
+	}
 	if choice.usesBackups {
 		c.Backup = loadBackup(&found, getenv, choice, c.BaseURL, production)
 	}

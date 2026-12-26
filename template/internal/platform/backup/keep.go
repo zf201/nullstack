@@ -40,10 +40,6 @@ const unfinished = ".partial"
 func Keep(ctx context.Context, folder, databaseURL, pgDump, version string) (Kept, error) {
 	ctx, cancel := context.WithTimeout(ctx, settings.BackupTimeout)
 	defer cancel()
-	cmd, err := dumpCommand(ctx, databaseURL, pgDump)
-	if err != nil {
-		return Kept{}, err
-	}
 	if err := os.Mkdir(folder, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return Kept{}, fmt.Errorf("cannot make the folder for backups: %w", withoutPath(err))
 	}
@@ -51,25 +47,48 @@ func Keep(ctx context.Context, folder, databaseURL, pgDump, version string) (Kep
 	ending := "-" + notInName.ReplaceAllString(version, "_") + ".dump"
 	name := k.Made.Format(nameTime) + ending
 	k.Path = filepath.Join(folder, name)
-	// First make room: old backups may be what fills the disk. What cannot be deleted now
-	// is tried again below, and said there.
-	_ = deleteOld(folder, ending, "", settings.BackupsKept)
-	k.Size, err = writeWhole(k.Path, func(w io.Writer) error { return runDump(ctx, cmd, w) })
+	// What killed processes left is no backup, and may be what fills the disk.
+	leftErr := deleteUnfinished(folder)
+	size, err := writeOrMakeRoom(folder, name, ending, func(w io.Writer) error {
+		cmd, err := dumpCommand(ctx, databaseURL, pgDump)
+		if err != nil {
+			return err
+		}
+		return runDump(ctx, cmd, w)
+	})
+	k.Size = size
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return Kept{}, fmt.Errorf("the backup took longer than %v: %w", settings.BackupTimeout, ctx.Err())
 	case ctx.Err() != nil:
 		return Kept{}, fmt.Errorf("the backup was interrupted: %w", ctx.Err())
-	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+	case isFull(err):
 		return Kept{}, fmt.Errorf("%w: make room there, such as by deleting old backups in %s", err, folder)
 	case err != nil:
 		return Kept{}, withoutConnection(err)
 	}
-	if err := deleteOld(folder, ending, name, settings.BackupsKept); err != nil {
+	_, err = deleteOld(folder, ending, name, settings.BackupsKept)
+	if err = errors.Join(leftErr, err); err != nil {
 		return k, fmt.Errorf("cannot delete old backups: %w", withoutPath(err))
 	}
 	return k, nil
 }
+
+// writeOrMakeRoom writes the backup. Only if the disk is full, it deletes old ones first and
+// tries once more: a backup that fails for another reason must not cost a good one.
+func writeOrMakeRoom(folder, name, ending string, write func(io.Writer) error) (int64, error) {
+	path := filepath.Join(folder, name)
+	size, err := writeWhole(path, write)
+	if !isFull(err) {
+		return size, err
+	}
+	if deleted, _ := deleteOld(folder, ending, "", settings.BackupsKept); deleted == 0 {
+		return 0, err
+	}
+	return writeWhole(path, write)
+}
+
+func isFull(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) }
 
 // writeWhole makes a file that only its owner can read. It has its name only once all of
 // it is on the disk, so what has the name of a backup is one, also after a full disk or a
@@ -105,47 +124,65 @@ func writeWhole(path string, write func(io.Writer) error) (size int64, err error
 	return info.Size(), nil
 }
 
-// deleteOld leaves room for the backup that is made now, or was just made, among the newest
-// ones, and never deletes that one: if the clock was wrong once, others may look newer.
+// deleteUnfinished deletes what killed processes left. One that is still written has
+// changed a moment ago, and stays.
+func deleteUnfinished(folder string) error {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name, partial := strings.CutSuffix(e.Name(), unfinished)
+		if !partial || !e.Type().IsRegular() || !keptName.MatchString(name) {
+			continue
+		}
+		if info, infoErr := e.Info(); infoErr == nil && time.Since(info.ModTime()) > settings.BackupTimeout {
+			err = errors.Join(err, os.Remove(filepath.Join(folder, e.Name())))
+		}
+	}
+	return err
+}
+
+// deleteOld leaves the newest backups, and always the one that was just made: if the clock
+// was wrong once, others may look newer. Without one that was just made, it leaves room for
+// one, but never deletes the last good backup.
 //
 // A deploy that is tried again and again makes a backup each time. So that those do not
 // push out the older ones, they share one place: of the version that runs now, the first
 // backup stays, which is from before the first try, and the last one.
 //
-// It also deletes what killed processes left. Files with other names are not from here,
-// and stay.
-func deleteOld(folder, ending, made string, keep int) error {
+// Files with other names are not from here, and stay.
+func deleteOld(folder, ending, made string, keep int) (deleted int, err error) {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var others, same []string // ReadDir sorts them, so the oldest comes first
 	for _, e := range entries {
-		name, partial := strings.CutSuffix(e.Name(), unfinished)
-		switch {
+		switch name := e.Name(); {
 		case !e.Type().IsRegular() || !keptName.MatchString(name) || name == made:
-		case partial:
-			// One that is still written has changed a moment ago.
-			if info, infoErr := e.Info(); infoErr == nil && time.Since(info.ModTime()) > settings.BackupTimeout {
-				err = errors.Join(err, os.Remove(filepath.Join(folder, e.Name())))
-			}
 		case name[len(nameTime):] == ending:
 			same = append(same, name)
 		default:
 			others = append(others, name)
 		}
 	}
-	old := others[:max(0, len(others)-(keep-1))]
-	if len(same) > 0 {
-		same = same[1:]
+	stay, sameStay := keep-1, 1
+	if made == "" {
+		stay, sameStay = max(1, stay), 2
 	}
-	if made == "" && len(same) > 0 {
-		same = same[:len(same)-1] // the last one, until there is a newer one
+	old := others[:max(0, len(others)-stay)]
+	if len(same) > sameStay {
+		old = append(slices.Clone(old), same[1:len(same)-(sameStay-1)]...)
 	}
-	for _, name := range slices.Concat(old, same) {
-		err = errors.Join(err, os.Remove(filepath.Join(folder, name)))
+	for _, name := range old {
+		if removeErr := os.Remove(filepath.Join(folder, name)); removeErr != nil {
+			err = errors.Join(err, removeErr)
+			continue
+		}
+		deleted++
 	}
-	return err
+	return deleted, err
 }
 
 // withoutPath leaves only the reason, such as "no space left on device".

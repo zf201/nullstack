@@ -31,4 +31,7 @@ func WorkCheck(ctx context.Context, m *Maker, sender mail.Sender, row *rivertype
 	return (&checkWorker{maker: m, alarm: alarm{sender, m.config.AlertEmail, m.config.Host, l}}).Work(ctx, &river.Job[checkJob]{JobRow: row})
 }
 
-var WriteWhole = writeWhole
+var (
+	WriteWhole      = writeWhole
+	WriteOrMakeRoom = writeOrMakeRoom
+)

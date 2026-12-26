@@ -13,7 +13,7 @@ import (
 // usual are choices that no rule objects to. The tests of the constants do not use
 // settings.go, so that a project can change it.
 func usual() choices {
-	return choices{usesSMTP: true, cacheStore: "postgres", mailFrom: "app@shop.test"}
+	return choices{usesSMTP: true, cacheStore: "postgres", mailFrom: "app@shop.test", backupsKept: 1}
 }
 
 // chosen is usual with a change.
@@ -78,12 +78,12 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 
 func TestInvalidSettings(t *testing.T) {
 	_, err := load(valid(map[string]string{"BASE_URL": "", "APP_KEY": "x", "PORT": "x"}), chosen(func(c *choices) {
-		c.mailFrom, c.allowedOrigins, c.cacheStore = "x", []string{"*"}, "x"
+		c.mailFrom, c.allowedOrigins, c.cacheStore, c.backupsKept = "x", []string{"*"}, "x", 0
 	}))
 	if got, want := InvalidSettings(err), []string{"BASE_URL", "APP_KEY", "PORT"}; !slices.Equal(got, want) {
 		t.Errorf("InvalidSettings = %q, want %q", got, want)
 	}
-	if got, want := InvalidConstants(err), []string{"MailFrom", "AllowedOrigins", "CacheStore"}; !slices.Equal(got, want) {
+	if got, want := InvalidConstants(err), []string{"MailFrom", "AllowedOrigins", "CacheStore", "BackupsKept"}; !slices.Equal(got, want) {
 		t.Errorf("InvalidConstants = %q, want %q", got, want)
 	}
 	for _, name := range InvalidConstants(err) {
@@ -95,7 +95,7 @@ func TestInvalidSettings(t *testing.T) {
 func TestLoadPassesTheChoicesOn(t *testing.T) {
 	want := choices{
 		usesSMTP: settings.UsesSMTP, usesBackups: settings.UsesBackups, cacheStore: settings.CacheStore, mailFrom: settings.MailFrom,
-		alertEmail: settings.AlertEmail, backupPublicKey: settings.BackupPublicKey, allowedOrigins: settings.AllowedOrigins,
+		alertEmail: settings.AlertEmail, backupPublicKey: settings.BackupPublicKey, backupsKept: settings.BackupsKept, allowedOrigins: settings.AllowedOrigins,
 	}
 	if got := fromSettings(); !reflect.DeepEqual(got, want) {
 		t.Errorf("choices = %+v, want %+v", got, want)

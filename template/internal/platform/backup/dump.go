@@ -130,11 +130,14 @@ func withoutConnection(err error) error {
 
 // toolEnvironment is what a program of Postgres needs of the app's environment, which
 // also has the app's secrets.
+//
+// LC_ALL=C makes it speak English on every server: aboutConnection knows no other language.
 func toolEnvironment() []string {
-	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
-		return !slices.Contains([]string{"PATH", "HOME", "LANG", "LANGUAGE"}, name) && !strings.HasPrefix(name, "LC_") && !strings.HasPrefix(name, "PG")
+		return name != "PATH" && name != "HOME" && !strings.HasPrefix(name, "PG")
 	})
+	return append(env, "LC_ALL=C")
 }
 
 // FindPGDump returns the pg_dump in PATH, or the one of the setting, and its version.

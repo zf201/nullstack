@@ -86,20 +86,18 @@ func TestKeepDeletesOldOnes(t *testing.T) {
 	if _, err := keep(long + "; echo 'connection lost' >&2; exit 1"); err == nil || !strings.Contains(err.Error(), "connection lost") {
 		t.Errorf("Keep = %v, want why it failed", err)
 	}
-	// It made room first, or a disk full of old backups would let no new one in. The next
-	// attempts delete no more.
-	rest := append([]string{"20200102T000000Z-v1.dump.partial", "mine.dump"}, old[9-(settings.BackupsKept-1):]...)
+	// That cost no backup, only what the killed process left.
+	rest := append([]string{"20200102T000000Z-v1.dump.partial", "mine.dump"}, old...)
 	slices.Sort(rest)
-	keep("exit 1")
 	if got := filesIn(t, folder); !slices.Equal(got, rest) {
-		t.Errorf("failed backups left %q, want %q", got, rest)
+		t.Errorf("a failed backup left %q, want %q", got, rest)
 	}
 
 	kept, err := keep(good)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := append(rest, filepath.Base(kept.Path))
+	want := append([]string{"20200102T000000Z-v1.dump.partial", "mine.dump", filepath.Base(kept.Path)}, old[9-(settings.BackupsKept-1):]...)
 	slices.Sort(want)
 	if got := filesIn(t, folder); !slices.Equal(got, want) {
 		t.Errorf("the folder has %q, want %q", got, want)
@@ -122,13 +120,12 @@ func TestKeepAgainWithTheSameVersion(t *testing.T) {
 		stay = append(stay, write(fmt.Sprintf("2020010%dT000000Z-v1.dump", i+1)))
 	}
 	stay = append(stay, write("20200201T000000Z-v2.dump"))
-	write("20200202T000000Z-v2.dump")
-	last := write("20200203T000000Z-v2.dump")
+	middle, last := write("20200202T000000Z-v2.dump"), write("20200203T000000Z-v2.dump")
 
 	if _, err := backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, "exit 1"), "v2"); err == nil {
 		t.Fatal("a pg_dump that failed made a backup")
 	}
-	if got, want := filesIn(t, folder), append(slices.Clone(stay), last); !slices.Equal(got, want) {
+	if got, want := filesIn(t, folder), append(slices.Clone(stay), middle, last); !slices.Equal(got, want) {
 		t.Errorf("after a failure the folder has %q, want %q", got, want)
 	}
 	kept, err := backup.Keep(t.Context(), folder, testkit.ServerURL(), fake(t, good), "v2")
@@ -199,5 +196,37 @@ func TestAFileThatCannotBeWritten(t *testing.T) {
 	}
 	if left := filesIn(t, filepath.Dir(path)); left != nil {
 		t.Errorf("it left %q", left)
+	}
+}
+
+// Old backups may be what fills the disk. Then they go for the new one, but not the last.
+func TestAFullDiskCostsOldBackups(t *testing.T) {
+	const name, ending = "20200901T000000Z-v2.dump", "-v2.dump"
+	full := &fs.PathError{Op: "write", Err: syscall.ENOSPC}
+	for has, stay := range map[int]int{0: 0, 1: 1, settings.BackupsKept + 2: max(1, settings.BackupsKept-1)} {
+		for _, helps := range []bool{true, false} {
+			folder := t.TempDir()
+			for i := range has {
+				if err := os.WriteFile(filepath.Join(folder, fmt.Sprintf("202001%02dT000000Z-v1.dump", i+1)), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tries, want := 0, stay
+			_, err := backup.WriteOrMakeRoom(folder, name, ending, func(w io.Writer) error {
+				if tries++; tries == 1 || !helps {
+					return full
+				}
+				_, err := io.WriteString(w, "PGDMP")
+				return err
+			})
+			if made := helps && has > stay; made {
+				want++
+			} else if err == nil {
+				t.Errorf("%d backups, room helps %t: no error", has, helps)
+			}
+			if got := filesIn(t, folder); len(got) != want || err != nil && !strings.Contains(err.Error(), "no space left") {
+				t.Errorf("%d backups, room helps %t: %q, %v; want %d", has, helps, got, err, want)
+			}
+		}
 	}
 }
