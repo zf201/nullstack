@@ -84,6 +84,7 @@ func said(err error) error {
 type Connection struct {
 	options []string // without the shared login
 	dest    []string
+	person  bool   // only a person may give the passphrase, not a program in SSH_ASKPASS
 	socket  string // of the shared login, or empty
 	folder  string // that holds the socket
 }
@@ -104,7 +105,7 @@ func WithKey(t Target, keys Keys, mode server.Mode) *Connection {
 	}
 	options := append([]string{"-F", "/dev/null", "-i", keys.File(mode), "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
 		"-o", "PreferredAuthentications=publickey"}, common(keys.KnownHosts())...)
-	return &Connection{options: options, dest: destination(t.User, name, t.Port)}
+	return &Connection{options: options, dest: destination(t.User, name, t.Port), person: mode == server.Deploy}
 }
 
 // Open logs in, and keeps that login for the commands that follow. ssh itself asks for a
@@ -132,6 +133,9 @@ func (c *Connection) Open(ctx context.Context, terminal bool, idle time.Duration
 	defer stderr.Close()
 	cmd := exec.CommandContext(ctx, "ssh", append(args, c.dest...)...)
 	cmd.Stderr = stderr
+	if c.person {
+		cmd.Env = append(withoutAskpass(), "SSH_ASKPASS_REQUIRE=never")
+	}
 	err = cmd.Run()
 	if err == nil {
 		_, err = os.Stat(socket)
