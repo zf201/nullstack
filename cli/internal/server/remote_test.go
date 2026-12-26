@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -32,13 +33,31 @@ type site struct {
 	deploy, read string // keys
 }
 
-func newSite(t *testing.T, base string, args ...string) *site {
+// TestMain limits how many servers run at once. The tests mostly wait, so on a computer
+// with few processors it can be more than Go would allow.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	flag.Set("test.parallel", "6")
+	os.Exit(m.Run())
+}
+
+// quick are times for tests that are not about them. The real ones are in remote.sh, and
+// TestDeployWithTraffic and TestCrashesWhenLive use those.
+const quick = "WATCH_SECONDS=1"
+
+// newSite takes changes of the constants of remote.sh, such as quick.
+func newSite(t *testing.T, base, constants string, args ...string) *site {
 	t.Helper()
 	t.Parallel() // each has a server of its own
 	s := &site{Server: servertest.Start(t, args...), t: t, base: base}
 	s.deploy, s.read = s.NewKey("deploy"), s.NewKey("read")
 	s.Shell(`mkdir -p "$1" && chmod 700 "$1"`, base)
-	s.Write(base+"/remote.sh", RemoteSh, "700")
+	script := RemoteSh
+	for _, constant := range strings.Fields(constants) {
+		name, _, _ := strings.Cut(constant, "=")
+		script = replaceOnce(t, script, regexp.MustCompile(`(?m)^`+name+`=\S+`).FindString(script), constant)
+	}
+	s.script(script)
 	s.Write(base+"/run.sh", RunSh, "700")
 	s.Write(base+"/.env", "ENV=production\n PORT = \""+appPort+"\" \nPROXY_SECRET="+testSecret+"\n", "600")
 	page, err := StartPHP(base)
@@ -57,6 +76,27 @@ func newSite(t *testing.T, base string, args ...string) *site {
 	}
 	s.Write(servertest.Home+"/.ssh/authorized_keys", lines, "600")
 	return s
+}
+
+func (s *site) script(remote string) { s.t.Helper(); s.Write(s.base+"/remote.sh", remote, "700") }
+
+func replaceOnce(t *testing.T, text, old, new string) string {
+	t.Helper()
+	if old == "" || strings.Count(text, old) != 1 {
+		t.Fatalf("remote.sh has %q %d times, want once", old, strings.Count(text, old))
+	}
+	return strings.Replace(text, old, new, 1)
+}
+
+// runs starts a version without a deploy, for tests that are about what comes later.
+func (s *site) runs(live, previous string) {
+	s.t.Helper()
+	s.put(live, "")
+	if previous != "" {
+		s.put(previous, "")
+	}
+	s.Shell(`cd "$1" && ln -sfn "releases/$2/app" app && echo "$3" > previous && bash ./run.sh`, s.base, live, previous)
+	s.waitFor(live)
 }
 
 func must(t *testing.T, err error) {
@@ -110,7 +150,7 @@ type state struct {
 	App                                   *struct{ Version string }
 	Running                               bool
 	Live, Previous                        *string
-	Releases                              []string
+	Releases, AlsoRunning                 []string
 	UptimeSeconds, MemoryBytes, DiskBytes int
 }
 
@@ -133,8 +173,8 @@ func (s *site) wantLive(live, previous string) {
 		}
 		return *v
 	}
-	if st := s.status(); text(st.Live) != live || text(st.Previous) != previous || !st.Running {
-		s.t.Errorf("live %q, previous %q, running %t; want %q and %q", text(st.Live), text(st.Previous), st.Running, live, previous)
+	if st := s.status(); text(st.Live) != live || text(st.Previous) != previous || !st.Running || len(st.AlsoRunning) > 0 {
+		s.t.Errorf("live %q, previous %q, running %t, also %q; want %q and %q", text(st.Live), text(st.Previous), st.Running, st.AlsoRunning, live, previous)
 	}
 	if got := s.processes(); got != "./app serve\n" {
 		s.t.Errorf("processes:\n%swant one ./app serve", got)
@@ -227,7 +267,13 @@ func binary(t *testing.T, version, broken string) []byte {
 // ---- The keys ----
 
 func TestCommands(t *testing.T) {
-	s := newSite(t, oddBase)
+	s := newSite(t, oddBase, quick)
+	// Only what Tools returns is there, so nothing is missing in that list.
+	s.Shell(`mkdir bin && for tool in "$@"; do ln -s "$(command -v "$tool")" bin/; done`, Tools()...)
+	path := regexp.MustCompile(`PATH=/usr\S+`)
+	for file, script := range map[string]string{"/remote.sh": s.Shell(`cat "$1/remote.sh"`, s.base), "/run.sh": RunSh} {
+		s.Write(s.base+file, replaceOnce(t, script, path.FindString(script), "PATH="+servertest.Home+"/bin"), "700")
+	}
 	v := version(1)
 	if st := s.status(); st.Live != nil || st.App != nil || st.Running || len(st.Releases) != 0 {
 		t.Errorf("status of an empty account = %+v", st)
@@ -258,6 +304,9 @@ func TestCommands(t *testing.T) {
 	s.put(v, "")
 	s.want(0, "live: "+v, nil, "activate "+v)
 	s.wantLive(v, "")
+	if got := s.Shell(`cat "$1"/logs/stderr.log`, s.base); strings.Contains(got, "not found") {
+		t.Errorf("a tool is missing in Tools: %s", got)
+	}
 	other := binary(t, v, "check")
 	s.want(2, "other content", other, putCommand(v, other))
 
@@ -278,15 +327,16 @@ func TestCommands(t *testing.T) {
 	} {
 		bad := version(10 + i)
 		s.put(bad, test.broken)
+		s.Shell(`echo old > "$1/backups/20200101-000000-$2.dump"`, s.base, bad) // does not count
 		s.want(1, test.says, nil, test.command+" "+bad)
 	}
 	s.wantLive(v, "")
 }
 
 func TestHostileInput(t *testing.T) {
-	s := newSite(t, "/home/site/app")
+	s := newSite(t, "/home/site/app", quick)
 	v := version(1)
-	s.goLive(v)
+	s.runs(v, "")
 	before := s.Shell(`cd "$1" && find . -type f -not -path './logs/*' | sort`, s.base)
 	sum := strings.Repeat("a", 64)
 	for _, command := range []string{
@@ -327,6 +377,23 @@ func TestHostileInput(t *testing.T) {
 	s.Shell(`echo x > "$1/releases/$2/app"`, s.base, version(2))
 	s.want(0, "uploaded", app, putCommand(version(2), app))
 	s.want(0, "", nil, "check "+version(2))
+	// While one is slow, somebody uploads the same version with other content.
+	slow, other := binary(t, version(3), "check"), binary(t, version(3), "")
+	in, feed, err := os.Pipe()
+	must(t, err)
+	defer in.Close()
+	cmd := exec.Command("ssh", append(s.SSH(s.deploy), putCommand(version(3), slow))...)
+	var said strings.Builder
+	cmd.Stdin, cmd.Stderr = in, &said
+	must(t, cmd.Start())
+	feed.Write(slow[:len(slow)/2])
+	s.want(0, "uploaded", other, putCommand(version(3), other))
+	feed.Write(slow[len(slow)/2:])
+	feed.Close()
+	if cmd.Wait(); cmd.ProcessState.ExitCode() != 2 || !strings.Contains(said.String(), "other content") {
+		t.Errorf("the slow upload: exit code %d, %s", cmd.ProcessState.ExitCode(), &said)
+	}
+	s.want(0, "", nil, "check "+version(3))
 	if got := s.Shell(`find "$1/releases" -name '.put-*'`, s.base); got != "" {
 		t.Errorf("uploads were left: %s", got)
 	}
@@ -335,8 +402,8 @@ func TestHostileInput(t *testing.T) {
 
 // The server allows all of this; only the line of the key forbids it.
 func TestKeysGetNothingElse(t *testing.T) {
-	s := newSite(t, "/home/site/app")
-	s.goLive(version(1))
+	s := newSite(t, "/home/site/app", quick)
+	s.runs(version(1), "")
 	// So that a failure below means what it says: a key without limits can do it.
 	free := s.NewKey("free")
 	public, err := os.ReadFile(free + ".pub")
@@ -428,8 +495,8 @@ func TestKeysGetNothingElse(t *testing.T) {
 // ---- The web server ----
 
 func TestWebServer(t *testing.T) {
-	s := newSite(t, "/home/site/app")
-	s.goLive(version(1))
+	s := newSite(t, "/home/site/app", quick)
+	s.runs(version(1), "")
 	real := s.visit("/").ForwardedFor
 	if len(real) != 1 || net.ParseIP(real[0]) == nil {
 		t.Fatalf("X-Forwarded-For = %q, want the address of the visitor", real)
@@ -463,6 +530,16 @@ func TestWebServer(t *testing.T) {
 		t.Errorf("the app gets %+v", got)
 	}
 
+	// The start page, also with files of an earlier site in the web folder.
+	for _, file := range []string{"", "index.html", "index.php"} {
+		if file != "" {
+			s.Write(servertest.WebFolder+"/"+file, "an earlier site", "644")
+		}
+		if got := s.visit("/?q=1"); got.Path != "/" || got.Query != "q=1" {
+			t.Errorf("/ with the file %q: the app gets %+v", file, got)
+		}
+	}
+
 	get := func(address string) (*http.Response, string) {
 		t.Helper()
 		res, err := s.Client.Get(address)
@@ -475,11 +552,24 @@ func TestWebServer(t *testing.T) {
 	if res, _ := get(s.HTTPURL + "/a?b=c"); res.StatusCode != 301 || !strings.HasPrefix(res.Header.Get("Location"), "https://127.0.0.1") || !strings.HasSuffix(res.Header.Get("Location"), "/a?b=c") {
 		t.Errorf("http: %s to %q", res.Status, res.Header.Get("Location"))
 	}
+	// https ends at another server in front, which says so.
+	req, err = http.NewRequest("GET", s.HTTPURL+"/", nil)
+	must(t, err)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	res, err = s.Client.Do(req)
+	must(t, err)
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Errorf("http with X-Forwarded-Proto: https: %s", res.Status)
+	}
 	s.Shell(`mkdir -p public_html/.well-known/acme-challenge && echo proof > public_html/.well-known/acme-challenge/x && echo secret > public_html/old.txt`)
 	for _, address := range []string{s.HTTPURL, s.URL} {
 		if res, body := get(address + "/.well-known/acme-challenge/x"); res.StatusCode != 200 || body != "proof\n" {
 			t.Errorf("a proof for a certificate: %s %q", res.Status, body)
 		}
+	}
+	if res, body := get(s.URL + "/start.php"); res.StatusCode != 503 || !strings.Contains(body, "Starting") {
+		t.Errorf("start.php: %s\n%s", res.Status, body)
 	}
 	for _, path := range []string{"/.htaccess", "/old.txt", "/start.php/x", "/.well-known/../.htaccess"} {
 		if _, body := get(s.URL + path); strings.Contains(body, testSecret) || strings.Contains(body, "secret\n") {
@@ -495,9 +585,11 @@ func TestWebServer(t *testing.T) {
 // ---- Traffic ----
 
 // resets is how many requests may fail in a test where a process with visitors ends. When
-// Linux closes one of several listeners of a port, it drops the connections that wait in
+// Linux closes one of several listeners of a port, it resets the connections that wait in
 // its queue at that moment. With the hundreds of requests per second of these tests that
-// is one in many deploys; asking for none would make them fail now and then.
+// is one in many deploys, and the visitor gets start.php, which tries again. Only root, or
+// a filter for the port in the app, could prevent it, which is not worth it. So asking for
+// none would make the tests fail now and then.
 const resets = 3
 
 // traffic sends requests all the time until the returned function is called, which
@@ -548,7 +640,7 @@ func (s *site) traffic(allowed int) (stop func()) {
 		}
 	}
 	for i := range 4 {
-		wg.Go(func() { visitor("/", 5*time.Millisecond, i%2 == 0) })
+		wg.Go(func() { visitor("/", 10*time.Millisecond, i%2 == 0) })
 	}
 	for i := range 3 { // always one in progress, whenever the switch comes
 		wg.Go(func() { visitor("/slow", time.Duration(i)*time.Second/3, false) })
@@ -565,58 +657,86 @@ func (s *site) traffic(allowed int) (stop func()) {
 }
 
 func TestDeployWithTraffic(t *testing.T) {
-	s := newSite(t, oddBase)
-	first, second, third := version(1), version(2), version(3)
-	s.goLive(first)
+	s := newSite(t, oddBase, "")
+	first, second := version(1), version(2)
+	s.runs(first, "")
 	stop := s.traffic(resets)
 	s.goLive(second)
-	s.goLive(third)
-	s.wantLive(third, second)
-	s.want(0, "live: "+second, nil, "rollback")
-	s.wantLive(second, "")
-	s.want(0, "live: "+second, nil, "rollback") // repeated, as after a lost connection
-	s.wantLive(second, "")
-	s.want(0, "live: "+third, nil, "activate "+third) // forward again
-	s.wantLive(third, second)
-	s.want(0, "live: "+third, nil, "activate "+third) // the same again, as after a change of .env
-	s.wantLive(third, second)
+	s.wantLive(second, first)
+	s.want(0, "live: "+first, nil, "rollback")
 	stop()
+	s.wantLive(first, "")
+}
+
+func TestRepeatedWithTraffic(t *testing.T) {
+	s := newSite(t, "/home/site/app", quick)
+	first, second := version(1), version(2)
+	s.runs(second, first)
+	stop := s.traffic(resets)
+	s.want(0, "live: "+first, nil, "rollback")
+	s.want(0, "live: "+first, nil, "rollback") // as after a lost connection
+	s.wantLive(first, "")
+	s.want(0, "live: "+second, nil, "activate "+second) // forward again
+	s.wantLive(second, first)
+	s.want(0, "live: "+second, nil, "activate "+second) // the same again, as after a change of .env
+	stop()
+	s.wantLive(second, first)
+	s.put(version(3), "stutter") // one slow answer is no reason to refuse it
+	s.want(0, "live", nil, "activate "+version(3))
+	s.wantLive(version(3), second)
 }
 
 func TestBrokenVersionsWithTraffic(t *testing.T) {
-	for _, test := range []struct {
-		broken, says string
-		allowed      int
-	}{
-		{"crash", "[31mcannot start", 0},
-		{"crash-later", "crashed later", 0},
-		{"unhealthy", "does not work", 0},
-		{"wrong-version", "does not work", 0},
-		// This one works on trial, where no jobs run, and crashes when it is live. What it
-		// was answering at that moment is lost, at most one request of each of the seven
-		// visitors; the helper answers all others.
-		{"crash-jobs", "crashed later", 7 + resets},
+	s := newSite(t, "/home/site/app", "START_SECONDS=6")
+	live, previous := version(2), version(1)
+	s.runs(live, previous)
+	stop := s.traffic(0) // nothing that has visitors ends
+	for i, test := range []struct{ broken, says string }{
+		{"crash", "[31mcannot start"},
+		{"crash-later", "crashed later"}, // after 3 seconds
+		{"unhealthy", "does not work"},
+		{"wrong-version", "does not work"},
 	} {
-		t.Run(test.broken, func(t *testing.T) {
-			s := newSite(t, "/home/site/app")
-			first, second, bad := version(1), version(2), version(3)
-			s.goLive(first)
-			s.goLive(second)
-			s.put(bad, test.broken)
-			stop := s.traffic(test.allowed)
-			_, stderr, code := s.ask(s.deploy, nil, "activate "+bad)
-			stop()
-			if code != 1 || !strings.Contains(stderr, test.says) || strings.Contains(stderr, "\x1b") {
-				t.Errorf("exit code %d\n%s", code, stderr)
-			}
-			s.wantLive(second, first)
-		})
+		bad := version(3 + i)
+		s.put(bad, test.broken)
+		_, stderr, code := s.ask(s.deploy, nil, "activate "+bad)
+		if code != 1 || !strings.Contains(stderr, test.says) || strings.Contains(stderr, "\x1b") {
+			t.Errorf("%s: exit code %d\n%s", test.broken, code, stderr)
+		}
+		s.wantLive(live, previous)
 	}
+	stop()
+}
+
+// A version that works on trial, where no jobs run, and crashes when it is live. What it was
+// answering at that moment is lost, at most one request of each of the seven visitors; the
+// helper answers all others.
+func TestCrashesWhenLive(t *testing.T) {
+	s := newSite(t, "/home/site/app", "")
+	live, previous := version(2), version(1)
+	s.runs(live, previous)
+	s.put(version(3), "crash-jobs")
+	stop := s.traffic(7 + resets)
+	stderr := s.failing(1, "activate "+version(3))
+	stop()
+	if !strings.Contains(stderr, "crashed later") || !strings.Contains(stderr, "put back: "+live) {
+		t.Errorf("stderr:\n%s", stderr)
+	}
+	s.wantLive(live, previous)
+}
+
+func (s *site) failing(want int, command string) (stderr string) {
+	s.t.Helper()
+	_, stderr, code := s.ask(s.deploy, nil, command)
+	if code != want {
+		s.t.Errorf("%s: exit code %d, want %d\n%s", command, code, want, stderr)
+	}
+	return stderr
 }
 
 // A version that does not stop when asked is killed, while the next one answers.
 func TestHangsAtStop(t *testing.T) {
-	s := newSite(t, "/home/site/app")
+	s := newSite(t, "/home/site/app", quick+" STOP_SECONDS=5")
 	s.put(version(1), "hang")
 	s.want(0, "live", nil, "activate "+version(1))
 	s.put(version(2), "")
@@ -626,21 +746,76 @@ func TestHangsAtStop(t *testing.T) {
 	s.wantLive(version(2), version(1))
 }
 
+// Some servers do not show who listens. Then the old version must still not end before the
+// new one, which needs 4 seconds here, answers.
+func TestHiddenSockets(t *testing.T) {
+	s := newSite(t, "/home/site/app", quick)
+	s.script(replaceOnce(t, s.Shell(`cat "$1/remote.sh"`, s.base), "/proc/net/tcp", "/proc/net/hidden"))
+	first, second := version(1), version(2)
+	s.runs(first, "")
+	s.put(second, "slow-start")
+	stop := s.traffic(resets)
+	s.want(0, "live", nil, "activate "+second)
+	s.wantLive(second, first)
+	s.want(0, "live", nil, "activate "+second) // the same version: its answers tell nothing
+	stop()
+	s.wantLive(second, first)
+	if got := s.Shell(`grep -c '"jobs":false' "$1/logs/app.log"`, s.base); got != "2\n" {
+		t.Errorf("the log has %s helpers, want 2", got)
+	}
+}
+
+func TestHiddenSocketsWithoutProof(t *testing.T) {
+	s := newSite(t, "/home/site/app", quick+" START_SECONDS=6")
+	s.script(replaceOnce(t, s.Shell(`cat "$1/remote.sh"`, s.base), "/proc/net/tcp", "/proc/net/hidden"))
+	s.runs(version(1), "")
+	s.put(version(2), "slow-start-silent")
+	stop := s.traffic(0)
+	if stderr := s.failing(1, "activate "+version(2)); !strings.Contains(stderr, "did not get ready") {
+		t.Errorf("stderr:\n%s", stderr)
+	}
+	stop()
+	s.wantLive(version(1), "")
+}
+
 func TestNothingRuns(t *testing.T) {
-	s := newSite(t, "/home/site/app")
-	s.put(version(1), "crash")
-	s.want(3, "nothing runs", nil, "activate "+version(1))
-	if got := s.processes(); got != "" {
-		t.Errorf("processes:\n%s", got)
+	s := newSite(t, "/home/site/app", quick)
+	for i, broken := range []string{"crash", "crash-jobs-at-once"} {
+		s.put(version(i), broken)
+		s.want(3, "nothing runs", nil, "activate "+version(i))
+		for range 20 { // run.sh would try again after a few seconds
+			if got := s.processes(); got != "" {
+				t.Fatalf("%s still runs:\n%s", broken, got)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		if st := s.status(); st.Live != nil || st.Running {
+			t.Errorf("status after %s = %+v", broken, st)
+		}
 	}
 	s.goLive(version(2)) // nothing of it is in the way
 	s.wantLive(version(2), "")
 }
 
+func TestMissingTools(t *testing.T) {
+	s := newSite(t, "/home/site/app", quick)
+	s.runs(version(1), "")
+	for _, tool := range []string{"flock", "pgrep", "curl"} {
+		s.Root("mv /usr/bin/" + tool + " /usr/bin/" + tool + ".off")
+		s.want(2, "this server lacks what null needs: "+tool, nil, "activate "+version(1))
+		s.Root("mv /usr/bin/" + tool + ".off /usr/bin/" + tool)
+	}
+	s.Root("mv /usr/bin/setsid /usr/bin/setsid.off")
+	s.Shell(`for i in 1 2 3; do ! bash "$1/run.sh" 2> /dev/null || exit 1; done`, s.base)
+	if _, stderr, _ := s.ask(s.read, nil, "logs 1"); strings.Count(stderr, "lacks: setsid") != 1 {
+		t.Errorf("logs does not say once why the app does not start:\n%s", stderr)
+	}
+}
+
 // ---- Trouble ----
 
 func TestStartsAgain(t *testing.T) {
-	s := newSite(t, oddBase)
+	s := newSite(t, oddBase, quick)
 	v := version(1)
 	get := func() (*http.Response, string) {
 		t.Helper()
@@ -658,7 +833,27 @@ func TestStartsAgain(t *testing.T) {
 	if res, _ := get(); res.StatusCode != 503 {
 		t.Errorf("start.php before the first deploy: %s", res.Status)
 	}
-	s.goLive(v)
+
+	t.Log("many visitors at once start it only once in two seconds")
+	s.Write(s.base+"/run.sh", `echo started >> "${0%/*}/starts"`, "700")
+	time.Sleep(2 * time.Second)
+	begin := time.Now()
+	var visitors sync.WaitGroup
+	for range 100 {
+		visitors.Go(func() {
+			if res, err := s.Client.Get(s.URL + "/start.php"); err == nil {
+				res.Body.Close()
+			}
+		})
+	}
+	visitors.Wait()
+	time.Sleep(200 * time.Millisecond)
+	if n, most := strings.Count(s.Shell(`cat "$1/starts"`, s.base), "\n"), 1+int(time.Since(begin)/time.Second); n < 1 || n > most {
+		t.Errorf("100 visitors started run.sh %d times, want 1 to %d", n, most)
+	}
+	s.Write(s.base+"/run.sh", RunSh, "700")
+
+	s.runs(v, "")
 	first := s.Shell(`pgrep -xf './app serve'`)
 
 	t.Log("start.php and cron while it runs")
@@ -745,26 +940,24 @@ func (s *site) free() {
 }
 
 func TestLostConnection(t *testing.T) {
-	s := newSite(t, "/home/site/app")
+	s := newSite(t, "/home/site/app", quick)
 	first, second, third := version(1), version(2), version(3)
-	s.goLive(first)
+	s.runs(first, "")
 	stop := s.traffic(resets)
 
 	app := binary(t, second, "")
 	in, feed, err := os.Pipe()
 	must(t, err)
 	go feed.Write(app[:len(app)/2])
-	s.cut(2*time.Second, in, putCommand(second, app))
+	s.cut(time.Second, in, putCommand(second, app))
 	in.Close()
 	feed.Close()
 	s.put(second, "")
 
-	for _, after := range []time.Duration{time.Second, 5700 * time.Millisecond, 9 * time.Second} {
+	for _, after := range []time.Duration{500 * time.Millisecond, 2500 * time.Millisecond} {
 		s.cut(after, nil, "activate "+second)
 		s.free()
-		if after > time.Second {
-			s.wantLive(second, first) // it went on alone
-		}
+		s.wantLive(second, first) // it went on alone
 	}
 	s.want(0, "live: "+second, nil, "activate "+second)
 	s.wantLive(second, first)
@@ -776,23 +969,90 @@ func TestLostConnection(t *testing.T) {
 		t.Errorf("the migration stopped when the connection was lost, pending: %s", got)
 	}
 	s.want(0, "applied", nil, "migrate "+third)
-
-	// Even the script itself is killed, at any moment of the switch.
-	for _, after := range []time.Duration{2 * time.Second, 5700 * time.Millisecond, 9 * time.Second} {
-		s.cut(after, nil, "activate "+third)
-		s.Shell(`pkill -9 -f 'remote[.]sh deploy' || true`)
-		s.free()
-		s.want(0, "live: "+third, nil, "activate "+third)
-		s.wantLive(third, second)
-		s.want(0, "live: "+second, nil, "rollback")
-		s.put(third, "slow-migrate")
-	}
 	stop()
 }
 
+// places are lines of remote.sh after which a test can do something, by writing a file
+// with the name of the place.
+var places = []struct{ name, line string }{
+	{"helper", `  launch "$1" "$PORT" "$log" "$option"`},
+	{"link", `  mv -Tf app.next app || return 2`},
+	{"previous", `  mv -f previous.next previous`},
+	{"stopped", `  stop $before`},
+	{"run", `  bash ./run.sh 9>&-`},
+	{"started", `  started "$1" "$before" "$place" "$errors" || return 1`},
+	{"failed", `  say "version $version did not work when it went live. The end of its output:"`},
+}
+
+func (s *site) addPlaces() {
+	s.t.Helper()
+	script := s.Shell(`cat "$1/remote.sh"`, s.base)
+	for _, place := range places {
+		script = replaceOnce(s.t, script, "\n"+place.line+"\n", "\n"+place.line+"\n  [ ! -e at-"+place.name+" ] || . ./at-"+place.name+"\n")
+	}
+	s.script(script)
+}
+
+// The script itself is killed at any moment of a switch, as a host may do. Visitors are
+// still answered, and the next command puts everything right, whichever it is.
+func TestScriptIsKilled(t *testing.T) {
+	t.Parallel()
+	for i := range 4 { // each half of the places, with each command after it
+		next, half := []string{"activate", "rollback"}[i/2], i%2
+		t.Run(fmt.Sprintf("%s-%d", next, half+1), func(t *testing.T) {
+			s := newSite(t, "/home/site/app", quick)
+			s.addPlaces()
+			live, previous := version(2), version(1)
+			s.runs(live, previous)
+			stop := s.traffic(7 + resets) // one version crashes
+			for i, place := range places {
+				if i%2 != half {
+					continue
+				}
+				if next == "rollback" && place.name == "link" {
+					continue // previous is written a moment later, so it is one version too old
+				}
+				v := version(3 + i)
+				broken := ""
+				if place.name == "failed" {
+					broken = "crash-jobs-at-once"
+				}
+				s.put(v, broken)
+				s.Write(s.base+"/at-"+place.name, "rm at-*; kill -9 $$\n", "600")
+				if _, _, code := s.ask(s.deploy, nil, "activate "+v); code >= 0 && code <= 3 {
+					t.Fatalf("%s: the script was not killed, exit code %d", place.name, code)
+				}
+				if st := s.status(); place.name != "failed" && len(st.AlsoRunning) == 0 {
+					t.Errorf("%s: status does not show that two copies answer: %+v", place.name, st)
+				}
+				switch {
+				case broken != "" && next == "activate": // it is still bad
+					s.failing(1, "activate "+v)
+					s.wantLive(live, "")
+				case next == "activate":
+					s.want(0, "live: "+v, nil, "activate "+v)
+					s.wantLive(v, live)
+					live, previous = v, live
+				case place.name == "helper": // the new version was not live yet
+					s.want(0, "live: "+previous, nil, "rollback")
+					s.wantLive(previous, "")
+					live = previous
+				default:
+					s.want(0, "live: "+live, nil, "rollback")
+					s.wantLive(live, "")
+				}
+				if t.Failed() {
+					t.Fatalf("after a kill at %s", place.name)
+				}
+			}
+			stop()
+		})
+	}
+}
+
 func TestTwoAtOnce(t *testing.T) {
-	s := newSite(t, "/home/site/app")
-	s.goLive(version(1))
+	s := newSite(t, "/home/site/app", "WATCH_SECONDS=3")
+	s.runs(version(1), "")
 	s.put(version(2), "")
 	s.put(version(3), "")
 	first := make(chan int)
@@ -813,18 +1073,19 @@ func TestTwoAtOnce(t *testing.T) {
 }
 
 func TestFullDisk(t *testing.T) {
-	s := newSite(t, "/home/site/small/app", "--tmpfs", "/home/site/small:size=48m,mode=777,exec")
+	s := newSite(t, "/home/site/small/app", quick, "--tmpfs", "/home/site/small:size=48m,mode=777,exec")
+	s.addPlaces()
 	first, second, third := version(1), version(2), version(3)
-	s.goLive(first)
+	s.runs(first, "")
 	s.put(second, "")
-	fill := func() { s.Shell(`cat /dev/zero > small/fill 2>/dev/null || true`) }
+	const fill = `cat /dev/zero > /home/site/small/fill 2>/dev/null || true`
 	stop := s.traffic(resets)
 
-	fill()
+	s.Shell(fill)
 	app := binary(t, third, "")
 	s.want(1, "disk full", app, putCommand(third, app))
 	s.want(1, "no space left", nil, "backup "+second)
-	s.want(1, "disk full", nil, "activate "+second)
+	s.want(1, "disk is full", nil, "activate "+second)
 	s.wantLive(first, "")
 	if got := s.Shell(`cd "$1" && find releases backups -name '.put-*' -o -name '*.dump' -o -name "$2"`, s.base, third); got != "" {
 		t.Errorf("left behind: %s", got)
@@ -837,38 +1098,34 @@ func TestFullDisk(t *testing.T) {
 	s.wantLive(second, first)
 
 	// It becomes full while the versions change.
-	s.cutDisk(fill, "activate "+third)
+	s.Write(s.base+"/at-helper", "rm at-helper; "+fill+"\n", "600")
+	s.failing(1, "activate "+third)
+	s.wantLive(second, first)
 	s.Shell(`rm small/fill`)
+	s.Write(s.base+"/at-previous", "rm at-previous; "+fill+"\n", "600")
 	s.want(0, "live", nil, "activate "+third)
 	stop()
-}
-
-func (s *site) cutDisk(fill func(), command string) {
-	s.t.Helper()
-	done := make(chan struct{})
-	go func() { time.Sleep(5500 * time.Millisecond); fill(); close(done) }()
-	_, stderr, code := s.ask(s.deploy, nil, command)
-	<-done
-	if code == 3 || code == 2 {
-		s.t.Errorf("%s while the disk becomes full: exit code %d\n%s", command, code, stderr)
-	}
+	s.wantLive(third, second)
 }
 
 func TestOldReleasesGo(t *testing.T) {
-	s := newSite(t, "/home/site/app")
+	s := newSite(t, "/home/site/app", quick)
 	// The clocks of the computers differ: the first one is far in the future.
 	future := "20991231-235959-abcdef0"
-	s.goLive(future)
-	s.goLive(version(1))
-	for n := 2; n <= 8; n++ {
+	s.runs(version(1), future)
+	for n := 2; n <= 7; n++ {
 		s.put(version(n), "")
 	}
-	want := []string{version(8), version(7), version(6), version(5), version(4), version(1), future}
-	if got := s.status().Releases; !slices.Equal(got, want) {
+	// The clock of the server was a day ahead until now.
+	s.Shell(`cd "$1/releases" && for v in *; do touch -d "$(date -d "@$(($(stat -c %Y "$v") + 86400))")" "$v"; done`, s.base)
+	s.put(version(8), "")
+	s.want(0, "", nil, "check "+version(8))
+	got := s.status().Releases
+	slices.Sort(got)
+	want := []string{version(1), version(4), version(5), version(6), version(7), version(8), future}
+	if !slices.Equal(got, want) {
 		t.Errorf("releases = %q\nwant %q: the last five, the live and the previous one", got, want)
 	}
 	s.want(0, "live: "+future, nil, "rollback")
-	if !regexp.MustCompile(`^2099`).MatchString(s.visit("/").Version) {
-		t.Error("the rollback went elsewhere")
-	}
+	s.wantLive(future, "")
 }

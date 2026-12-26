@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -129,15 +130,20 @@ func backup(folder string) {
 func serve(jobs bool) {
 	port, secret := settings()
 	switch {
-	case broken == "crash":
+	case broken == "crash", broken == "crash-jobs-at-once" && jobs:
 		fail("\x1b[31mcannot start")
 	case broken == "crash-later", broken == "crash-jobs" && jobs:
 		time.AfterFunc(3*time.Second, func() { fail("crashed later") })
 	}
+	var asked atomic.Int64
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		answer := version
 		switch broken {
+		case "stutter": // one slow answer
+			if asked.Add(1) == 2 {
+				time.Sleep(3 * time.Second)
+			}
 		case "unhealthy":
 			http.Error(w, "not healthy", http.StatusServiceUnavailable)
 			return
@@ -153,12 +159,15 @@ func serve(jobs bool) {
 			return
 		}
 		if r.URL.Path == "/slow" {
-			time.Sleep(3 * time.Second)
+			time.Sleep(time.Second)
 		}
 		json.NewEncoder(w).Encode(map[string]any{"version": version, "path": r.URL.Path, "query": r.URL.RawQuery,
 			"forwardedFor": r.Header.Values("X-Forwarded-For"), "secrets": len(given)})
 	})
 
+	if strings.HasPrefix(broken, "slow-start") {
+		time.Sleep(4 * time.Second)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) (err error) {
@@ -171,7 +180,9 @@ func serve(jobs bool) {
 	if err != nil {
 		fail(err.Error())
 	}
-	fmt.Printf(`{"msg":"listening","version":%q,"jobs":%t}`+"\n", version, jobs)
+	if broken != "slow-start-silent" {
+		fmt.Printf(`{"msg":"listening","version":%q,"jobs":%t}`+"\n", version, jobs)
+	}
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(listener)
 	<-ctx.Done()

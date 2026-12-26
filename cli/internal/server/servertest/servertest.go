@@ -105,6 +105,12 @@ func (s *Server) Shell(script string, args ...string) string {
 	return command(s.t, nil, "docker", append([]string{"exec", "-u", User, "-w", Home, s.Name, "bash", "-c", script, "bash"}, args...)...)
 }
 
+// Root runs a script as root, which nobody can on a real account.
+func (s *Server) Root(script string) string {
+	s.t.Helper()
+	return command(s.t, nil, "docker", "exec", s.Name, "bash", "-c", script)
+}
+
 // Write puts a file into the account.
 func (s *Server) Write(file, content, mode string) {
 	s.t.Helper()
