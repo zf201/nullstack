@@ -128,6 +128,8 @@ const pay = useMutation({
 
 `setQueryData` changes the page, and `saveRow` the row in every list. If the action changes something else that is on the screen, such as a total, load it again with `queryClient.invalidateQueries`.
 
+For a button that changes one field of a record, [Change one field](api-and-types.md#change-one-field) shows all layers, from the SQL to the button.
+
 ## Show two features on one page
 
 One feature never imports another; the linter refuses it. The page knows both. Say the page of a customer should show what is still to be paid: let `CustomerDetails` take `children` and show them below its `Details`, and put a part of invoices there in `web/src/pages/CustomerPage.tsx`:
