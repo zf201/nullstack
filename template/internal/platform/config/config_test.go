@@ -10,14 +10,25 @@ import (
 	"example.com/app/internal/settings"
 )
 
+// usual are choices that no rule objects to. The tests of the constants do not use
+// settings.go, so that a project can change it.
+func usual() choices {
+	return choices{usesSMTP: true, cacheStore: "postgres", mailFrom: "app@shop.test"}
+}
+
+// chosen is usual with a change.
+func chosen(change func(*choices)) choices {
+	c := usual()
+	change(&c)
+	return c
+}
+
 func valid(overrides map[string]string) func(string) string {
 	env := map[string]string{
-		"BACKUP":       "off",
 		"ENV":          "development",
 		"DATABASE_URL": "postgres://app:app@127.0.0.1:5432/app",
 		"BASE_URL":     "http://127.0.0.1:8080",
 		"APP_KEY":      "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
-		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "smtp://mail.example.com:587",
 		"MAIL_API_KEY": "key",
 	}
@@ -35,7 +46,7 @@ func wantError(t *testing.T, err error, part string) {
 }
 
 func TestLoadDefaults(t *testing.T) {
-	c, err := Load(valid(nil))
+	c, err := load(valid(nil), usual())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,10 +56,10 @@ func TestLoadDefaults(t *testing.T) {
 		BaseURL:     "http://127.0.0.1:8080",
 		SMTPURL:     "smtp://mail.example.com:587",
 		MailKey:     "key",
-		MailFrom:    "app@example.com",
+		MailFrom:    "app@shop.test",
 		AppKey:      []byte("0123456789abcdef0123456789abcdef"),
 		Port:        8080,
-		CacheURL:    "postgres",
+		CacheStore:  "postgres",
 	}
 	if !reflect.DeepEqual(c, want) {
 		t.Errorf("Load = %+v, want %+v", c, want)
@@ -56,31 +67,55 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadReportsEveryProblem(t *testing.T) {
-	_, err := Load(func(string) string { return "" })
-	for _, name := range []string{"ENV must be development, test or production", "DATABASE_URL", "BASE_URL", "APP_KEY", "MAIL_FROM"} {
+	_, err := load(func(string) string { return "" }, usual())
+	for _, name := range []string{"ENV must be development, test or production", "DATABASE_URL", "BASE_URL", "APP_KEY"} {
 		wantError(t, err, name)
 	}
 }
 
 func TestInvalidSettings(t *testing.T) {
-	_, err := Load(valid(map[string]string{
-		"BASE_URL": "", "APP_KEY": "x", "MAIL_FROM": "x", "PORT": "x", "ALLOWED_ORIGINS": "*", "CACHE_URL": "x",
+	_, err := load(valid(map[string]string{"BASE_URL": "", "APP_KEY": "x", "PORT": "x"}), chosen(func(c *choices) {
+		c.mailFrom, c.allowedOrigins, c.cacheStore = "x", []string{"*"}, "x"
 	}))
-	want := []string{"BASE_URL", "APP_KEY", "MAIL_FROM", "PORT", "ALLOWED_ORIGINS", "CACHE_URL"}
-	if got := InvalidSettings(err); !slices.Equal(got, want) {
+	if got, want := InvalidSettings(err), []string{"BASE_URL", "APP_KEY", "PORT"}; !slices.Equal(got, want) {
 		t.Errorf("InvalidSettings = %q, want %q", got, want)
+	}
+	if got, want := InvalidConstants(err), []string{"MailFrom", "AllowedOrigins", "CacheStore"}; !slices.Equal(got, want) {
+		t.Errorf("InvalidConstants = %q, want %q", got, want)
+	}
+	for _, name := range InvalidConstants(err) {
+		wantError(t, err, name+" in internal/settings/settings.go")
+	}
+}
+
+// Load takes the choices of settings.go, and each reaches its place.
+func TestLoadPassesTheChoicesOn(t *testing.T) {
+	want := choices{
+		usesSMTP: settings.UsesSMTP, usesBackups: settings.UsesBackups, cacheStore: settings.CacheStore, mailFrom: settings.MailFrom,
+		alertEmail: settings.AlertEmail, backupPublicKey: settings.BackupPublicKey, allowedOrigins: settings.AllowedOrigins,
+	}
+	if got := fromSettings(); !reflect.DeepEqual(got, want) {
+		t.Errorf("choices = %+v, want %+v", got, want)
+	}
+	env := valid(map[string]string{"REDIS_URL": "redis://127.0.0.1:1"})
+	c, err := Load(env)
+	if err != nil {
+		t.Fatalf("settings.go does not work in development: %v", err)
+	}
+	if same, err := load(env, want); err != nil || !reflect.DeepEqual(c, same) {
+		t.Errorf("Load = %+v, want %+v, %v", c, same, err)
 	}
 }
 
 func TestLoadProductionNeedsHTTPS(t *testing.T) {
-	_, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": "http://x.test"}))
+	_, err := load(valid(map[string]string{"ENV": "production", "BASE_URL": "http://x.test"}), usual())
 	wantError(t, err, "BASE_URL must start with https://")
 }
 
 func TestLoadNeedsALongAppKey(t *testing.T) {
 	for _, key := range []string{"s3cret", "c2VjcmV0", "0123456789abcdef0123456789abcde", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZQ==",
 		strings.Repeat("A", 44), base64.StdEncoding.EncodeToString([]byte(strings.Repeat("changeme", 5)))} {
-		_, err := Load(valid(map[string]string{"APP_KEY": key}))
+		_, err := load(valid(map[string]string{"APP_KEY": key}), usual())
 		wantError(t, err, "openssl rand -base64 32")
 		if err != nil && strings.Contains(err.Error(), key) {
 			t.Errorf("error shows the value: %v", err)
@@ -92,13 +127,13 @@ func TestBaseURLIsAnOrigin(t *testing.T) {
 	for address, want := range map[string]string{
 		"https://App.example.com/": "https://app.example.com", "https://app.example.com:443": "https://app.example.com", "https://app.example.com:8443": "https://app.example.com:8443",
 	} {
-		c, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": address}))
+		c, err := load(valid(map[string]string{"ENV": "production", "BASE_URL": address}), usual())
 		if err != nil || c.BaseURL != want {
 			t.Errorf("%s: BaseURL = %q, %v; want %q", address, c.BaseURL, err, want)
 		}
 	}
 	for _, address := range []string{"https://app.example.com/shop", "https://app.example.com?a=b", "https://ana@app.example.com", "https://", "app.example.com", "ftp://app.example.com"} {
-		_, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": address}))
+		_, err := load(valid(map[string]string{"ENV": "production", "BASE_URL": address}), usual())
 		wantError(t, err, "BASE_URL must be")
 	}
 }
@@ -107,12 +142,12 @@ func TestBaseURLIsAnOrigin(t *testing.T) {
 func TestOnlyProductionIsForOthers(t *testing.T) {
 	for _, env := range []string{"development", "test"} {
 		for _, address := range []string{"http://localhost:5173", "http://127.0.0.1", "http://[::1]:5173", "http://shop.localhost"} {
-			if _, err := Load(valid(map[string]string{"ENV": env, "BASE_URL": address})); err != nil {
+			if _, err := load(valid(map[string]string{"ENV": env, "BASE_URL": address}), usual()); err != nil {
 				t.Errorf("%s at %s: %v", env, address, err)
 			}
 		}
 		for _, address := range []string{"https://app.example.com", "http://192.0.2.1", "http://localhost.example.com"} {
-			_, err := Load(valid(map[string]string{"ENV": env, "BASE_URL": address}))
+			_, err := load(valid(map[string]string{"ENV": env, "BASE_URL": address}), usual())
 			wantError(t, err, "a server needs ENV=production")
 		}
 	}
@@ -127,84 +162,111 @@ func TestHTTPS(t *testing.T) {
 }
 
 func TestLoadNeedsMailOnlyInProduction(t *testing.T) {
-	name := "SMTP_URL"
-	if !settings.UsesSMTP {
-		name = "MAIL_API_KEY"
-	}
-	_, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": "https://app.example.com", name: ""}))
-	wantError(t, err, name)
-
-	if _, err := Load(valid(map[string]string{"ENV": "test", name: ""})); err != nil {
-		t.Errorf("test env without %s: %v", name, err)
+	for _, usesSMTP := range []bool{true, false} {
+		name, other := "SMTP_URL", "MAIL_API_KEY"
+		if !usesSMTP {
+			name, other = other, name
+		}
+		c := chosen(func(c *choices) { c.usesSMTP = usesSMTP })
+		production := map[string]string{"ENV": "production", "BASE_URL": "https://app.example.com", other: ""}
+		if _, err := load(valid(production), c); err != nil {
+			t.Errorf("usesSMTP %t without %s: %v", usesSMTP, other, err)
+		}
+		production[name] = ""
+		_, err := load(valid(production), c)
+		wantError(t, err, name+" is required")
+		if _, err := load(valid(map[string]string{"ENV": "test", name: ""}), c); err != nil {
+			t.Errorf("test env without %s: %v", name, err)
+		}
 	}
 }
 
 func TestLoadChecksMailFrom(t *testing.T) {
-	for _, from := range []string{"app", "s3cret@", "app@example.com, other@example.com"} {
-		_, err := Load(valid(map[string]string{"MAIL_FROM": from}))
-		wantError(t, err, "MAIL_FROM must be an email address")
-		if err != nil && strings.Contains(err.Error(), from) {
+	from := func(address string) choices { return chosen(func(c *choices) { c.mailFrom = address }) }
+	production := valid(map[string]string{"ENV": "production", "BASE_URL": "https://app.example.com"})
+	for _, address := range []string{"", "app", "s3cret@", "app@shop.test, other@shop.test"} {
+		_, err := load(valid(nil), from(address))
+		wantError(t, err, "MailFrom in internal/settings/settings.go must be an email address")
+		if err != nil && address != "" && strings.Contains(err.Error(), address) {
 			t.Errorf("error shows the value: %v", err)
 		}
 	}
-	if _, err := Load(valid(map[string]string{"MAIL_FROM": "App <app@example.com>"})); err != nil {
-		t.Errorf("an address with a name: %v", err)
+	for _, address := range []string{"app@example.com", "Shop <app@Example.org>", "app@mail.example.net"} {
+		_, err := load(production, from(address))
+		wantError(t, err, "MailFrom in internal/settings/settings.go is still an example")
+		if _, err := load(valid(nil), from(address)); err != nil {
+			t.Errorf("%s in development: %v", address, err)
+		}
+	}
+	for _, address := range []string{"Shop <app@shop.test>", "app@myexample.com", "app@example.com.shop.test", "example.com@shop.test"} {
+		if _, err := load(production, from(address)); err != nil {
+			t.Errorf("%s: %v", address, err)
+		}
 	}
 }
 
 func TestLoadRejectsBadEnvAndPort(t *testing.T) {
 	for _, env := range []string{"", "prod", "Development"} {
-		_, err := Load(valid(map[string]string{"ENV": env, "PORT": "70000"}))
+		_, err := load(valid(map[string]string{"ENV": env, "PORT": "70000"}), usual())
 		wantError(t, err, "ENV must be development, test or production")
 		wantError(t, err, "PORT")
 	}
 }
 
+func origins(all ...string) choices {
+	return chosen(func(c *choices) { c.allowedOrigins = all })
+}
+
 func TestLoadAllowedOrigins(t *testing.T) {
-	for value, want := range map[string][]string{
-		"":                        nil,
-		"  ":                      nil,
-		"https://app.example.com": {"https://app.example.com"},
-		" https://App.Example.com , HTTPS://b.example.com:8443": {"https://app.example.com", "https://b.example.com:8443"},
-		"http://localhost:5173,http://[::1]:5173":               {"http://localhost:5173", "http://[::1]:5173"},
+	for _, c := range []struct{ all, development, production []string }{
+		{nil, nil, nil},
+		{[]string{" https://App.Example.com ", "HTTPS://b.example.com:8443"}, []string{"https://app.example.com", "https://b.example.com:8443"}, []string{"https://app.example.com", "https://b.example.com:8443"}},
 		// Browsers leave the usual port out.
-		"https://a.example.com:443,http://b.example.com:80,http://c.example.com:443": {"https://a.example.com", "http://b.example.com", "http://c.example.com:443"},
+		{[]string{"https://a.example.com:443", "http://localhost:80"}, []string{"https://a.example.com", "http://localhost"}, []string{"https://a.example.com"}},
+		// Those of a developer are of no use on a server.
+		{[]string{"http://localhost:5173", "https://a.example.com", "http://[::1]:5173", "http://127.0.0.1:443"},
+			[]string{"http://localhost:5173", "https://a.example.com", "http://[::1]:5173", "http://127.0.0.1:443"}, []string{"https://a.example.com"}},
 	} {
-		c, err := Load(valid(map[string]string{"ALLOWED_ORIGINS": value}))
-		if err != nil || !slices.Equal(c.AllowedOrigins, want) {
-			t.Errorf("%q = %q, %v; want %q", value, c.AllowedOrigins, err, want)
+		for env, want := range map[string][]string{"development": c.development, "test": c.development, "production": c.production} {
+			address := "http://127.0.0.1:8080"
+			if env == "production" {
+				address = "https://app.example.com"
+			}
+			got, err := load(valid(map[string]string{"ENV": env, "BASE_URL": address}), origins(c.all...))
+			if err != nil || !slices.Equal(got.AllowedOrigins, want) {
+				t.Errorf("%q in %s = %q, %v; want %q", c.all, env, got.AllowedOrigins, err, want)
+			}
 		}
 	}
 }
 
 func TestLoadRejectsInexactOrigins(t *testing.T) {
 	for _, origin := range []string{
-		"*", "null", "https://*", "https://*.example.com", "app.example.com", "//app.example.com", "ftp://app.example.com",
+		"", "*", "null", "https://*", "https://*.example.com", "app.example.com", "//app.example.com", "ftp://app.example.com",
 		"https://", "https://app.example.com/", "https://app.example.com/path", "https://app.example.com?q", "https://app.example.com#",
 		"https://user@app.example.com", "https://app.example.com:", "https://app.example.com:0", "https://app.example.com:0443",
-		"https://app.example.com:65536", "https://app.example.com https://b.example.com", "https://žan.example.com",
+		"https://app.example.com:65536", "https://app.example.com https://b.example.com", "https://app.example.com,https://b.example.com", "https://žan.example.com",
 	} {
-		_, err := Load(valid(map[string]string{"ALLOWED_ORIGINS": "https://good.example.com," + origin, "PORT": "x"}))
-		wantError(t, err, "ALLOWED_ORIGINS: entry 2 must be")
+		_, err := load(valid(map[string]string{"PORT": "x"}), origins("https://good.example.com", origin))
+		wantError(t, err, "AllowedOrigins in internal/settings/settings.go: entry 2 must be one exact origin")
 		wantError(t, err, "PORT") // listed with the others
 		if err != nil && strings.Contains(err.Error(), "good.example.com") {
 			t.Errorf("error shows the value: %v", err)
 		}
 	}
-	_, err := Load(valid(map[string]string{"ALLOWED_ORIGINS": "https://good.example.com,"}))
-	wantError(t, err, "ALLOWED_ORIGINS: entry 2 must be")
 }
 
-func TestLoadAllowsHTTPOriginsOnlyOutsideProduction(t *testing.T) {
-	_, err := Load(valid(map[string]string{"ENV": "production", "BASE_URL": "https://app.example.com", "ALLOWED_ORIGINS": "https://a.example.com,http://b.example.com"}))
-	wantError(t, err, "ALLOWED_ORIGINS: entry 2 must start with https:// in production")
-	if _, err := Load(valid(map[string]string{"ENV": "test", "ALLOWED_ORIGINS": "http://b.example.com"})); err != nil {
-		t.Errorf("http outside production: %v", err)
+func TestLoadAllowsHTTPOriginsOnlyOnThisComputer(t *testing.T) {
+	for env, address := range map[string]string{"development": "http://127.0.0.1:8080", "production": "https://app.example.com"} {
+		for _, origin := range []string{"http://b.example.com", "http://192.0.2.1:5173", "http://localhost.example.com"} {
+			_, err := load(valid(map[string]string{"ENV": env, "BASE_URL": address}), origins("https://a.example.com", origin))
+			wantError(t, err, "AllowedOrigins in internal/settings/settings.go: entry 2 must start with https://")
+		}
 	}
 }
 
 func TestLoadNeverPrintsValues(t *testing.T) {
-	_, err := Load(valid(map[string]string{"DATABASE_URL": "postgres://u:secret@h/d", "PORT": "abc"}))
+	_, err := load(valid(map[string]string{"DATABASE_URL": "postgres://u:secret@h/d", "PORT": "abc"}), usual())
 	wantError(t, err, "PORT")
 	if err != nil && (strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "abc")) {
 		t.Errorf("error shows a setting value: %v", err)
@@ -212,22 +274,48 @@ func TestLoadNeverPrintsValues(t *testing.T) {
 }
 
 func TestLoadLogFile(t *testing.T) {
-	c, err := Load(valid(map[string]string{"LOG_FILE": " /var/log/app.log "}))
+	c, err := load(valid(map[string]string{"LOG_FILE": " /var/log/app.log "}), usual())
 	if err != nil || c.LogFile != "/var/log/app.log" {
 		t.Errorf("LogFile = %q, %v; want the path", c.LogFile, err)
 	}
 }
 
-func TestLoadCacheURL(t *testing.T) {
-	for value, want := range map[string]string{"": "postgres", "postgres": "postgres", "memory": "memory", "redis://:s3cret@127.0.0.1:6379/1": "redis://:s3cret@127.0.0.1:6379/1"} {
-		c, err := Load(valid(map[string]string{"CACHE_URL": value}))
-		if err != nil || c.CacheURL != want {
-			t.Errorf("%q = %q, %v; want %q", value, c.CacheURL, err, want)
+func store(name string) choices { return chosen(func(c *choices) { c.cacheStore = name }) }
+
+func TestLoadCacheStore(t *testing.T) {
+	const address = "redis://:s3cret@127.0.0.1:6379/1"
+	for name, want := range map[string]string{"postgres": "", "memory": "", "redis": address} {
+		c, err := load(valid(map[string]string{"REDIS_URL": address}), store(name))
+		if err != nil || c.CacheStore != name || c.RedisURL != want {
+			t.Errorf("%s = %q, %q, %v; want the address %q", name, c.CacheStore, c.RedisURL, err, want)
+		}
+		if name == "redis" {
+			continue
+		}
+		for _, unused := range []string{"", "s3cret"} {
+			if _, err := load(valid(map[string]string{"REDIS_URL": unused}), store(name)); err != nil {
+				t.Errorf("%s with REDIS_URL=%q: %v; want it ignored", name, unused, err)
+			}
 		}
 	}
-	for _, value := range []string{"mysql://x", "redis://user:s3cret/x@host"} {
-		_, err := Load(valid(map[string]string{"CACHE_URL": value, "PORT": "x"}))
-		wantError(t, err, "CACHE_URL must be memory, postgres, or a redis:// or rediss:// address")
+	for _, name := range []string{"", "Memory", "s3cret", address} {
+		_, err := load(valid(map[string]string{"PORT": "x"}), store(name))
+		wantError(t, err, "CacheStore in internal/settings/settings.go must be postgres, memory or redis")
+		wantError(t, err, "PORT") // listed with the others
+		if err != nil && strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("error shows the value: %v", err)
+		}
+	}
+}
+
+func TestRedisNeedsItsAddressEverywhere(t *testing.T) {
+	for env, address := range map[string]string{"development": "http://127.0.0.1:8080", "test": "http://127.0.0.1:8080", "production": "https://app.example.com"} {
+		_, err := load(valid(map[string]string{"ENV": env, "BASE_URL": address}), store("redis"))
+		wantError(t, err, "REDIS_URL is required")
+	}
+	for _, value := range []string{"memory", "mysql://x", "redis://user:s3cret/x@host"} {
+		_, err := load(valid(map[string]string{"REDIS_URL": value, "PORT": "x"}), store("redis"))
+		wantError(t, err, "REDIS_URL must be a redis:// or rediss:// address")
 		wantError(t, err, "PORT") // listed with the others
 		if err != nil && (strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "mysql")) {
 			t.Errorf("error shows the value: %v", err)

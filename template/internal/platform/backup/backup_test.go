@@ -36,6 +36,7 @@ func newKey(t *testing.T) *age.HybridIdentity {
 // newMaker returns a Maker for a database, with the storage and the key to look at.
 func newMaker(t *testing.T, url, pgDump string) (*backup.Maker, *testkit.Storage, *age.HybridIdentity) {
 	t.Helper()
+	testkit.NeedsBackups(t)
 	storage, key := testkit.NewStorage(t), newKey(t)
 	config := backup.Config{Storage: storage.Config, Host: "app.example.com", PublicKey: key.Recipient().String(), PGDump: pgDump, AlertEmail: "ana@example.com"}
 	return backup.New(config, url, "v1.2.3+dirty"), storage, key
@@ -363,6 +364,7 @@ func TestCheckPublicKey(t *testing.T) {
 
 // pg_dump takes no notice of a name that is wrong.
 func TestTablesWithoutRowsExist(t *testing.T) {
+	testkit.NeedsBackups(t)
 	t.Parallel()
 	pool := testkit.Database(t)
 	for _, table := range settings.BackupWithoutRows {
@@ -388,6 +390,7 @@ func TestTablesWithoutRowsExist(t *testing.T) {
 
 // A column such as token_hash or code_hash lets somebody in, or did.
 func TestTablesWithSecretsHaveNoRows(t *testing.T) {
+	testkit.NeedsBackups(t)
 	t.Parallel()
 	rows, _ := testkit.Database(t).Query(t.Context(), `SELECT DISTINCT table_name::text FROM information_schema.columns
 		WHERE table_schema = 'public' AND column_name LIKE '%\_hash' AND table_name <> ALL($1)`, settings.BackupWithoutRows)

@@ -54,6 +54,9 @@ func needsDotEnv() bool {
 	return !set && !isFile(".env")
 }
 
+// loadConfig is a variable so that a test can have what settings.go does not allow yet.
+var loadConfig = config.Load
+
 // localDatabase returns the app's settings and its database, which must be on
 // this computer.
 func localDatabase(out io.Writer) (config.Config, db.Local, error) {
@@ -64,7 +67,7 @@ func localDatabase(out io.Writer) (config.Config, db.Local, error) {
 	if err := refuseOtherDatabase(); err != nil {
 		return config.Config{}, db.Local{}, err
 	}
-	cfg, err := config.Load(getenv)
+	cfg, err := loadConfig(getenv)
 	if err != nil {
 		return cfg, db.Local{}, err
 	}

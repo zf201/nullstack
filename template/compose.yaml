@@ -20,8 +20,9 @@ services:
       interval: 1s
       retries: 30
 
-  # Only for CACHE_URL=redis://127.0.0.1:55379 and the Redis tests, with
-  # TEST_REDIS_URL set to it: docker compose --profile redis up -d redis
+  # Only for CacheStore = "redis" in internal/settings/settings.go, with
+  # REDIS_URL=redis://127.0.0.1:55379, and for the Redis tests, with TEST_REDIS_URL
+  # set to the same: docker compose --profile redis up -d redis
   redis:
     image: redis:8-alpine
     profiles: [redis]

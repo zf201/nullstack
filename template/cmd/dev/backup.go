@@ -123,6 +123,7 @@ func backupKeygen(_ context.Context, t *tool, args []string) error {
 		content = append(content, "\n"+privateKeySetting+"=\n"...)
 		found = [][]byte{nil, nil}
 	}
+	content = regexp.MustCompile(`(?m)^# BackupPublicKey = .*\n`).ReplaceAll(content, nil) // of the replaced key
 	older := strings.TrimSpace(string(found[1]))
 	if older != "" && !slices.Contains(args, "--replace") {
 		return fmt.Errorf("there is a key already, in %s. To make a new one and keep the old one for the backups there are, add --replace", path)
@@ -131,7 +132,9 @@ func backupKeygen(_ context.Context, t *tool, args []string) error {
 	if err != nil {
 		return err
 	}
-	content = line.ReplaceAllLiteral(content, []byte(strings.TrimSpace(privateKeySetting+"="+key.String()+" "+older)))
+	// In the file too, because what the terminal shows is soon gone.
+	public := fmt.Sprintf("# BackupPublicKey = %q", key.Recipient())
+	content = line.ReplaceAllLiteral(content, []byte(strings.TrimSpace(public+"\n"+privateKeySetting+"="+key.String()+" "+older)))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -140,12 +143,14 @@ func backupKeygen(_ context.Context, t *tool, args []string) error {
 	}
 	fmt.Fprintf(t.out, `%s the private key is in %s, which only you can read
 
-The public key is for the settings of the app on the server:
+The public key is no secret. Put it into internal/settings/settings.go, and commit:
 
-  BACKUP_PUBLIC_KEY=%s
+	BackupPublicKey = "%s"
+
+It is in that file too, as a comment.
 
 If you lose the private key, you lose the backups: nobody can read them without
-it. Copy that file to two safe places now, such as the team's password manager
+it. Copy the file to two safe places now, such as the team's password manager
 and a disk that is not in this computer. Never put it on the server or into the
 project.
 `, fine.on(t.out), path, key.Recipient())

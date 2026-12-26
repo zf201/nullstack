@@ -11,16 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/app/internal/platform/cache"
+	"example.com/app/internal/platform/config"
 )
 
 // testCache is a memory cache, for tests of newApp.
 func testCache(t *testing.T) *cache.Cache {
 	t.Helper()
-	store, _, err := cache.New("memory", nil)
+	store, _, err := cache.New("memory", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return cache.NewCache(store, "test", slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+// useCache makes the app keep its cache there, whatever settings.go says.
+func useCache(t *testing.T, store, redisURL string) {
+	t.Helper()
+	changeConfig(t, func(cfg *config.Config) { cfg.CacheStore, cfg.RedisURL = store, redisURL })
 }
 
 func TestCachePrefix(t *testing.T) {
@@ -56,18 +63,18 @@ func TestCachePrefix(t *testing.T) {
 // Only the postgres cache has something to clean, and only if jobs run.
 func TestRunServeCleansThePostgresCache(t *testing.T) {
 	for name, c := range map[string]struct {
-		cacheURL string
-		args     []string
-		cleans   bool
+		store  string
+		args   []string
+		cleans bool
 	}{
-		"postgres":     {cacheURL: "", cleans: true},
-		"memory":       {cacheURL: "memory"},
-		"without jobs": {cacheURL: "postgres", args: []string{"--no-jobs"}},
+		"postgres":     {store: "postgres", cleans: true},
+		"memory":       {store: "memory"},
+		"without jobs": {store: "postgres", args: []string{"--no-jobs"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			url := migratedDatabase(t)
 			setEnv(t, "DATABASE_URL", url)
-			t.Setenv("CACHE_URL", c.cacheURL)
+			useCache(t, c.store, "")
 			conn, err := pgx.Connect(t.Context(), url)
 			if err != nil {
 				t.Fatal(err)
@@ -100,7 +107,7 @@ func TestRunServeCleansThePostgresCache(t *testing.T) {
 // The cache is optional: without its Redis the app runs, and says so.
 func TestRunServeWithoutRedis(t *testing.T) {
 	setEnv(t, "DATABASE_URL", migratedDatabase(t))
-	t.Setenv("CACHE_URL", "redis://:s3cret@127.0.0.1:1")
+	useCache(t, "redis", "redis://:s3cret@127.0.0.1:1")
 	app := startServe(t)
 	waitFor(t, "the warning", func() bool { return strings.Contains(app.stdout.String(), "cache does not work") })
 	app.stop()

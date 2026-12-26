@@ -322,7 +322,7 @@ null job run customers.created
 
 ### `null backup keygen`
 
-Makes the key pair for the [backups](backups.md). It saves the private key in a file outside the project that only you can read, and prints the public one for the server. The first time, it also puts empty lines for the access to the bucket into that file.
+Makes the key pair for the [backups](backups.md). It saves the private key in a file outside the project that only you can read, and prints the public one, for `BackupPublicKey` in `internal/settings/settings.go`. That one is in the file too, as a comment. The first time, it also puts empty lines for the access to the bucket into that file.
 
 **If you lose the private key, you lose the backups.** Copy the file to two safe places.
 
@@ -397,12 +397,12 @@ Applies the migrations that the database does not have yet.
 
 ### `app backup`
 
-Makes a [backup](backups.md) now, into the folder `other/`, and prints its name. It uses the settings of the app.
+Makes a [backup](backups.md) now, into the folder `other/`, and prints its name. It uses the settings of the app, and refuses if `UsesBackups` is `false`.
 
 | Flag | Meaning |
 |---|---|
 | `--status` | only show the last good backup of this app at this address, and its age; it fails if there is none, or if it is older than 48 hours |
-| `--test-alarm` | only send a test mail to [`ALERT_EMAIL`](settings.md#alert_email), as a failed backup would |
+| `--test-alarm` | only send a test mail to [`AlertEmail`](settings.md#what-production-needs), as a failed backup would |
 
 ### `app job`
 

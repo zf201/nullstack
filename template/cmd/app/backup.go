@@ -11,6 +11,7 @@ import (
 	"example.com/app/internal/platform/backup"
 	"example.com/app/internal/platform/config"
 	"example.com/app/internal/platform/db"
+	"example.com/app/internal/settings"
 )
 
 // backupNow makes a backup by hand, and names it on stdout.
@@ -59,7 +60,7 @@ func backupTestAlarm(ctx context.Context, stdout io.Writer) error {
 	if err := backup.TestAlarm(ctx, *cfg.Backup, sender); err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, "sent a test to ALERT_EMAIL; look whether it has arrived")
+	fmt.Fprintln(stdout, "sent a test to AlertEmail of internal/settings/settings.go; look whether it has arrived")
 	return nil
 }
 
@@ -68,6 +69,9 @@ func backupConfig() (config.Config, error) {
 	cfg, err := loadConfig()
 	if err == nil && cfg.Backup == nil {
 		err = errors.New("backups are off: .env.example says which settings they need")
+		if !settings.UsesBackups {
+			err = errors.New("backups are off: UsesBackups in internal/settings/settings.go is false")
+		}
 	}
 	return cfg, err
 }

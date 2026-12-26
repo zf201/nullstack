@@ -180,6 +180,8 @@ func lookAtSettings(s settingsFacts, invalid error) finding {
 		others = "\nThe environment wins over .env for " + strings.Join(set, ", ") + "."
 	}
 	switch {
+	case onlyConstants(invalid):
+		return finding{problem, "settings.go", invalid.Error(), repairSettings(s, invalid)}
 	case invalid != nil:
 		return finding{problem, what, invalid.Error() + others, repairSettings(s, invalid)}
 	case s.file != what:
@@ -190,7 +192,12 @@ func lookAtSettings(s settingsFacts, invalid error) finding {
 	return finding{mark: fine, what: what, text: "valid" + others}
 }
 
-// repairSettings blames the environment for what it sets, and the file for the
+// onlyConstants reports whether the environment is fine, and settings.go is not.
+func onlyConstants(invalid error) bool {
+	return len(config.InvalidConstants(invalid)) > 0 && len(config.InvalidSettings(invalid)) == 0
+}
+
+// repairSettings blames the environment for what it sets, and the files for the
 // rest.
 func repairSettings(s settingsFacts, invalid error) string {
 	var fixes []string
@@ -205,8 +212,8 @@ func repairSettings(s settingsFacts, invalid error) string {
 	} else if isFile(s.file) {
 		inFile = "correct " + s.file
 	}
-	names := config.InvalidSettings(invalid)
-	if len(names) == 0 {
+	names, constants := config.InvalidSettings(invalid), config.InvalidConstants(invalid)
+	if len(names)+len(constants) == 0 {
 		add(inFile) // it cannot be read
 	}
 	for _, name := range names {
@@ -215,6 +222,9 @@ func repairSettings(s settingsFacts, invalid error) string {
 		} else {
 			add(inFile)
 		}
+	}
+	if len(constants) > 0 {
+		add("correct internal/settings/settings.go")
 	}
 	return strings.Join(fixes, ", and ")
 }

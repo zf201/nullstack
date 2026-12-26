@@ -213,7 +213,7 @@ func TestRunServeStopsCleanly(t *testing.T) {
 	url := migratedDatabase(t)
 	setEnv(t, "DATABASE_URL", url)
 	// A cache in the database may warn on a slow machine, and has tests of its own.
-	t.Setenv("CACHE_URL", "memory")
+	useCache(t, "memory", "")
 	app := startServe(t)
 	if n := connections(t, url); n == 0 {
 		t.Error("serve did not open the database")
@@ -240,7 +240,7 @@ func TestRunServeWarnsOnceAboutPendingMigrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	setEnv(t, "DATABASE_URL", url)
-	t.Setenv("CACHE_URL", "memory")
+	useCache(t, "memory", "")
 
 	app := startServe(t)
 	res, err := http.Get("http://" + app.addr + "/health")
@@ -454,7 +454,7 @@ func TestRunOpenAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(t.TempDir()) // without a .env
-	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "MAIL_FROM"} {
+	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL"} {
 		t.Setenv(name, "")
 	}
 	logFile := filepath.Join(t.TempDir(), "app.log")
@@ -545,7 +545,7 @@ func TestRunServeLogsToTheFile(t *testing.T) {
 
 func TestRunRoutes(t *testing.T) {
 	t.Chdir(t.TempDir()) // without a .env
-	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL", "MAIL_FROM"} {
+	for _, name := range []string{"ENV", "DATABASE_URL", "BASE_URL"} {
 		t.Setenv(name, "")
 	}
 	var stdout, stderr bytes.Buffer
@@ -578,15 +578,34 @@ func setEnv(t *testing.T, name, value string) {
 		"DATABASE_URL": "postgres://app:app@127.0.0.1:5432/app",
 		"BASE_URL":     "http://127.0.0.1:8080",
 		"APP_KEY":      testKey,
-		"MAIL_FROM":    "app@example.com",
 		"SMTP_URL":     "",
 		"MAIL_API_KEY": "",
 		"LOG_FILE":     "",
-		"CACHE_URL":    "",
-		"BACKUP":       "off",
-		name:           value,
+		"REDIS_URL":    "redis://127.0.0.1:1", // if settings.go wants one, the app runs without it
+		// Without a bucket there are no backups.
+		"BACKUP_ENDPOINT":   "",
+		"BACKUP_REGION":     "",
+		"BACKUP_BUCKET":     "",
+		"BACKUP_ACCESS_KEY": "",
+		"BACKUP_SECRET_KEY": "",
+		name:                value,
 	} {
 		t.Setenv(k, v)
+	}
+}
+
+// changeConfig changes what the app reads, so that a test does not depend on what
+// settings.go says.
+func changeConfig(t *testing.T, change func(*config.Config)) {
+	t.Helper()
+	before := loadConfig
+	t.Cleanup(func() { loadConfig = before })
+	loadConfig = func() (config.Config, error) {
+		cfg, err := before()
+		if err == nil {
+			change(&cfg)
+		}
+		return cfg, err
 	}
 }
 

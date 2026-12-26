@@ -187,10 +187,10 @@ func open(ctx context.Context, cfg config.Config, stdout io.Writer, l *slog.Logg
 	if err != nil {
 		return nil, err
 	}
-	store, closeStore, err := cache.New(cfg.CacheURL, pool)
+	store, closeStore, err := cache.New(cfg.CacheStore, cfg.RedisURL, pool)
 	if err != nil {
 		closePool(pool, l, settings.DatabaseCloseTimeout)
-		return nil, fmt.Errorf("CACHE_URL %w", err)
+		return nil, fmt.Errorf("REDIS_URL %w", err)
 	}
 	closeAll := func() {
 		closeStore.Close()
@@ -308,8 +308,9 @@ func printLines(w io.Writer, lines []string) {
 	}
 }
 
-// loadConfig reads the settings from the environment and the .env file.
-func loadConfig() (config.Config, error) {
+// loadConfig reads the settings from the environment and the .env file. It is a variable
+// so that a test can try what settings.go has not chosen.
+var loadConfig = func() (config.Config, error) {
 	getenv, err := config.Environment(".env")
 	if err != nil {
 		return config.Config{}, err

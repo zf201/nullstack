@@ -1,6 +1,9 @@
 // Package settings holds the values a project may want to change and that are the
 // same on every server. Values that differ per server, and secrets, come from the
 // environment: see platform/config.
+//
+// Production does not start before you have set MailFrom, and for the backups AlertEmail
+// and BackupPublicKey, or UsesBackups to false.
 package settings
 
 import "time"
@@ -73,6 +76,9 @@ const (
 
 // Cache
 const (
+	// CacheStore is where cached values are kept: "postgres", "memory", which is in the
+	// app, so each copy of it has its own, or "redis", at the address in REDIS_URL.
+	CacheStore = "postgres"
 	// CacheTimeout is how long one call of the cache's store may take.
 	CacheTimeout = 500 * time.Millisecond
 	// CacheMemoryEntries and CacheMemoryBytes limit the memory cache, which counts
@@ -96,12 +102,26 @@ const (
 	// SMTP_URL. If false, through the API of a mail service with MAIL_API_KEY: write
 	// its sender in cmd/app/mail.go. The tests of SMTP are skipped then.
 	UsesSMTP = true
+	// MailFrom is the sender of the app's mail, alone or as Name <address>. News for the
+	// people who run the app goes to this address too. Production refuses an example.
+	MailFrom = "Nullapp <app@example.com>"
 	// MailTimeout is how long sending one message may take.
 	MailTimeout = 30 * time.Second
 )
 
 // Backups of the database
 const (
+	// UsesBackups says whether production backs up the database every day, into the bucket
+	// of the BACKUP_ settings. If false, there are no backups, those settings are not
+	// needed, and the tests of backups are skipped.
+	UsesBackups = true
+	// AlertEmail is who gets a mail when a backup fails, or when the last good one is too
+	// old. Better a person than the address of the app.
+	AlertEmail = ""
+	// BackupPublicKey is what the backups are encrypted with. null backup keygen makes it;
+	// it is long, and starts with age1pq1. It is no secret, but the private key that
+	// belongs to it never goes into the project or to a server.
+	BackupPublicKey = ""
 	// BackupName is what the name of each backup starts with. The host of BASE_URL
 	// follows, because the app counts only its own backups.
 	BackupName = "nullapp"
@@ -216,12 +236,18 @@ var (
 	ExtraConnectSources []string // for fetch and WebSocket
 )
 
+// AllowedOrigins are the other sites whose pages may call the API with the user's
+// cookies, as exact origins such as "https://app.example.com". Without any, CORS is off.
+// Only for this computer http:// works too, such as "http://localhost:3000", and
+// production ignores those.
+var AllowedOrigins []string
+
 // Browser protections
 const (
 	// HSTSMaxAge is how long browsers remember to use only https for this host, in
 	// production. It cannot be taken back sooner, so a host must keep https.
 	HSTSMaxAge = 365 * 24 * time.Hour
-	// CORSAllowedHeaders are the request headers that sites in ALLOWED_ORIGINS may
+	// CORSAllowedHeaders are the request headers that sites in AllowedOrigins may
 	// send, besides those that browsers always allow.
 	CORSAllowedHeaders = "Content-Type, X-User-Id"
 	// CORSMaxAge is how long browsers may remember what such a site may do.

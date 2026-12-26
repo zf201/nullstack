@@ -58,7 +58,7 @@ Choose another provider or at least another place than the server's, so that one
    null backup keygen
    ```
 
-   It saves the private key in a file outside the project and prints the public one. Copy the file to two safe places now, such as the password manager of your team and a disk that is not in this computer. Put a copy of the [age](https://github.com/FiloSottile/age/releases) program next to it, version 1.3 or newer: with both you can read a backup even without this project.
+   It saves the private key in a file outside the project and prints the public one. Put the public one into `BackupPublicKey` in `internal/settings/settings.go`; it is no secret, and stays in that file too, as a comment. Copy the file to two safe places now, such as the password manager of your team and a disk that is not in this computer. Put a copy of the [age](https://github.com/FiloSottile/age/releases) program next to it, version 1.3 or newer: with both you can read a backup even without this project.
 
 5. **Tell your computer where the bucket is.** Open the file that step 4 named, and fill in the endpoint, the region, the bucket and your own key.
 
@@ -70,7 +70,7 @@ Choose another provider or at least another place than the server's, so that one
 
    It refuses if the bucket has other rules, because it would replace them. Only a rule for unfinished uploads, which some providers give each new bucket, is replaced without a question: the new rules do the same after 2 days. `null backup rules` shows them, and fails if something is missing. If you turn on versioning later, run `--set` again, or the bucket keeps every replaced backup for good. If the provider does not know such rules in its API, set them in its web pages: delete `daily/` after 7 days, `weekly/` and `other/` after 70 days, and unfinished uploads after 2 days.
 
-7. **Set up the server.** It needs `pg_dump`. Take the version of the database server, and the same Postgres in `compose.yaml`: an older one refuses to work, and what a newer one writes may need a newer Postgres to restore. If the server has several, put the path of the right one into [`BACKUP_PG_DUMP`](settings.md#backup_pg_dump). Then set the endpoint, the region, the bucket, the key of the app, the public key and [`ALERT_EMAIL`](settings.md#alert_email). [Settings](settings.md#backups) explains each.
+7. **Set up the server.** It needs `pg_dump`. Take the version of the database server, and the same Postgres in `compose.yaml`: an older one refuses to work, and what a newer one writes may need a newer Postgres to restore. If the server has several, put the path of the right one into [`BACKUP_PG_DUMP`](settings.md#backup_pg_dump). Then set the endpoint, the region, the bucket and the key of the app in the environment of the server. [Settings](settings.md#backups) explains each. In `internal/settings/settings.go`, set `AlertEmail` to who should hear when a backup fails. It and the public key are built into the app, so deploy it again after changing them.
 
 8. **Try it.** On the server:
 
@@ -80,7 +80,7 @@ Choose another provider or at least another place than the server's, so that one
    app backup --test-alarm
    ```
 
-   The second one needs the right to list the bucket, as the daily check does. The third one sends a test to `ALERT_EMAIL`: look whether it arrives, also in the folder for spam. Then on your computer:
+   The second one needs the right to list the bucket, as the daily check does. The third one sends a test to `AlertEmail`: look whether it arrives, also in the folder for spam. Then on your computer:
 
    ```sh
    null backup verify
@@ -92,19 +92,19 @@ An endpoint is such as `https://s3.eu-1.example.com`, and the name of the bucket
 
 ## What is checked
 
-**When the app starts**, it checks that all settings are there and have the right form. Without them production does not start, unless [`BACKUP=off`](settings.md#backup) says that this is on purpose. If `pg_dump` is missing or older than the database, the app starts, but its [log](logs.md) has the error `backups will fail`: people can work a day without backups, but not without the app.
+**When the app starts**, it checks that all settings are there and have the right form. Without them production does not start, unless `UsesBackups = false` in `internal/settings/settings.go` says that this is on purpose. Then its log warns at each start. If `pg_dump` is missing or older than the database, the app starts, but its [log](logs.md) has the error `backups will fail`: people can work a day without backups, but not without the app.
 
 **At its first start** the app also makes a backup, so you see at once whether the bucket, the key and the network work.
 
 **During a backup**, an upload counts only if `pg_dump` ended without an error. Otherwise it is given up, and nothing appears in the bucket. After it, the app asks the storage whether the file is there with the right size.
 
-**When a backup fails**, it is tried again, 10 times in all. After the last time `ALERT_EMAIL` gets a mail. That is about four hours after the first try if each fails quickly, but up to 14 hours if each runs into its time limit of an hour.
+**When a backup fails**, it is tried again, 10 times in all. After the last time `AlertEmail` gets a mail. That is about four hours after the first try if each fails quickly, but up to 14 hours if each runs into its time limit of an hour.
 
-**Each morning at 9:00** the app looks into the bucket. If the newest backup is older than 48 hours, or there is none, `ALERT_EMAIL` gets a mail, every day until it is repaired. This also notices what the backup itself cannot, such as an emptied bucket.
+**Each morning at 9:00** the app looks into the bucket. If the newest backup is older than 48 hours, or there is none, `AlertEmail` gets a mail, every day until it is repaired. This also notices what the backup itself cannot, such as an emptied bucket.
 
 The app cannot send a mail when it does not run at all, or when its mail does not work. Something outside has to watch for that. `app backup --status` ends with an error if the last backup is too old, so a check of your own can use it.
 
-**`null doctor`** checks on your computer that nobody else can read the file with the private key. If the backups are set up in `.env`, it also checks `pg_dump`.
+**`null doctor`** checks on your computer that nobody else can read the file with the private key. If the bucket is set in `.env`, it also checks `pg_dump`.
 
 ## Test a restore
 

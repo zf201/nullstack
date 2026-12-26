@@ -9,13 +9,21 @@ work=$(mktemp -d)
 app=""
 trap '[ -z "$app" ] || kill "$app" 2>/dev/null || true; rm -rf "$work"' EXIT
 
+# Production refuses the example of a sender, and wants backups. So the build takes a
+# changed copy of settings.go, and the project stays as it is.
+settings=internal/settings/settings.go
+sed -e '/MailFrom = /s/@example\.com/@demo.invalid/' -e 's/UsesBackups = true/UsesBackups = false/' "$settings" > "$work/settings.go"
+grep -q 'MailFrom = .*@demo\.invalid' "$work/settings.go" || { echo "MailFrom was not changed"; exit 1; }
+grep -q 'UsesBackups = false' "$work/settings.go" || { echo "UsesBackups was not changed"; exit 1; }
+printf '{"Replace": {"%s": "%s"}}' "$settings" "$work/settings.go" > "$work/overlay.json"
+
 npm run build --prefix web
-go build -o "$work/app" ./cmd/app
+go build -overlay "$work/overlay.json" -o "$work/app" ./cmd/app
 
 export ENV=production BASE_URL=https://demo.example.com PORT="${PORT:-8080}"
-export MAIL_FROM=app@example.com SMTP_URL=smtp://127.0.0.1:25 # no mail is sent
+export SMTP_URL=smtp://127.0.0.1:25 # no mail is sent
 APP_KEY=$(openssl rand -base64 32)
-export APP_KEY ALLOWED_ORIGINS="" CACHE_URL="" LOG_FILE="" BACKUP=off
+export APP_KEY LOG_FILE=""
 "$work/app" migrate
 "$work/app" serve &
 app=$!

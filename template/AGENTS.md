@@ -31,7 +31,7 @@ One web test, by a part of its file name: `npm test --prefix web -- FormDialog`.
 cmd/app/                 the binary; app.go connects all modules
 cmd/dev/                 the commands above
 db/migrations/           goose migrations, numbered
-internal/settings/       settings.go: limits, sizes and times
+internal/settings/       settings.go: what the app uses, limits, times
 internal/platform/       shared technical code, no business rules
 internal/modules/<name>/ one business area each; users is how people sign in
   <name>.go                its types
@@ -139,9 +139,9 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
 
 ## Rules
 
-- Values that are the same on every server: `internal/settings/settings.go`. Others, and
-  secrets: the environment, read in `internal/platform/config`, with a line in
-  `.env.example`. Locally they are in `.env`, which is never committed.
+- The environment holds only secrets and what differs per server, read in
+  `internal/platform/config`, with a line in `.env.example`; locally `.env`, never
+  committed. All else, also a switch: `internal/settings/settings.go`. No test depends on it.
 - Never edit a generated file. Change its source and run `null gen`.
 - A new dependency, Go or npm, needs a good reason. An npm package must be at least 7
   days old, also one that another brings along. Install scripts stay off.

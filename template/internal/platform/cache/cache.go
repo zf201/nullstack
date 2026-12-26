@@ -28,34 +28,31 @@ type Store interface {
 }
 
 var (
-	errURL = errors.New("must be memory, postgres, or a redis:// or rediss:// address, such as redis://:password@host:6379/0, with special characters in the password percent-encoded")
+	errURL = errors.New("must be a redis:// or rediss:// address, such as redis://:password@host:6379/0, with special characters in the password percent-encoded")
 	errTTL = errors.New("cache: the ttl must be more than zero")
 )
 
-// New returns the store that url names: memory, postgres (also when empty), which
-// keeps its entries in p, or a Redis at a redis:// or rediss:// address. It does
-// not connect, so a Redis that is down does not stop the app. The closer closes
-// what New opened.
-func New(url string, p *pgxpool.Pool) (Store, io.Closer, error) {
-	switch url {
-	case "", "postgres":
+// New returns the store with this name: postgres, which keeps its entries in p, memory,
+// or redis, at redisURL. It does not connect, so a Redis that is down does not stop the
+// app. The closer closes what New opened.
+func New(store, redisURL string, p *pgxpool.Pool) (Store, io.Closer, error) {
+	switch store {
+	case "postgres":
 		if p == nil {
 			return nil, nil, errors.New("cache: the postgres store needs a database")
 		}
 		return &postgresStore{p}, nothingToClose{}, nil
 	case "memory":
 		return newMemory(), nothingToClose{}, nil
+	case "redis":
+		return newRedis(redisURL)
 	}
-	return newRedis(url)
+	return nil, nil, errors.New("cache: the store must be postgres, memory or redis")
 }
 
-// CheckURL reports whether New understands url. The error does not show it,
-// because it may hold a password.
-func CheckURL(url string) error {
-	switch url {
-	case "", "memory", "postgres":
-		return nil
-	}
+// CheckRedisURL reports whether New understands the address of a Redis. The error does
+// not show it, because it may hold a password.
+func CheckRedisURL(url string) error {
 	_, err := redisOptions(url)
 	return err
 }
