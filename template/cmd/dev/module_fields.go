@@ -78,6 +78,7 @@ var fieldKinds = map[string]fieldKind{
 	},
 }
 
+// shortText is a text of at most this many characters. All layers get the same number.
 func shortText(most int, clean, control, column string) fieldKind {
 	return fieldKind{
 		sql: fmt.Sprintf("text NOT NULL CHECK (char_length($col) BETWEEN 1 AND %d)", most), goType: "string", tag: fmt.Sprintf(`minLength:"1" maxLength:"%d"`, most),
@@ -145,6 +146,8 @@ type field struct {
 	fieldKind
 }
 
+// choice is one value of a field such as open|done. Tone is the colour of its Badge,
+// which is only a guess.
 type choice struct{ Value, Go, Label, Tone string }
 
 var (
@@ -194,6 +197,7 @@ func (f field) replacer(pkg, text string) *strings.Replacer {
 	return strings.NewReplacer("$col", f.Column, "$json", f.JSON, "$Go", f.Go, "$label", f.Label, "$pkg", pkg, "$text", text, "$mail", strings.ToLower(f.JSON))
 }
 
+// parseChoices gives the first two values a colour, and the others none.
 func parseChoices(f field, text string) (choices []choice, err error) {
 	if strings.HasSuffix(text, "?") {
 		return nil, fmt.Errorf("%s: a choice always has a value, so add one that means none instead of the ?", f.JSON)
@@ -350,6 +354,7 @@ func (f field) BadSQL() (changes []string) {
 	return changes
 }
 
+// ordinals start the texts of the samples. There are as many samples: see Samples.
 var ordinals = []string{"First", "Second", "Third"}
 
 // Sample is a value in SQL for db/seed.sql.

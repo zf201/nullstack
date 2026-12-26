@@ -26,6 +26,7 @@ import (
 //go:embed module
 var moduleTemplates embed.FS
 
+// moduleExample is in the help, and in the errors about how to call it.
 const moduleExample = `null make module projects --owner everyone --belongs-to customers \
     --fields "title:string status:open|done due:date? total:money"`
 
@@ -180,6 +181,8 @@ func quoted(args []string) string {
 
 var moduleName = regexp.MustCompile(`^[a-z][a-z0-9]*([_-][a-z0-9]+)*$`)
 
+// newModule makes every spelling of the name, and refuses what would not compile or what
+// Postgres would not take. To say so here is clearer than the errors that would follow.
 func newModule(name, singular, fields string, above *parent) (*module, error) {
 	if !moduleName.MatchString(name) || len(name) > 40 {
 		return nil, fmt.Errorf("the name %q does not work: use lower-case letters, digits and single -, such as projects or order-lines", name)
@@ -237,6 +240,7 @@ func newModule(name, singular, fields string, above *parent) (*module, error) {
 	return m, nil
 }
 
+// maxNameInPostgres is in bytes. Postgres cuts off the rest without an error.
 const maxNameInPostgres = 63
 
 // takenTypes are those that the code of a module declares or imports.
@@ -247,6 +251,8 @@ var takenTypes = strings.Fields(`Badge Button Checkbox Confirmer Date Details De
 var takenPackages = strings.Fields(`apperr cmp context data db day errors http httpx huma id jobs list pgx pgxpool
 	platformdb search settings text time uuid values`)
 
+// irregular has "" for words that are the same for one and for many. They need
+// --singular.
 var irregular = map[string]string{"people": "person", "children": "child", "men": "man", "women": "woman", "statuses": "status", "movies": "movie", "news": "", "series": "",
 	"shelves": "shelf", "knives": "knife", "leaves": "leaf", "halves": "half", "potatoes": "potato", "heroes": "hero"}
 
@@ -287,6 +293,7 @@ func pluralOf(word string) string {
 
 const iconFile = "web/src/ui/icons.tsx"
 
+// checkIcon reads the names from the code, so that it can list those there are.
 func checkIcon(name string) error {
 	code, err := os.ReadFile(iconFile)
 	if err != nil {
@@ -358,6 +365,8 @@ func (m *module) newPaths(files []newFile) []string {
 	return paths
 }
 
+// render fills in the template. Its marks are [[ ]], because {{ }} is common in the code
+// of the web app.
 func (f newFile) render() ([]byte, error) {
 	name := f.template + ".tmpl"
 	functions := template.FuncMap{"join": strings.Join, "newID": uuid.NewString, "a": func(word string) string { return article(word) + " " + word }}
@@ -583,6 +592,9 @@ func only(fields []field, pass func(field) bool) (found []field) {
 
 func isChoice(f field) bool { return f.Choices != nil }
 
+// The next ones are the fields of which something is special: they are a choice, their
+// input is checked, the API refuses some values by itself, or the form holds them as
+// another type than the API.
 func (m *module) ChoiceFields() []field { return only(m.Fields, isChoice) }
 func (m *module) Cleaned() []field {
 	return only(m.Fields, func(f field) bool { return f.clean != "" })
@@ -673,6 +685,8 @@ func (m *module) LabelSample(n int) string { return "'" + ordinals[n] + " " + m.
 
 func (m *module) LabelLocal() string { return m.Label.Local() }
 
+// TestImports are the modules that the tests need: this one, and those that its parent
+// is made of.
 func (m *module) TestImports() []string {
 	packages := []string{m.Package}
 	if m.Parent != nil {
@@ -693,6 +707,7 @@ func (m *module) Counts(with string) bool {
 	return slices.ContainsFunc(m.Counted(), func(f field) bool { return strings.Contains(f.each, with+".") })
 }
 
+// RequiredColumns are those without which the tests cannot save a row in SQL.
 func (m *module) RequiredColumns() (columns []string) {
 	if m.Parent != nil {
 		columns = append(columns, m.Parent.Column)
@@ -817,6 +832,8 @@ func (m *module) Removed() string {
 	return fmt.Sprintf("{ id: %s.id, name: %s.%s }", m.Var, m.Var, m.Label.JSON)
 }
 
+// Values is the type of what the form holds: that of the API, or one of its own if a
+// control holds something else.
 func (m *module) Values() string {
 	if m.Converts() {
 		return "Values"

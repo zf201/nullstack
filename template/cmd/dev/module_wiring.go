@@ -35,6 +35,7 @@ type parent struct {
 	imports             []string
 }
 
+// parentSample is the name of the parent in the tests.
 const parentSample = "Ana"
 
 // findParent reads the module named by --belongs-to. It has to be like the example.
@@ -174,6 +175,8 @@ type moduleCode struct {
 	columns map[string]bool          // of its tables, as sqlc spells them in Go
 }
 
+// parseModule reads the code without compiling it, so it does not matter whether the
+// project builds. The columns come from what null gen has made.
 func parseModule(pkg string) (*moduleCode, error) {
 	files, err := filepath.Glob("internal/modules/" + pkg + "/*.go")
 	if err != nil || len(files) == 0 {
@@ -232,6 +235,8 @@ func (c *moduleCode) isOfUser() bool {
 	})
 }
 
+// codeField is a field of a type of the API. isGiven says that the app fills it in: see
+// given.
 type codeField struct {
 	name, json, goType string
 	tag                reflect.StructTag
@@ -288,6 +293,8 @@ type madeService struct {
 	args []string
 }
 
+// newServices looks for lines such as this one: customerService :=
+// customers.NewService(p.pool, p.jobs)
 func newServices(addModules *ast.FuncDecl) services {
 	made := services{}
 	for _, statement := range addModules.Body.List {
@@ -474,6 +481,8 @@ func (m *module) connect(s string) (string, error) {
 	return string(code), err
 }
 
+// namesQuery and namesMethod are for a parent that nothing belonged to so far. They have
+// a name of each record, for a list of what belongs to them.
 func (p *parent) namesQuery() string {
 	column, ofUser := strings.Join(words(p.LabelJSON), "_"), ""
 	if p.OfUser {

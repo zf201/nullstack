@@ -19,6 +19,9 @@ import (
 	"example.com/app/internal/platform/db"
 )
 
+// Each lookAt… function looks at one thing, and returns a finding: how it is, and what
+// repairs it. A new check is one more of them, and one more line in doctor.
+
 const (
 	// npmHoldsBack is the first version that knows min-release-age, see web/.npmrc.
 	npmHoldsBack = "11.10.0"
@@ -89,6 +92,7 @@ func lookAtTool(ctx context.Context, what, fix string, args ...string) finding {
 	return finding{mark: fine, what: what, text: have}
 }
 
+// lookAtNode compares with the versions in web/package.json.
 func lookAtNode(ctx context.Context) finding {
 	f := lookAtTool(ctx, "Node.js", nodePage, "node", "--version")
 	need := nodeNeeded(os.DirFS("."))
@@ -101,6 +105,8 @@ func lookAtNode(ctx context.Context) finding {
 	return finding{problem, f.what, f.text + ", but web/package.json needs " + need, nodePage}
 }
 
+// lookAtNpm only warns of an old npm: it installs the same packages, but does not hold
+// back those that were released a moment ago.
 func lookAtNpm(ctx context.Context) finding {
 	f := lookAtTool(ctx, "npm", nodePage, "npm", "--version") // comes with Node.js
 	if f.mark == fine && !inRange(f.text, ">="+npmHoldsBack) {
@@ -128,6 +134,8 @@ func lookAtDocker(ctx context.Context, d databaseFacts) finding {
 	return f
 }
 
+// dockerState tells apart what people repair in different ways: Docker is missing, too
+// old, or not started.
 func dockerState(ctx context.Context) finding {
 	const what = "Docker"
 	if _, err := exec.LookPath("docker"); err != nil {
@@ -153,6 +161,7 @@ func dockerState(ctx context.Context) finding {
 	return finding{mark: fine, what: what, text: server + " with Compose " + compose}
 }
 
+// startDocker returns how to start it here, or how to get the right to use it.
 func startDocker(err error) string {
 	switch {
 	case strings.Contains(err.Error(), "permission denied"):
@@ -219,6 +228,8 @@ func repairSettings(s settingsFacts, invalid error) string {
 	return strings.Join(fixes, ", and ")
 }
 
+// exportedSettings are often left over from another project, and the reason why a change
+// of .env has no effect.
 func exportedSettings() []string {
 	names, _ := settingNames() // without the example there is nothing to compare
 	return slices.DeleteFunc(names, func(name string) bool {
@@ -230,6 +241,8 @@ func exportedSettings() []string {
 // notRight is what is said of everything that depends on the settings.
 const notRight = "not checked, because the settings are not right"
 
+// lookAtWebPort also looks at what else has to fit the port: PORT, which must be another
+// one, and BASE_URL.
 func lookAtWebPort(ctx context.Context, s settingsFacts, api int) finding {
 	const what = "WEB_PORT"
 	if s.err != nil {
@@ -252,6 +265,7 @@ func lookAtWebPort(ctx context.Context, s settingsFacts, api int) finding {
 	return lookAtPort(ctx, s, what, port, nil)
 }
 
+// lookAtPort only warns if null dev of this project has the port.
 func lookAtPort(ctx context.Context, s settingsFacts, setting string, port int, invalid error) finding {
 	if invalid != nil {
 		return finding{mark: unchecked, what: setting, text: notRight}
@@ -328,6 +342,8 @@ func lsofField(out string, letter byte) string {
 	return ""
 }
 
+// sameFolder compares the folders and not their paths, which differ if one leads through
+// a link.
 func sameFolder(a, b string) bool {
 	first, err := os.Stat(a)
 	if err != nil {
@@ -354,6 +370,7 @@ func lookAtDatabase(d databaseFacts) finding {
 	return finding{mark: fine, what: what, text: d.name + ", Postgres " + d.version}
 }
 
+// lookAtMigrations finds a problem only if none can be applied.
 func lookAtMigrations(d databaseFacts) []finding {
 	const what = "migrations"
 	switch {
