@@ -68,7 +68,7 @@ export function [[.Type]]List() {
           { header: "[[.Label]]", cell: ([[$.Var]]) => [[$.Var]].[[.NameJSON]], muted: true, hideBelow: "sm" },
 [[- end]]
 [[- range .Shown]]
-          { header: "[[.Label]]", cell: ([[$.Var]]) => [[.Cell $.Var]][[.InColumn]] },
+          { header: "[[.Label]]", cell: ([[$.Var]]) => [[.Cell $.Var]][[$.InColumn .]] },
 [[- end]]
           { header: "Added", cell: ([[.Var]]) => <Time value={[[.Var]].createdAt} />, muted: true, hideBelow: "md", width: "sm:w-37" },
         ]}

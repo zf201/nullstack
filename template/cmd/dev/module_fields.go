@@ -275,7 +275,6 @@ func (f field) SQL() string      { return f.names.Replace(f.sql) }
 func (f field) GoType() string   { return f.names.Replace(f.goType) }
 func (f field) Clean() string    { return f.names.Replace(f.clean) }
 func (f field) Control() string  { return f.names.Replace(f.control) }
-func (f field) InColumn() string { return f.names.Replace(f.column) }
 func (f field) IsOptional() bool { return strings.HasSuffix(f.Kind, "?") }
 func (f field) IsRequired() bool { return f.sqlOne != "" }
 

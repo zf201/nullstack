@@ -188,6 +188,30 @@ func TestShownOnAPhone(t *testing.T) {
 	}
 }
 
+// The line below the name ends where the columns for tablets begin.
+func TestWhatAPhoneShowsHasAColumnOnATablet(t *testing.T) {
+	for fields, want := range map[string]string{
+		"title:string dueOn:date? done:bool":                    "dueOn done",
+		"title:string startOn:date dueOn:date done:bool n:int":  "startOn done",
+		"title:string label:string other:string":                "label",
+		"title:string state:on|off total:money due:date b:bool": "state total due",
+	} {
+		m, err := newModule("sprockets", "", fields, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range m.Shown() {
+			if strings.Contains(m.InColumn(f), `hideBelow: "sm"`) {
+				got = append(got, f.JSON)
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s has %q from 640 px on, want %q", fields, got, want)
+		}
+	}
+}
+
 // machines is a module as somebody has changed it: the app gives the number.
 func machines(t *testing.T, root, get string) {
 	t.Helper()
