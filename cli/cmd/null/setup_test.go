@@ -135,6 +135,7 @@ func TestSetup(t *testing.T) {
 	run("dry run", func(t *testing.T) {
 		s := h.terminal("setup", "--dry-run")
 		h.answerQuestions(s)
+		s.Answer("Connect the web server now? yes or no [no]", "yes")
 		s.Expect("write deploy.json")
 		s.Expect("PROXY_SECRET")
 		s.Expect("visitors will no longer see what is in this folder now: index.html")
@@ -151,6 +152,7 @@ func TestSetup(t *testing.T) {
 	run("a person who does not agree", func(t *testing.T) {
 		s := h.terminal("setup")
 		h.answerQuestions(s)
+		s.Answer("Connect the web server now?", "yes")
 		s.Answer("Do all of this?", "y")
 		s.Expect("nothing was changed")
 		if code := s.End(); code != 1 {
@@ -164,6 +166,8 @@ func TestSetup(t *testing.T) {
 	run("setup", func(t *testing.T) {
 		s := h.terminal("setup")
 		h.answerQuestions(s)
+		s.Expect("already shows a site: index.html")
+		s.Answer("Connect the web server now? yes or no [no]", "")
 		s.Answer("Do all of this? Type yes:", "yes")
 		// Without a passphrase there is no deploy key.
 		s.Answer("Enter passphrase", "")
@@ -181,10 +185,25 @@ func TestSetup(t *testing.T) {
 		}
 		s.Expect("null env set SMTP_URL")
 		s.Expect("null deploy")
+		s.Expect("The site stays visible")
 		code := s.End()
 		t.Log(s.Output())
 		if code != 0 {
 			t.Fatalf("exit code %d", code)
+		}
+		if got := h.Shell(`cat public_html/.htaccess; ls -A public_html`); got != "# my line\nErrorDocument 404 /lost.html.htaccess\nindex.html\n" {
+			t.Errorf("the web folder has changed:\n%s", got)
+		}
+		connect := h.terminal("setup")
+		connect.Expect(servertest.User + "@hosting (127.0.0.1)")
+		connect.Answer("Is this right? yes or no [yes]", "")
+		connect.Answer("Connect the web server now?", "yes")
+		connect.Answer("Do all of this?", "yes")
+		for _, name := range []string{"SMTP_URL", "BACKUP_ENDPOINT", "BACKUP_REGION", "BACKUP_BUCKET", "BACKUP_ACCESS_KEY", "BACKUP_SECRET_KEY"} {
+			connect.Answer(name+":", "")
+		}
+		if code := connect.End(); code != 0 || strings.Contains(connect.Output(), "stays visible.") {
+			t.Fatalf("exit code %d\n%s", code, connect.Output())
 		}
 		if strings.Contains(s.Output(), "secret-one") {
 			t.Error("the value of a setting is on the screen")
@@ -247,6 +266,50 @@ func TestSetup(t *testing.T) {
 		t.Log(s.Output())
 	})
 
+	run("a site that broke later", func(t *testing.T) {
+		h.Shell(`cp public_html/.htaccess good; echo 'RewriteEngine Off' >> public_html/.htaccess`)
+		s := h.terminal("setup")
+		s.Answer("Is this right?", "yes")
+		s.Expect("Visitors see an error now")
+		s.Answer("Put the old state back? Type yes:", "no")
+		s.Expect("nothing to change")
+		if code := s.End(); code != 0 {
+			t.Errorf("exit code %d\n%s", code, s.Output())
+		}
+		s = h.terminal("setup")
+		s.Answer("Is this right?", "yes")
+		s.Answer("Put the old state back? Type yes:", "yes")
+		s.Expect("the web folder is as it was")
+		if code := s.End(); code != 0 {
+			t.Errorf("exit code %d\n%s", code, s.Output())
+		}
+		if got := h.Shell(`cat public_html/.htaccess; ls -A public_html`); got != "# my line\nErrorDocument 404 /lost.html.htaccess\nindex.html\n" {
+			t.Errorf("the web folder has\n%s", got)
+		}
+	})
+
+	run("a deploy.json that may be from somebody else", func(t *testing.T) {
+		file := filepath.Join(h.root, "deploy.json")
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, h.root, "deploy.json", strings.Replace(string(content), `"hostName": "127.0.0.1"`, `"hostName": "elsewhere.invalid"`, 1))
+		if out, err := exec.Command("git", "-C", h.root, "add", "-f", "deploy.json").CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		s := h.terminal("setup")
+		s.Expect("hosting (elsewhere.invalid)")
+		s.Expect("leads hosting to 127.0.0.1")
+		s.Expect("is in the git repository")
+		s.Answer("Is this right? yes or no: ", "")
+		s.Expect("Is this right? yes or no: ")
+		s.Press("\x03")
+		if code := s.End(); code != 130 {
+			t.Errorf("exit code %d\n%s", code, s.Output())
+		}
+	})
+
 	run("another server under the same name", func(t *testing.T) {
 		h.Root(`rm /etc/ssh/ssh_host_*; ssh-keygen -A; kill -HUP "$(cat /run/sshd.pid)"`)
 		s := h.terminal("env")
@@ -266,8 +329,12 @@ func TestOnlyAPersonMayChangeAServer(t *testing.T) {
 			t.Errorf("null %v = %d, %q; want 2", args, code, stderr)
 		}
 	}
-	for _, args := range [][]string{{"setup", "--yes"}, {"setup", "--dry-run", "x"}, {"env", "show"}, {"env", "set"}, {"env", "set", "SMTP_URL", "hunter2"}} {
-		if code, _, stderr := finish(t, null(t, root, args...)); code != 2 || strings.Contains(stderr, "hunter2") {
+	for _, args := range [][]string{{"setup", "--yes"}, {"setup", "--dry-run", "x"}, {"env", "show"}, {"env", "set"}, {"env", "set", "SMTP_URL", "hunter2"}, {"env", "set", "SMTP_URL=hunter2"}, {"env", "remove", "SMTP_URL=hunter2"}} {
+		code, _, stderr := finish(t, null(t, root, args...))
+		if last := args[len(args)-1]; strings.Contains(last, "hunter2") && !strings.Contains(stderr, "history of your shell") {
+			t.Errorf("null %v = %q", args, stderr)
+		}
+		if code != 2 || strings.Contains(stderr, "hunter2") {
 			t.Errorf("null %v = %d, %q; want 2, and no value", args, code, stderr)
 		}
 	}
@@ -320,6 +387,16 @@ func TestEnv(t *testing.T) {
 		t.Errorf(".env:\n%s", env)
 	}
 
+	// A DATABASE_URL is tried at once.
+	cmd = h.null("env", "set", "DATABASE_URL")
+	cmd.Stdin = strings.NewReader("postgres://app:hunter2@127.0.0.1:1/app")
+	s = ptytest.Start(t, cmd)
+	s.Expect("saved on the server")
+	s.Expect("nothing listens at the server and port")
+	if code := s.End(); code != 0 || strings.Contains(s.Output(), "hunter2") {
+		t.Errorf("exit code %d\n%s", code, s.Output())
+	}
+
 	// With a version that is live: a value from a pipe, and a restart.
 	h.GoLive(appFolder, "20261226-120000-abcdef1")
 	pid := h.Shell(`pgrep -xf './app serve'`)
@@ -341,6 +418,14 @@ func TestEnv(t *testing.T) {
 	cmd.Stdin = strings.NewReader("smtp://two\nlines\n")
 	s = ptytest.Start(t, cmd)
 	s.Expect("more than one line")
+	if code := s.End(); code != 1 {
+		t.Errorf("exit code %d", code)
+	}
+
+	cmd = h.null("env", "set", "SMTP_URL")
+	cmd.Stdin = strings.NewReader("smtp://" + strings.Repeat("x", 70000))
+	s = ptytest.Start(t, cmd)
+	s.Expect("longer than 64 KB")
 	if code := s.End(); code != 1 {
 		t.Errorf("exit code %d", code)
 	}
