@@ -3,7 +3,19 @@
 // the server. It starts the app, which does nothing if it already runs, and the browser
 // tries again. It takes no input, and says nothing about the server.
 ini_set('display_errors', '0');
-if (function_exists('exec')) { // some hosts switch it off; then only cron starts the app
+// At most every two seconds, because many visitors may come at once.
+$file = @fopen(@LOCK@, 'c');
+$due = !$file;
+if ($file && flock($file, LOCK_EX | LOCK_NB)) {
+    $last = fstat($file);
+    $due = $last['size'] === 0 || abs(time() - $last['mtime']) >= 2;
+    if ($due) {
+        ftruncate($file, 0);
+        fwrite($file, 'x');
+        fflush($file);
+    }
+}
+if ($due && function_exists('exec')) { // some hosts switch it off; then only cron starts the app
     exec('bash ' . @RUN@ . ' > /dev/null 2>&1 < /dev/null &');
 }
 http_response_code(503);

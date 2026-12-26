@@ -3,12 +3,19 @@
 # All requests go to the app, which listens only on this server.
 RewriteEngine On
 
+# Or the web server turns / into /index.php before the app gets it.
+DirectoryIndex disabled
+
 # Free, also without https: proofs for certificates.
 RewriteRule ^\.well-known/ - [L]
 
+# The second line is for a server that gets https requests from another one in front as
+# http. A visitor who sends this header only spares himself the redirect.
 RewriteCond %{HTTPS} !=on
+RewriteCond %{HTTP:X-Forwarded-Proto} !=https
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 
+# Addresses with an encoded ? or / (%3F, %2F) do not get through: Apache answers itself.
 RewriteCond %{REQUEST_URI} !=/start.php
 RewriteRule ^(.*)$ http://127.0.0.1:@PORT@/$1 [P,L]
 
