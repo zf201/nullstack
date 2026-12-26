@@ -36,11 +36,11 @@ func (c *Caller) Cookie(name string) string {
 //
 // The app listens only on this computer, behind one web server, which adds the address
 // that it sees to the end of X-Forwarded-For. What stands before it can be made up by
-// the caller. So this trusts that web server to add it, and every program on this
-// computer. If there is another proxy in front, such as a CDN, the last entry is that
-// proxy: then the web server has to put the address that the CDN reports there, or all
-// callers share the limits. Without the header it is the address of the connection, as
-// in development.
+// the caller. So this trusts that web server to add it. In production OnlyFromProxy keeps
+// other programs on this computer out. If there is another proxy in front, such as a CDN,
+// the last entry is that proxy: then the web server has to put the address that the CDN
+// reports there, or all callers share the limits. Without the header it is the address of
+// the connection, as in development.
 func (c *Caller) Network() string {
 	ip, ok := forwardedFor(c.request)
 	switch {
@@ -55,8 +55,7 @@ func (c *Caller) Network() string {
 func forwardedFor(r *http.Request) (ip netip.Addr, ok bool) {
 	address := r.RemoteAddr
 	if lines := r.Header.Values("X-Forwarded-For"); len(lines) > 0 {
-		last := lines[len(lines)-1]
-		address = strings.TrimSpace(last[strings.LastIndexByte(last, ',')+1:])
+		address = lastValue(lines)
 	}
 	ip, err := netip.ParseAddr(address)
 	if err != nil {

@@ -238,7 +238,8 @@ func list(content string) func(http.ResponseWriter, *http.Request) bool {
 func TestWhatPGDumpIsTold(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "seen")
 	t.Setenv("APP_KEY", "s3cret-of-the-app")
-	t.Setenv("LC_ALL", "C")
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	t.Setenv("LANGUAGE", "de")
 	t.Setenv("PGSSLMODE", "disable")
 	maker, _, _ := newMaker(t, testkit.ServerURL(), fake(t, `echo "$@" > `+seen+`; env >> `+seen+"; "+good))
 	if _, err := maker.Make(t.Context(), backup.Daily); err != nil {
@@ -256,6 +257,9 @@ func TestWhatPGDumpIsTold(t *testing.T) {
 		if !strings.Contains(env, name) {
 			t.Errorf("the environment has no %s", name)
 		}
+	}
+	if strings.Contains(env, "de_DE") || strings.Contains(env, "LANGUAGE") {
+		t.Errorf("pg_dump would not speak English: %s", env)
 	}
 	if strings.Contains(env, "s3cret-of-the-app") {
 		t.Error("pg_dump gets a secret of the app")

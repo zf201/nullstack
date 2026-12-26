@@ -161,6 +161,7 @@ var ofNullstack = map[string][]string{
 	"cmd/dev/packages_test.go":              {`User-Agent`},
 	"README.md":                             {`github.com/zf201/nullstack/`},
 	"cmd/app/mail.go":                       {`github.com/zf201/nullstack/`},
+	"cmd/dev/unsafe.go":                     {`github.com/zf201/nullstack/`},
 	"cmd/dev/about.go":                      {`"` + versionFile + `"`, `json:"nullstack"`, `row("nullstack", `},
 	"cmd/dev/main.go":                       {`"nullstack "+strings.TrimPrefix(madeFrom()`},
 	"cmd/dev/about_test.go":                 {`"` + versionFile + `"`, `"nullstack"`},

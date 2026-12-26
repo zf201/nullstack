@@ -57,6 +57,9 @@ func hostOf(address string) string {
 
 var notInHost = regexp.MustCompile(`[^a-z0-9._-]+`)
 
+// loadStorage reads the settings of the storage, and hands each problem to its caller. For
+// the app they are part of all its settings, and Load lists every problem at once. The
+// tools outside of the app have only these: they call LoadStorage.
 func loadStorage(getenv func(string) string, problem func(name, msg string)) s3.Config {
 	c := s3.Config{
 		Endpoint: getenv("BACKUP_ENDPOINT"), Region: getenv("BACKUP_REGION"), Bucket: getenv("BACKUP_BUCKET"),
@@ -76,8 +79,9 @@ func loadStorage(getenv func(string) string, problem func(name, msg string)) s3.
 	return c
 }
 
-// LoadStorage reads and checks only the settings of the storage, which the commands on
-// a person's computer keep apart from the app's.
+// LoadStorage reads and checks only the settings of the storage, and returns the problems
+// as an error. It is for the commands on a person's computer, such as null backup, which
+// keep these settings apart from the app's and need no others.
 func LoadStorage(getenv func(string) string) (s3.Config, error) {
 	var found problems
 	c := loadStorage(getenv, found.setting)

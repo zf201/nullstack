@@ -5,7 +5,7 @@ This page lists the documentation, and says how to work on nullstack itself.
 | Page | Read it to |
 |---|---|
 | [Getting started](getting-started.md) | install the tools, make a project, a first module and its first rule |
-| [Add a field](add-a-field.md) | change a module by hand, from the table to the screen |
+| [Add a field](add-a-field.md) | change a module by hand, from the table to the screen; also remove or rename a field while the app runs |
 | [Structure](structure.md) | find out where code belongs, and why |
 | [Commands](commands.md) | look up a command or a flag |
 | [Settings](settings.md) | configure the app, or add a setting |

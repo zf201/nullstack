@@ -24,6 +24,7 @@ func useBackups(t *testing.T, databaseURL string) *testkit.Storage {
 	storage := testkit.NewStorage(t)
 	setEnv(t, "DATABASE_URL", databaseURL)
 	changeConfig(t, func(cfg *config.Config) {
+		cfg.PGDump = pgDump
 		cfg.Backup = &backup.Config{
 			Storage: storage.Config, Host: "127.0.0.1", PublicKey: key.Recipient().String(), PGDump: pgDump, AlertEmail: "ana@example.com",
 		}

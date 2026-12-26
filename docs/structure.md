@@ -107,7 +107,7 @@ rm web/src/App.customers.test.tsx cmd/app/customers_test.go db/migrations/*custo
 5. Run `null gen`, `null db reset` and `null check`. The reset deletes your local data.
 6. Look at what is left: `git grep -il customer`. The generated files are up to date, and the comments in `web/src/ui`, `web/src/layouts` and `web/src/lib` only use customers to explain a component, so they can stay. In `README.md` and other texts of your own, name your modules. `AGENTS.md` needs no change. An example of a job is still in `internal/modules/users/jobs.go`.
 
-Delete the migrations only as long as no server has run them. After that, write a new one with `DROP TABLE customers`.
+Delete the migrations only as long as no server has run them. After that, write a new one with `DROP TABLE customers`, and deploy it [after a version without the customers](add-a-field.md#remove-or-change-a-field).
 
 ## Records that belong to a user
 
