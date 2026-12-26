@@ -286,16 +286,13 @@ func compareSize(all []backup.Backup, name string) finding {
 // oddTables says what is wrong with the tables of a restored backup. How many rows
 // there should be only a person can tell.
 func oddTables(tables []backup.Table) (odd []error) {
-	rows := map[string]int64{}
-	for _, table := range tables {
-		rows[table.Name[strings.LastIndex(table.Name, ".")+1:]] += table.Rows // without the schema
-	}
-	if rows["goose_db_version"] == 0 {
+	own, found := backup.OwnTables(tables)
+	if !found {
 		odd = append(odd, errors.New("it has no migrations, so it is no database of this app"))
 	}
 	for _, name := range settings.BackupWithoutRows {
-		if rows[name] > 0 {
-			odd = append(odd, fmt.Errorf("%s has rows, but should be in backups without them", name))
+		if slices.ContainsFunc(tables, func(t backup.Table) bool { return t.Name == own+name && t.Rows > 0 }) {
+			odd = append(odd, fmt.Errorf("%s has rows, but should be in backups without them", own+name))
 		}
 	}
 	return odd

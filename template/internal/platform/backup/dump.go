@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/jackc/pgx/v5"
 
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/settings"
@@ -65,14 +66,39 @@ func dumpCommand(ctx context.Context, databaseURL, setting string) (*exec.Cmd, e
 	}
 	// The lock is for a migration that runs at this moment.
 	args := []string{"--format=custom", "--no-password", "--lock-wait-timeout=60s"}
-	for _, table := range settings.BackupWithoutRows {
-		args = append(args, `--exclude-table-data=*."`+table+`"`) // in any schema
+	private, err := privateTables(ctx, databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	for _, table := range private {
+		args = append(args, "--exclude-table-data="+table)
 	}
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Env = env
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = time.Second // then it is killed
 	return cmd, nil
+}
+
+// privateTables returns the tables of settings.BackupWithoutRows with their schema, quoted so
+// that pg_dump takes each as one name and not as a pattern. Another table can have the
+// same name, and its rows must not be missing. So the database says which ones the app
+// itself uses, and they count only beside its table of migrations: a private row too many in
+// an encrypted backup does less harm than a missing one that nobody notices.
+func privateTables(ctx context.Context, databaseURL string) ([]string, error) {
+	pool, err := db.Open(ctx, databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	rows, _ := pool.Query(ctx, `SELECT nspname::text, relname::text FROM unnest($1::text[]) AS name
+		JOIN pg_class AS c ON c.oid = to_regclass(quote_ident(name)) JOIN pg_namespace AS n ON n.oid = relnamespace
+		WHERE relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass('goose_db_version'))`, settings.BackupWithoutRows)
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
+		var schema, table string
+		err := row.Scan(&schema, &table)
+		return pgx.Identifier{schema, table}.Sanitize(), err
+	})
 }
 
 // runDump writes what pg_dump says to w. It returns nil only if that is a whole backup.

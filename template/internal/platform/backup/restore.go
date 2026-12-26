@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"example.com/app/internal/platform/db"
 	"example.com/app/internal/platform/s3"
+	"example.com/app/internal/settings"
 )
 
 // This part needs the private key, so it runs on a person's computer, never on the
@@ -154,21 +156,66 @@ func (f *failingReader) Read(p []byte) (int, error) {
 // server they can be in a schema with the name of the user there, or in one that the address
 // there names. Postgres does not look into that here, and the app would make new ones.
 func FindTables(ctx context.Context, url string) error {
+	tables, err := Tables(ctx, url)
+	if err != nil {
+		return err
+	}
+	own, found := OwnTables(tables)
+	if !found {
+		return nil
+	}
 	pool, err := db.Open(ctx, url)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	const elsewhere = `SELECT format('ALTER DATABASE %I SET search_path TO %I, public', current_database(), schemaname)
-		FROM pg_tables WHERE tablename = 'goose_db_version' AND to_regclass('goose_db_version') IS NULL ORDER BY schemaname LIMIT 1`
-	var command string
-	if err := pool.QueryRow(ctx, elsewhere).Scan(&command); errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	} else if err != nil {
+	var right bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT DISTINCT FROM to_regclass($2)", own+migrationsTable, migrationsTable).Scan(&right); err != nil || right {
 		return err
 	}
-	_, err = pool.Exec(ctx, command)
+	path := "public"
+	if own != "" {
+		path = strings.TrimSuffix(own, ".") + ", public" // Postgres has quoted it
+	}
+	_, err = pool.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{pool.Config().ConnConfig.Database}.Sanitize()+" SET search_path TO "+path)
 	return err
+}
+
+const migrationsTable = "goose_db_version"
+
+// OwnTables returns what stands before the names of the app's own tables in a restored
+// backup: nothing for the schema public, or a schema and a dot. It is false if there are no
+// migrations. Another app can have had its tables in the same database, so it takes the
+// schema with the most tables of settings.BackupWithoutRows, and of those the one that lacks
+// their rows, as the backup leaves out only its own.
+func OwnTables(tables []Table) (prefix string, found bool) {
+	rows := map[string]int64{}
+	for _, t := range tables {
+		rows[t.Name] = t.Rows
+	}
+	var best [4]int
+	for _, t := range tables {
+		before, ok := strings.CutSuffix(t.Name, migrationsTable)
+		if !ok || t.Rows == 0 || before != "" && !strings.HasSuffix(before, ".") {
+			continue
+		}
+		score := [4]int{1} // more than nothing
+		for _, name := range settings.BackupWithoutRows {
+			if n, ok := rows[before+name]; ok {
+				score[1]++
+				if n > 0 {
+					score[2]--
+				}
+			}
+		}
+		if before == "" {
+			score[3] = 1
+		}
+		if slices.Compare(score[:], best[:]) > 0 {
+			prefix, best = before, score
+		}
+	}
+	return prefix, best[0] > 0
 }
 
 // DropJobs deletes the jobs in the restored database at url: those that were waiting when
