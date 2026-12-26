@@ -23,6 +23,8 @@ func chosen(change func(*choices)) choices {
 	return c
 }
 
+const proxySecretOfTests = "0123456789abcdef0123456789abcdef"
+
 func valid(overrides map[string]string) func(string) string {
 	env := map[string]string{
 		"ENV":          "development",
@@ -31,6 +33,7 @@ func valid(overrides map[string]string) func(string) string {
 		"APP_KEY":      "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
 		"SMTP_URL":     "smtp://mail.example.com:587",
 		"MAIL_API_KEY": "key",
+		"PROXY_SECRET": proxySecretOfTests,
 	}
 	for k, v := range overrides {
 		env[k] = v
@@ -120,6 +123,49 @@ func TestLoadNeedsALongAppKey(t *testing.T) {
 		if err != nil && strings.Contains(err.Error(), key) {
 			t.Errorf("error shows the value: %v", err)
 		}
+	}
+}
+
+func TestProductionNeedsAProxySecret(t *testing.T) {
+	with := func(env, secret string) (Config, error) {
+		address := "http://127.0.0.1:8080"
+		if env == "production" {
+			address = "https://app.example.com"
+		}
+		return load(valid(map[string]string{"ENV": env, "BASE_URL": address, "PROXY_SECRET": secret}), usual())
+	}
+	_, err := with("production", "")
+	wantError(t, err, "PROXY_SECRET is required")
+	for _, secret := range []string{"s3cret", proxySecretOfTests[1:], strings.Repeat("s3cret", 10), "s3cret, " + proxySecretOfTests, proxySecretOfTests + "\"", proxySecretOfTests + "\n", proxySecretOfTests + "š"} {
+		_, err := with("production", secret)
+		wantError(t, err, "PROXY_SECRET must be at least 32 random characters")
+		if got := InvalidSettings(err); !slices.Equal(got, []string{"PROXY_SECRET"}) {
+			t.Errorf("InvalidSettings = %q", got)
+		}
+		if err != nil && strings.Contains(err.Error(), secret) {
+			t.Errorf("error shows the value: %v", err)
+		}
+	}
+	for _, secret := range []string{proxySecretOfTests, "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="} {
+		if c, err := with("production", secret); err != nil || c.ProxySecret != secret {
+			t.Errorf("ProxySecret = %q, %v; want %q", c.ProxySecret, err, secret)
+		}
+	}
+	// No web server stands in front there, so nothing would send it.
+	for _, env := range []string{"development", "test"} {
+		for _, secret := range []string{"", "x", proxySecretOfTests} {
+			if c, err := with(env, secret); err != nil || c.ProxySecret != "" {
+				t.Errorf("%s: ProxySecret = %q, %v; want none", env, c.ProxySecret, err)
+			}
+		}
+	}
+}
+
+// A backup before migrations needs it too.
+func TestPGDumpIsReadWithoutBackups(t *testing.T) {
+	c, err := load(valid(map[string]string{"BACKUP_PG_DUMP": "/opt/pg_dump"}), usual())
+	if err != nil || c.Backup != nil || c.PGDump != "/opt/pg_dump" {
+		t.Errorf("PGDump = %q, %v; want the path", c.PGDump, err)
 	}
 }
 
