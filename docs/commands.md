@@ -123,6 +123,8 @@ Shows the live version, how long it runs, whether the address shows it, and what
 | `running`, `uptimeSeconds`, `memoryBytes` | of the app |
 | `alsoRunning` | versions that run beside it. There are some only during a deploy, or after one that was broken off |
 | `diskBytes` | of the folder of the app, with its versions, logs and backups |
+| `webServerDiffers` | `true` if the web server has another `PORT` or `PROXY_SECRET` than the settings; then [no version can start](deploy.md#if-setup-goes-wrong) until `null setup` has run |
+| `scripts` | a short hash of the scripts on the server. Empty if they are older than this value |
 | `app` | what [`app status`](#app-status) says; `null` if it does not answer |
 
 ### `null logs`

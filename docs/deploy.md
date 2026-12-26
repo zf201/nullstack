@@ -73,6 +73,7 @@ You can also connect it at once. Then visitors see "Starting, one moment." until
 | `.env` | the settings, readable only by your account |
 | `remote.sh` | the only script that the two keys may run |
 | `run.sh` | keeps the app running |
+| `web-folder` | the path of the web folder, so that `remote.sh` can compare `.htaccess` with `.env` |
 | `restart-due` | only there while the app runs with settings from before a change |
 | `before-setup/` | how things were before: copies of `.htaccess`, `start.php`, the crontab and `authorized_keys`, each if there was one |
 
@@ -112,7 +113,7 @@ null env set SMTP_URL
 null env remove REDIS_URL
 ```
 
-`set` asks for the value without showing it. A long one can come from a file or another program: `null env set BACKUP_SECRET_KEY < secret.txt`. After a new `DATABASE_URL`, it also tries whether the database answers. The app reads its settings only when it starts, so both offer to restart it. Visitors do not notice that: the app is first tried with the new settings, and if it does not start with them, the one that runs goes on. If you say no, the server remembers that a restart is due: `null env` says so, and the next `null setup` does it.
+`set` asks for the value without showing it. A long one can come from a file or another program: `null env set BACKUP_SECRET_KEY < secret.txt`. After a new `DATABASE_URL`, it also tries whether the database answers. The app reads its settings only when it starts, so both offer to restart it. Visitors do not notice that: the app is first tried with the new settings, and if it does not start with them, the one that runs goes on. Afterwards `null` looks whether the address shows it. If you say no, the server remembers that a restart is due: `null env` says so, and the next `null setup` does it.
 
 [Settings](settings.md) explains each of them. `PORT` and `PROXY_SECRET` have to be the same for the app and for the web server, so `null setup` makes them. For another secret:
 
@@ -121,7 +122,7 @@ null env remove PROXY_SECRET
 null setup
 ```
 
-This restarts the app and changes `.htaccess` in the same moment, in which visitors can see an error. If the connection breaks in the middle, run `null setup` again: it finishes the work.
+This restarts the app and changes `.htaccess` in the same moment, in which visitors can see an error. If the connection breaks in the middle, run `null setup` again: it finishes the work. Until then, `null` refuses to restart the app or to change its version, because visitors would get an error.
 
 ## Deploy
 
@@ -227,7 +228,9 @@ The app reads its settings only when it starts. `null env set` offers a restart 
 | the server does not accept a key | some hosts want each key approved in their control panel; the message names the folder with the files to add there. Then run `null setup` again |
 | null could not find out whether both keys work | the connection broke, or the server lets nobody in for a while after failed logins. The keys stay. Run `null setup` again in some minutes |
 | another null setup is trying this web folder | wait until it is done, or a minute after it was broken off |
-| visitors get 403, because the app has another `PROXY_SECRET` | `null restart` |
+| visitors get 403, because the app has another `PROXY_SECRET` | `null setup`: it brings `.env`, `.htaccess` and the app together |
+| the web server has another `PORT` or `PROXY_SECRET` than the settings | `null setup`, which changes both together. It says this if a setup was broken off, or somebody changed one of them by hand. Until then nothing starts, neither with `null deploy` nor with `null rollback` or `null restart`, because visitors would get an error. What runs goes on, but would not after a crash or a restart of the server, so do it soon |
+| the scripts on the server are not those of this null | `null setup` brings them up to date. It says this after `null update`. If a colleague has a newer `null` than you, update yours first. `null status` and `null logs` work all the same |
 | the server does not limit a key, or lets it set `BASH_ENV` | the keys are taken out again, because they would open the whole account. Ask the host for what the message says |
 | the web server answers 500 with the `.htaccess` of null | right after a change, the old state is back already. Later, `null setup` offers to put the web folder back as it was. Look into the error log, in the control panel, and at your own lines in the file |
 | this account cannot read a file | nothing was changed there. Look at its rights with `ls -l` |
