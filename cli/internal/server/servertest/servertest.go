@@ -200,3 +200,24 @@ func (s *Server) GoLive(base, version, broken string) {
 	run(app, fmt.Sprintf("put %s %x", version, sha256.Sum256(app)))
 	run(nil, "activate "+version)
 }
+
+// Postgres runs one beside the server, which finds it at 127.0.0.1 and the port, as on many
+// hosting accounts. The superuser postgres has the password root-secret. query runs SQL as
+// that user.
+func (s *Server) Postgres(image, port string) (query func(database, sql string) string) {
+	s.t.Helper()
+	name := s.Name + "-db" + port
+	s.t.Cleanup(func() { exec.Command("docker", "rm", "-f", "-v", name).Run() })
+	command(s.t, nil, "docker", "run", "-d", "--name", name, "--network", "container:"+s.Name, "-e", "POSTGRES_PASSWORD=root-secret",
+		"-e", "PGPASSWORD=root-secret", "-e", "POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256", image, "-p", port)
+	psql := []string{"exec", name, "psql", "-X", "-A", "-t", "-q", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", port, "-U", "postgres", "-d"}
+	for deadline := time.Now().Add(60 * time.Second); exec.Command("docker", append(psql, "postgres", "-c", "SELECT 1")...).Run() != nil; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			s.t.Fatal("Postgres does not start")
+		}
+	}
+	return func(database, sql string) string {
+		s.t.Helper()
+		return strings.TrimSpace(command(s.t, nil, "docker", append(psql, database, "-c", sql)...))
+	}
+}

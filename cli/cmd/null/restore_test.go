@@ -1,0 +1,202 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fetchDev adds the commands of a real project that null restore calls to the stand-in. The
+// backup of a test lies in the file "plain" of the project, and is good unless "damaged"
+// is there.
+const fetchDev = `case "backup":
+		if os.Args[2] == "list" {
+			fmt.Println("daily/shop-127.0.0.1-20260131T030000Z-v1.dump.age   3 KB   2 h old")
+			fmt.Fprintln(os.Stderr, "✗ the newest backup is too old")
+			os.Exit(1)
+		}
+		plain, err := os.ReadFile("plain")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "✗ was made for another key than the private key here")
+			os.Exit(1)
+		}
+		if _, err := os.Stat("damaged"); err == nil {
+			os.Stdout.Write(plain[:len(plain)/2])
+			fmt.Fprintln(os.Stderr, "✗ the backup is damaged")
+			os.Exit(1)
+		}
+		os.Stdout.Write(plain)
+	case "fail":`
+
+func address(port, database string) string {
+	return "postgres://ana:s%2Fc%40ret@127.0.0.1:" + port + "/" + database + "?sslmode=disable"
+}
+
+func TestRestore(t *testing.T) {
+	s := newShop(t)
+	write(t, s.root, "cmd/dev/main.go", strings.Replace(fakeDev, `case "fail":`, fetchDev, 1))
+	const port = "5433"
+	query := s.Postgres("postgres:17-alpine", port)
+	query("postgres", `CREATE ROLE ana LOGIN PASSWORD 's/c@ret'`)
+	for _, name := range []string{"shop", "next", "third", "used", "fourth", "fifth"} {
+		query("postgres", "CREATE DATABASE "+name+" OWNER ana")
+	}
+	asAna := func(database, sql string) { query(database, "SET ROLE ana; "+sql) }
+	asAna("shop", `CREATE TABLE goose_db_version (id int); INSERT INTO goose_db_version VALUES (0), (1);
+		CREATE TABLE customers AS SELECT i AS id, 'č' || i AS name FROM generate_series(1, 5000) AS i; CREATE TABLE river_job AS SELECT 7 AS id;
+		CREATE TYPE color AS ENUM ('red')`)
+	asAna("used", "CREATE VIEW v AS SELECT 1")
+	query("shop", "CREATE EXTENSION pg_trgm")
+	query("next", "CREATE EXTENSION pg_trgm") // that belongs to the host, so the database counts as empty
+
+	s.ends(s.terminal("restore", "backups/a.dump"), 1, "o version is live")
+	live := "20270101-120000-abcdef1"
+	s.GoLive(appFolder, live, "")
+	s.Shell(`sed -i "s|^DATABASE_URL=.*|DATABASE_URL=$1|" apps/shop/.env`, address(port, "shop"))
+	dump := "20260131T140731Z-v1.dump"
+	s.Shell(`mkdir -p apps/shop/backups; PGPASSWORD=root-secret pg_dump -Fc -h 127.0.0.1 -p `+port+` -U postgres shop > "apps/shop/backups/$1"`, dump)
+	write(t, s.root, "plain", s.Shell(`cat "apps/shop/backups/$1"`, dump))
+	asAna("shop", "INSERT INTO customers VALUES (5001, 'entered since')")
+	inStorage := "daily/shop-127.0.0.1-20260131T030000Z-v1.dump.age"
+
+	running := func() string { return s.Shell(`pgrep -xf './app serve' || true`) }
+	pid := running()
+	env := s.Shell(`cat apps/shop/.env`)
+	untouched := func(what string) {
+		t.Helper()
+		if running() != pid || s.Shell(`cat apps/shop/.env`) != env || query("shop", "SELECT count(*) FROM customers") != "5001" {
+			t.Errorf("%s: something has changed", what)
+		}
+	}
+
+	t.Log("the list, also without a person")
+	code, stdout, stderr := finish(t, s.null("restore"))
+	for _, text := range []string{inStorage, "! the newest backup is too old", "backups/" + dump, "less than a minute old"} {
+		if !strings.Contains(stdout, text) {
+			t.Errorf("the list has no %q", text)
+		}
+	}
+	if code != 0 {
+		t.Errorf("restore = %d, %s\n%s", code, stderr, stdout)
+	}
+
+	t.Log("what cannot be restored")
+	for name, says := range map[string]string{
+		"backups/other.dump":     "here is no backups/other.dump",
+		"../.env":                "not the name of a backup",
+		"backups/../../x.dump":   "not the name of a backup",
+		"daily/$(id)-x.dump.age": "not the name of a backup",
+	} {
+		s.ends(s.terminal("restore", name), 1, says)
+	}
+	os.Rename(filepath.Join(s.root, "plain"), filepath.Join(s.root, "hidden"))
+	s.ends(s.terminal("restore", inStorage), 1, "he backup cannot be read", "another key")
+	os.Rename(filepath.Join(s.root, "hidden"), filepath.Join(s.root, "plain"))
+	untouched("a backup that is not there")
+
+	t.Log("databases that do not fit")
+	session := s.terminal("restore", inStorage)
+	session.Expect("What people have entered since then is not in it")
+	session.Expect("If somebody has broken in")
+	for _, c := range [][2]string{
+		{"mysql://a", "must start with postgres://"},
+		{strings.Replace(address(port, "next"), "s%2Fc", "wrong", 1), "It does not accept the password"},
+		{address(port, "nowhere"), "There is no database with the name"},
+		{"postgres://postgres:root-secret@127.0.0.1:" + port + "/next", "superuser"},
+		{address(port, "postgres"), "may not make tables"},
+		{address(port, "used"), "not empty"},
+		{address(port, "shop"), "This is the database that the app has now"},
+	} {
+		session.Answer("Address of the new database:", c[0])
+		session.Expect(c[1])
+	}
+	session.Expect("psql -h 127.0.0.1 -p " + port + " -U ana -d shop -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'")
+	session.Answer("Address of the new database:", address(port, "next"))
+	session.Answer("Type shop to ", "yes")
+	s.ends(session, 1, "nothing was changed")
+	untouched("a person who does not agree")
+	if out := session.Output(); strings.Contains(out, "c%40ret") || strings.Contains(out, "c@ret") || strings.Contains(out, "root-secret") {
+		t.Error("an address is on the screen")
+	}
+
+	answer := func(database, name string, more ...string) (session interface {
+		End() int
+		Output() string
+	}) {
+		t.Helper()
+		p := s.terminal(append([]string{"restore", name}, more...)...)
+		p.Answer("Address of the new database:", address(port, database))
+		p.Answer("Type shop to ", "shop")
+		return p
+	}
+
+	t.Log("a backup that is that is cut off: all or nothing")
+	write(t, s.root, "damaged", "")
+	got := answer("next", inStorage)
+	if code := got.End(); code != 1 || !strings.Contains(got.Output(), "the backup is damaged") || !strings.Contains(got.Output(), "To start it with that: null restart") || !strings.Contains(got.Output(), "still empty") {
+		t.Errorf("exit code %d\n%s", code, got.Output())
+	}
+	os.Remove(filepath.Join(s.root, "damaged"))
+	if running() != "" || s.Shell(`cat apps/shop/.env`) != env || query("next", "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'") != "0" {
+		t.Error("it runs, or something was changed")
+	}
+
+	t.Log("from the storage, while the app is stopped")
+	got = answer("next", inStorage)
+	if code := got.End(); code != 0 {
+		t.Errorf("exit code %d", code)
+	}
+	t.Log(got.Output())
+	for _, text := range []string{"✓ Stop", "✓ Load", "✓ Migrate", "✓ Settings", "✓ Start", "✓ Address", "5000  customers", "database-before-"} {
+		if !strings.Contains(got.Output(), text) {
+			t.Errorf("it does not say %q", text)
+		}
+	}
+	if strings.Contains(got.Output(), "c%40ret") {
+		t.Error("an address is on the screen")
+	}
+	want := strings.Replace(env, address(port, "shop"), address(port, "next"), 1)
+	if s.Shell(`cat apps/shop/.env`) != want || s.Shell(`cat apps/shop/database-before-*; stat -c %a apps/shop/database-before-*`) != "DATABASE_URL="+address(port, "shop")+"\n600\n" {
+		t.Error("the settings are not right")
+	}
+	if n := query("next", "SELECT (SELECT count(*) FROM customers) || ' ' || (SELECT count(*) FROM river_job)"); n != "5000 0" {
+		t.Errorf("rows and jobs: %s", n)
+	}
+	if n := query("shop", "SELECT (SELECT count(*) FROM customers) || ' ' || (SELECT count(*) FROM river_job)"); n != "5001 1" {
+		t.Errorf("the old database has %s", n)
+	}
+	if left := s.Shell(`ls -A apps/shop | grep -e htaccess-null -e stopped || true; ls apps/shop/tables`); left != "apps/shop/tables\n" {
+		t.Errorf("in the folder of the app: %s", left)
+	}
+	if code, stdout, _ := finish(t, s.null("status")); code != 0 {
+		t.Errorf("status = %d\n%s", code, stdout)
+	}
+
+	t.Log("from the server, with the jobs")
+	got = answer("third", dump, "--keep-jobs")
+	if code := got.End(); code != 0 || !strings.Contains(got.Output(), "may go out a second time") {
+		t.Errorf("exit code %d\n%s", code, got.Output())
+	}
+	if n := query("third", "SELECT count(*) FROM river_job"); n != "1" {
+		t.Errorf("%s jobs", n)
+	}
+
+	t.Log("steps that fail say how the app is")
+	s.GoLive(appFolder, "20270102-120000-abcdef2", "migrate")
+	env = s.Shell(`cat apps/shop/.env`)
+	got = answer("fourth", dump)
+	if code := got.End(); code != 1 || !strings.Contains(got.Output(), "Migrate: migration 2 failed") || !strings.Contains(got.Output(), "has its old database, which has not changed") || s.Shell(`cat apps/shop/.env`) != env || running() != "" {
+		t.Errorf("exit code %d\n%s", code, got.Output())
+	}
+	restart := s.terminal("restart")
+	restart.Answer("Start it now?", "yes")
+	s.ends(restart, 0, "✓ Start")
+
+	s.GoLive(appFolder, "20270103-120000-abcdef3", "")
+	s.Shell(`echo SMTP_URL=smtp://only-on-trial >> apps/shop/.env`)
+	got = answer("fifth", dump)
+	if code := got.End(); code != 1 || !strings.Contains(got.Output(), "refuses the password") || !strings.Contains(got.Output(), "has the new database") || !strings.Contains(got.Output(), "database-before-") || running() != "" {
+		t.Errorf("exit code %d\n%s", code, got.Output())
+	}
+}

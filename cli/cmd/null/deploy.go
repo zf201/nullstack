@@ -173,23 +173,32 @@ func few(list []string, most int) []string {
 	return append(slices.Clone(list[:most]), fmt.Sprintf("and %d more", len(list)-most))
 }
 
-// check runs null check of the project, which writes its own lines.
-func (d *deployment) check() error {
+// tool builds the commands of the project, and returns the program.
+func (c *serverCommand) tool() (binary string, err error) {
 	signals, over := make(chan os.Signal, 1), make(chan struct{})
 	defer close(over)
 	go func() {
 		select {
-		case <-d.ctx.Done():
+		case <-c.ctx.Done():
 			signals <- os.Interrupt
 		case <-over:
 		}
 	}()
-	binary, stopped, err := build(d.root, signals)
+	binary, stopped, err := build(c.root, signals)
 	if stopped != nil {
-		return context.Canceled
+		return "", context.Canceled
 	}
 	if err != nil {
-		return fmt.Errorf("the commands of this project cannot be built: %w", err)
+		return "", fmt.Errorf("the commands of this project cannot be built: %w", err)
+	}
+	return binary, nil
+}
+
+// check runs null check of the project, which writes its own lines.
+func (d *deployment) check() error {
+	binary, err := d.tool()
+	if err != nil {
+		return err
 	}
 	cmd := exec.CommandContext(d.ctx, binary, "check")
 	cmd.Dir = d.root

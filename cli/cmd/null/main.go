@@ -92,6 +92,19 @@ rollback starts it. It uses your normal access with ssh, and needs a person at a
 terminal.
 
   null stop`},
+	{group: serverGroup, name: "restore", summary: "give the app the data of a backup, in a new database", flags: []string{"--keep-jobs"}, takes: "[backup]", run: restoreCommand, help: `
+Without a name it lists the backups: those in the storage, and those that deploys
+have left on the server. With one it asks for the address of a new, empty
+database, stops the app, loads the backup there, applies the migrations of the
+live version, and starts the app with it. The old database does not change.
+
+What was entered after the backup is not in it. It needs a person at a terminal.
+The private key of the backups stays on this computer.
+
+  --keep-jobs   keep the jobs that were waiting, such as mails not yet sent
+
+  null restore
+  null restore daily/<file>`},
 	{group: serverGroup, name: "status", summary: "show how the app on the server is", flags: []string{"--json"}, run: statusCommand, help: `
 The version, the database, failed jobs, backups, and what the address shows. It
 changes nothing, and works without a person. The exit code is 1 if something is

@@ -48,6 +48,11 @@ func (f facts) yes(name string) bool { return f.one(name) == "yes" }
 
 // call runs a function of setup.sh. The script and its arguments are the input of bash.
 func (a *Account) call(ctx context.Context, what string, args ...string) (facts, error) {
+	return a.send(ctx, nil, what, args...)
+}
+
+// send is call for a function that reads a stream: it comes right behind the script.
+func (a *Account) send(ctx context.Context, stream io.Reader, what string, args ...string) (facts, error) {
 	var input strings.Builder
 	var out remote.Limited
 	// Between { and }, bash runs nothing before it has all of it. So a value that a broken
@@ -56,8 +61,15 @@ func (a *Account) call(ctx context.Context, what string, args ...string) (facts,
 	for _, arg := range append([]string{a.Folder, a.Web, what}, args...) {
 		input.WriteString(" " + server.ShellQuote(arg))
 	}
-	input.WriteString(" < /dev/null\nexit\n}\n")
-	err := a.Conn.Run(ctx, strings.NewReader(input.String()), &out, "bash --noprofile --norc -s")
+	var stdin io.Reader
+	if stream == nil {
+		input.WriteString(" < /dev/null\nexit\n}\n")
+		stdin = strings.NewReader(input.String())
+	} else {
+		input.WriteString("\nexit\n}\n") // bash reads its own input by the letter, so nothing of the stream is lost
+		stdin = io.MultiReader(strings.NewReader(input.String()), stream)
+	}
+	err := a.Conn.Run(ctx, stdin, &out, "bash --noprofile --norc -s")
 	if out.Over() {
 		return nil, remote.ErrTooMuch
 	}

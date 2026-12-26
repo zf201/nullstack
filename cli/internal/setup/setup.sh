@@ -831,39 +831,203 @@ stop() {
   ((code == 0)) || exit "$((code <= 3 ? code : 1))"
 }
 
-# database: whether the database fits. The password is only in the environment of psql,
-# which other users cannot see.
-database() {
-  local url form answer file=pg_dump
-  value DATABASE_URL
-  url=$REPLY
-  [ -n "$url" ] || return
-  has psql || { tell database unknown; return; }
-  form='^postgres(ql)?://([^:@/?]*)(:([^@/?]*))?@(\[[^]]*\]|[^:/?]*)(:([0-9]+))?/([^?]*)(\?(.*))?$'
-  [[ $url =~ $form ]] || { tell database unknown; return; }
+# reach <DATABASE_URL> tells psql and pg_restore about a database through their environment,
+# which other users cannot see. It fails if it does not understand the address.
+reach() {
+  local form='^postgres(ql)?://([^:@/?]*)(:([^@/?]*))?@(\[[^]]*\]|[^:/?]*)(:([0-9]+))?/([^?]*)(\?(.*))?$'
+  [[ $1 =~ $form ]] || return 1
   local user=${BASH_REMATCH[2]} password=${BASH_REMATCH[4]} host=${BASH_REMATCH[5]} port=${BASH_REMATCH[7]} name=${BASH_REMATCH[8]} query=${BASH_REMATCH[10]} ssl=''
+  [[ "&$query" =~ \&(host|hostaddr|port|user|dbname|database)= ]] && return 1
   [[ "&$query&" =~ \&sslmode=([a-z-]+)\& ]] && ssl=${BASH_REMATCH[1]}
   decode "$user" && user=$REPLY
   decode "$password" && password=$REPLY
   decode "$name" && name=$REPLY
   host=${host#[} host=${host%]}
-  answer=$(PGUSER=$user PGPASSWORD=$password PGHOST=$host PGPORT=${port:-5432} PGDATABASE=$name PGSSLMODE=${ssl:-prefer} PGCONNECT_TIMEOUT=10 PGPASSFILE=/dev/null \
-    psql -X -w -A -t -F ' ' -c "SELECT current_setting('server_version_num'), pg_encoding_to_char(encoding), datcollate FROM pg_database WHERE datname = current_database()" 2>&1)
-  # What psql says can have the address and the name, so only its kind is passed on.
-  case $answer in
-    [0-9]*\ *) tell database "$answer" ;;
-    *'password authentication failed'* | *'no password supplied'*) tell database password ;;
-    *'role "'*'" does not exist'*) tell database user ;;
-    *'database "'*'" does not exist'*) tell database name ;;
-    *'could not translate host name'*) tell database host ;;
-    *'onnection refused'*) tell database refused ;;
-    *'no pg_hba.conf entry'* | *'permission denied for database'*) tell database forbidden ;;
-    *SSL*) tell database ssl ;;
-    *) tell database silent ;;
+  export PGUSER=$user PGPASSWORD=$password PGHOST=$host PGPORT=${port:-5432} PGDATABASE=$name PGSSLMODE=${ssl:-prefer} PGCONNECT_TIMEOUT=10 PGPASSFILE=/dev/null
+}
+
+# query <DATABASE_URL> <SQL>: the answer, with spaces between the columns, or what psql says.
+query() { (reach "$1" && psql -X -w -A -t -F ' ' -c "$2" 2>&1); }
+
+# kind <what psql says> sets REPLY to the kind of an error: the text can have the address and
+# the name, so it is not passed on. It fails if the text is an answer.
+kind() {
+  case $1 in
+    [0-9]*\ *) return 1 ;;
+    *'password authentication failed'* | *'no password supplied'*) REPLY=password ;;
+    *'role "'*'" does not exist'*) REPLY=user ;;
+    *'database "'*'" does not exist'*) REPLY=name ;;
+    *'could not translate host name'*) REPLY=host ;;
+    *'onnection refused'*) REPLY=refused ;;
+    *'no pg_hba.conf entry'* | *'permission denied for database'*) REPLY=forbidden ;;
+    *SSL*) REPLY=ssl ;;
+    *) REPLY=silent ;;
   esac
+}
+
+# database: whether the database fits.
+database() {
+  local url answer file=pg_dump
+  value DATABASE_URL
+  url=$REPLY
+  [ -n "$url" ] || return
+  has psql && (reach "$url") || { tell database unknown; return; }
+  answer=$(query "$url" "SELECT current_setting('server_version_num'), pg_encoding_to_char(encoding), datcollate FROM pg_database WHERE datname = current_database()")
+  if kind "$answer"; then tell database "$REPLY"; else tell database "$answer"; fi
   value BACKUP_PG_DUMP
   [ -z "$REPLY" ] || file=$REPLY
   tell pg_dump "$("$file" --version 2>/dev/null | grep -o '[0-9][0-9.]*' | head -n 1)"
+}
+
+# ---- null restore ----
+#
+# Everything here is for a new database: the one that the app has is only asked what it is.
+# The app is stopped before, and each step makes sure that it still is.
+
+# dumps tells the backups that deploys have left here, the newest first.
+dumps() {
+  local line
+  while IFS= read -r line; do tell dump "$line"; done < <(find "$base/backups" -maxdepth 1 -type f -name '*.dump' -printf '%T@ %s %f\n' 2>/dev/null | sort -rn)
+}
+
+# tool sets RESTORE to pg_restore, better the one beside the pg_dump of the app.
+tool() {
+  RESTORE=pg_restore
+  value BACKUP_PG_DUMP
+  [[ $REPLY != */* || ! -x ${REPLY%/*}/pg_restore ]] || RESTORE=${REPLY%/*}/pg_restore
+  has "$RESTORE"
+}
+version_of() { "$1" --version 2>/dev/null | grep -o '[0-9][0-9.]*' | head -n 1; }
+
+# What belongs to the user of a database: tables and the like, functions, types.
+OBJECTS="(SELECT count(*) FROM (
+  SELECT 'pg_class'::regclass AS class, oid, relnamespace AS schema FROM pg_class WHERE relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+  UNION ALL SELECT 'pg_proc'::regclass, oid, pronamespace FROM pg_proc
+  UNION ALL SELECT 'pg_type'::regclass, oid, typnamespace FROM pg_type WHERE typtype IN ('d', 'e')) AS o
+  JOIN pg_namespace AS n ON n.oid = o.schema
+  WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+    AND NOT EXISTS (SELECT FROM pg_depend AS d WHERE d.classid = o.class AND d.objid = o.oid AND d.deptype = 'e'))"
+IDENTITY="(SELECT oid FROM pg_database WHERE datname = current_database()) || '-' || extract(epoch FROM pg_postmaster_start_time())"
+
+# try_new <DATABASE_URL>: whether a backup can go there. It tells "fits" with the version of the
+# server, its identity, whether the user is a superuser and may make tables, and the
+# number of things in it.
+try_new() {
+  local answer old
+  tool && tell pg_restore "$(version_of "$RESTORE")"
+  has psql || { tell database no_psql; return; }
+  (reach "$1") || { tell database unknown; return; }
+  answer=$(query "$1" "SELECT current_setting('server_version_num'), $IDENTITY,
+    (SELECT rolsuper FROM pg_roles WHERE rolname = current_user), coalesce(has_schema_privilege(to_regnamespace('public'), 'CREATE'), false), $OBJECTS")
+  if kind "$answer"; then tell database "$REPLY"; return; fi
+  tell fits "$answer"
+  value DATABASE_URL
+  old=$REPLY
+  if [ "$old" = "$1" ]; then
+    tell same yes
+  elif [ -n "$old" ]; then
+    old=$(query "$old" "SELECT 1, $IDENTITY")
+    [ "${old#1 }" != "$(cut -d ' ' -f 2 <<< "$answer")" ] || tell same yes
+  fi
+}
+
+# token tells what is in the file stopped now, see held.
+token() { tell token "$(tail -n 1 "$base/stopped" 2>/dev/null)"; }
+
+# held <token> keeps deploys away until the end of this call, and makes sure that nobody has
+# started the app since null has stopped it.
+held() {
+  exec 9>> "$base/deploy.lock" || fail "cannot write to $base; is the disk full?"
+  flock -w 20 9 || { echo "another deploy is running" >&2; exit 2; }
+  [ -n "$1" ] && [ "$(tail -n 1 "$base/stopped" 2>/dev/null)" = "$1" ] || { echo "somebody has started the app in the meantime, so nothing more was done" >&2; exit 2; }
+  trap '' HUP INT TERM PIPE
+}
+
+# load <token> <DATABASE_URL> <file in backups, or - for standard input> <keep or drop>: all
+# or nothing. If the connection breaks, the backup is not complete, and nothing stays.
+load() {
+  local said code file=$3 url=$2 server answer
+  held "$1"
+  tool || fail "this server has no pg_restore"
+  if [ "$file" != - ]; then
+    exec < "$base/backups/$file" || fail "cannot read backups/$file"
+  fi
+  server=$(query "$url" "SHOW server_version_num")
+  [[ $server =~ ^[0-9]+$ ]] || fail "the new database does not answer"
+  said=$(mktemp "$base/.htaccess-null-XXXXXX") || fail "cannot write to $base; is the disk full?"
+  if (($(version_of "$RESTORE" | cut -d . -f 1) >= 17 && server < 170000)); then
+    load_older "$url" > /dev/null 2> "$said"
+  else
+    # The name of the database comes from the environment too.
+    (reach "$url" && timeout 10800 "$RESTORE" --single-transaction --no-owner --no-privileges --no-comments --no-password --dbname=connect_timeout=10) > /dev/null 2> "$said"
+  fi
+  code=$?
+  answer=$(tail -n 5 "$said" | cut -c 1-300)
+  rm -f "$said"
+  ((code != 124)) || answer="it took longer than 3 hours"
+  ((code == 0)) || fail "$answer"
+  [[ $(query "$url" "SELECT count(*), '' FROM goose_db_version") == [1-9]* ]] || fail "it is loaded, but has no migrations, so it is no backup of this app"
+  [ "$4" = keep ] || answer=$(query "$url" "SET lock_timeout = '10s'; TRUNCATE river_job") && [[ $answer != *ERROR* ]] || fail "it is loaded, but the jobs that were waiting could not be deleted"
+  while IFS= read -r answer; do tell rows "$answer"; done < <(reach "$url" && psql -X -w -A -t -q -F ' ' 2>/dev/null << 'END'
+SET statement_timeout = '60s';
+SELECT format('SELECT count(*), %L FROM %I.%I', relname, nspname, relname)
+FROM pg_class JOIN pg_namespace AS n ON n.oid = relnamespace
+WHERE relkind IN ('r', 'p') AND nspname !~ '^pg_' AND nspname <> 'information_schema' AND relname !~ '^(goose_|river_)'
+ORDER BY pg_table_size(pg_class.oid) DESC, relname LIMIT 8 \gexec
+END
+  )
+}
+
+# load_older is for a pg_restore from version 17 on and an older server, which does not know
+# one of the settings that it makes. psql gets the SQL without it, and all of it or no COMMIT.
+# \restrict keeps SQL that somebody has hidden in a backup from giving orders to psql.
+load_older() {
+  local psql=psql
+  [[ $RESTORE != */* || ! -x ${RESTORE%/*}/psql ]] || psql=${RESTORE%/*}/psql
+  (
+    reach "$1" || exit 1
+    set -o pipefail
+    {
+      echo 'BEGIN;'
+      if timeout 10800 "$RESTORE" --no-owner --no-privileges --no-comments --file=- | awk '
+        /^\\restrict / { safe = 1 }
+        !safe && !/^(--.*)?$/ { print "this pg_restore is too old to be safe here" > "/dev/stderr"; exit 1 }
+        NR < 60 && $0 == "SET transaction_timeout = 0;" { next }
+        { print }'; then echo 'COMMIT;'; else echo "the backup is not complete" >&2; false; fi
+    } | "$psql" -X -w -q -v ON_ERROR_STOP=1
+  )
+}
+
+# upgrade <token> <DATABASE_URL>: the migrations of the live version, which may be newer than
+# the backup. The address is only in the environment, where it wins over .env.
+upgrade() {
+  held "$1"
+  local name version
+  version=$(live)
+  [ -n "$version" ] || fail "no version is live"
+  cd "$base" || exit 1
+  (
+    for name in $(compgen -e); do export -n "${name?}"; done
+    export PATH HOME LC_ALL=C LOG_FILE=logs/app.log DATABASE_URL=$2
+    exec timeout -k 20 3600 "releases/$version/app" migrate < /dev/null >&2
+  ) || fail "the migrations failed"
+}
+
+# save <token> <line for .env>: the app has the new database from its next start on. The
+# address of the old one stays in a file, because nobody may have it elsewhere.
+save() {
+  local old
+  held "$1"
+  lock
+  value DATABASE_URL
+  old=$REPLY
+  due
+  if [ -n "$old" ] && [ "DATABASE_URL=$old" != "$2" ]; then
+    replace "$base/database-before-$(date -u +%Y%m%d-%H%M%S)" 600 "DATABASE_URL=$old"$'\n'
+    tell old "$(find "$base" -maxdepth 1 -name 'database-before-*' | sort | tail -n 1)"
+  fi
+  put DATABASE_URL "$2"
+  rm -f "$base/tables" # the next start writes down those of this database
 }
 
 # decode sets REPLY to a text without its %40 and the like.
@@ -881,7 +1045,7 @@ main() {
   begin='# BEGIN nullstack' end='# END nullstack'
   cron_begin="# BEGIN nullstack $base" cron_end="# END nullstack $base"
   case $what in
-    look | folder | settings | try_begin | try_way | try_back | try_end | proven | connect | disconnect | unstart | started | schedule | keys | restart | stop | database | hello) "$what" "$@" ;;
+    look | folder | settings | try_begin | try_way | try_back | try_end | proven | connect | disconnect | unstart | started | schedule | keys | restart | stop | database | dumps | try_new | token | load | upgrade | save | hello) "$what" "$@" ;;
     list) [ -e "$base/remote.sh" ] || fail "there is no app of null in $base"; tell live "$(live)"
       [ ! -e "$base/restart-due" ] || tell restart_due yes
       [ ! -e "$base/stopped" ] || tell stopped yes
