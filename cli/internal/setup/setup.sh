@@ -32,9 +32,17 @@ trim() {
 }
 
 # replace <file> <mode> <content> [group]: writes a new file and moves it into place, so
-# that a full disk or a lost connection never leaves half a file. The name begins like
-# .htaccess, which web servers never show to visitors.
+# that a full disk or a lost connection never leaves half a file.
 replace() {
+  prepare "$@"
+  mv -f "$NEXT" "$1" && return
+  rm -f "$NEXT"
+  fail "cannot write $1; is the disk full?"
+}
+
+# prepare does the part of replace that needs space on the disk, and sets NEXT to the new
+# file. Its name begins like .htaccess, which web servers never show to visitors.
+prepare() {
   local next
   next=$(mktemp "${1%/*}/.htaccess-null-XXXXXX") || fail "cannot write to ${1%/*}; is the disk full?"
   if printf %s "$3" > "$next" 2>/dev/null && [ "$(stat -c %s "$next")" = "${#3}" ] &&
@@ -43,7 +51,8 @@ replace() {
       rm -f "$next"
       denied "this account may not give $1 the group $4"
     fi
-    mv -f "$next" "$1" && return
+    NEXT=$next
+    return
   fi
   rm -f "$next"
   fail "cannot write $1; is the disk full?"
@@ -340,6 +349,7 @@ look() {
   web_real=$(cd -P -- "$web" && pwd)
   tell web "$web_real"
   tell web_mode "$(stat -c %a "$web_real")"
+  [ "$(cat "$base/web-folder" 2>/dev/null)" != "$web" ] || tell web_known yes
   tell page_sum "$(sum "$web/start.php")"
   [[ "$base_real/" != "$web_real/"* && "$web_real/" != "$base_real/"* ]] || tell nested yes
   [ -w "$web" ] || tell web_closed yes
@@ -606,15 +616,12 @@ connect() {
   lock
   local token=$1 new page='' state mode old_page='' old_mode='' notes=$base/before-setup
   shift
+  still_trying "$token" # else the mode of the web folder may be that of another try
+  touch "$base/tries/$token"
   [ "$(sum "$web/.htaccess")" = "$1" ] || moved "$web/.htaccess"
   block "$5"
-  slurp "$web/.htaccess"
-  split "$begin" "$end" < <(printf %s "$CONTENT")
-  [ -z "$broken" ] || fail "the part of null in $web/.htaccess is damaged"
-  # In front of other lines: rules before it could catch the requests.
-  if [ -n "$part" ]; then new=$before$BLOCK$after
-  elif [ -n "$before" ]; then new=$BLOCK$'\n'$before
-  else new=$BLOCK; fi
+  weave || fail "the part of null in $web/.htaccess is damaged"
+  find "$web" -maxdepth 1 -name '.htaccess-null-*' -delete # of one that was killed
 
   mode=$(tail -n 1 "$base/tries/$token" 2>/dev/null)
   [ -n "$mode" ] || mode=$(stat -L -c %a "$web")
@@ -643,10 +650,15 @@ connect() {
   # with it, and with the old one others could read the file that comes next.
   [ ! -e "$base/tries/$token" ] || note_mode "$token" ''
   [ "$(sum "$web/start.php")" = "$(printf %s "$6" | sha256sum | cut -d ' ' -f 1)" ] || replace "$web/start.php" 644 "$6"
-  local link code=0 pid=''
+  # From here on remote.sh compares .env with that file.
+  replace "$base/web-folder" 600 "$web"
+  # Before the restart, because after it a full disk would leave visitors with an error.
+  local link code=0 pid='' next
+  prepare "$web/.htaccess" "$2" "$new" "${3#-}"
+  next=$NEXT
   if [ "${7-}" = restart ]; then
     link=$(stat -c '%i %z' "$base/app")
-    (restart) 8>&- &
+    (restart both) 8>&- &
     pid=$!
     while [ "$(stat -c '%i %z' "$base/app" 2>/dev/null)" = "$link" ]; do
       kill -0 "$pid" 2>/dev/null || break
@@ -655,15 +667,36 @@ connect() {
     if [ "$(stat -c '%i %z' "$base/app" 2>/dev/null)" = "$link" ]; then
       wait "$pid"
       code=$?
+      rm -f "$next"
       exit "$((code == 0 ? 1 : code))"
     fi
+    # That took a while. Lines that somebody has changed meanwhile stay.
+    if [ "$(sum "$web/.htaccess")" != "$1" ]; then
+      if new=$(keep "$web/.htaccess" && weave && printf %sx "$new") && (prepare "$web/.htaccess" "$2" "${new%x}" "${3#-}" && mv -f "$NEXT" "$next"); then
+        tell changed yes
+      else
+        # Both must fit now, so the file of before the restart goes there all the same.
+        tell changed lost
+      fi
+    fi
   fi
-  replace "$web/.htaccess" "$2" "$new" "${3#-}"
+  mv -f "$next" "$web/.htaccess" || fail "cannot write $web/.htaccess. The app may have other settings than the web server now, and visitors get an error: run null setup again"
   [ -z "$pid" ] || wait "$pid" || exit
   [ ! -e "$notes/first.next" ] || mv -f "$notes/first.next" "$notes/first"
   tell sum "$(sum "$web/.htaccess")"
   tell page_sum "$(sum "$web/start.php")"
   tell web_mode "$(stat -L -c %a "$web")"
+}
+
+# weave sets new to .htaccess with BLOCK in it, and part. It fails if the part is damaged.
+weave() {
+  slurp "$web/.htaccess"
+  split "$begin" "$end" < <(printf %s "$CONTENT")
+  [ -z "$broken" ] || return 1
+  # In front of other lines: rules before it could catch the requests.
+  if [ -n "$part" ]; then new=$before$BLOCK$after
+  elif [ -n "$before" ]; then new=$BLOCK$'\n'$before
+  else new=$BLOCK; fi
 }
 
 # back <copy or -> <file>
@@ -777,13 +810,14 @@ keys() {
   replace "$file" "$mode" "$content"
 }
 
-# restart: starts the live version again, so that it reads its settings. It is tried first,
-# and if it does not work, what runs goes on.
+# restart <both or nothing>: starts the live version again, so that it reads its settings. It
+# is tried first, and if it does not work, what runs goes on. remote.sh refuses if .htaccess
+# has another PORT or PROXY_SECRET than .env; both says that the caller changes it now.
 restart() {
   local version
   version=$(live)
   [ -n "$version" ] || fail "no version is live"
-  SSH_ORIGINAL_COMMAND="activate $version" bash "$base/remote.sh" deploy >&2
+  SSH_ORIGINAL_COMMAND="activate $version" bash "$base/remote.sh" deploy "${1-}" >&2
   local code=$?
   ((code <= 3)) || code=1
   ((code == 0)) || exit "$code"
@@ -842,6 +876,8 @@ main() {
     look | folder | settings | try_begin | try_way | try_back | try_end | proven | connect | disconnect | unstart | started | schedule | keys | restart | database | hello) "$what" "$@" ;;
     list) [ -e "$base/remote.sh" ] || fail "there is no app of null in $base"; tell live "$(live)"
       [ ! -e "$base/restart-due" ] || tell restart_due yes
+      tell scripts "$(cat "$base/remote.sh" "$base/run.sh" | sha256sum | head -c 12)"
+      tell web "$(SSH_ORIGINAL_COMMAND=web bash "$base/remote.sh" read 2>/dev/null)"
       tell_settings ;;
     set) lock; due; put "$1" "$2"; tell live "$(live)" ;;
     *) fail "unknown: $what" ;;

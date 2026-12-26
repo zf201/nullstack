@@ -172,15 +172,24 @@ func (a *Account) Database(ctx context.Context) ([]Note, error) {
 	return databaseNotes(f.one("database"), f.one("pg_dump")), nil
 }
 
-// RestartDue reports whether the live version still runs with settings from before a change.
-func (a *Account) RestartDue(ctx context.Context) (bool, error) {
+// Standing is what decides whether a restart is needed, and whether it would do harm.
+type Standing struct {
+	Live       string // the version, or ""
+	Due        bool   // it still runs with settings from before a change
+	WebDiffers bool   // the web server has another PORT or PROXY_SECRET than .env
+	Scripts    string // compare with server.Scripts
+}
+
+// Standing asks for it.
+func (a *Account) Standing(ctx context.Context) (Standing, error) {
 	f, err := a.call(ctx, "list")
-	return f.one("live") != "" && f.yes("restart_due"), err
+	return Standing{Live: f.one("live"), Due: f.one("live") != "" && f.yes("restart_due"), WebDiffers: f.one("web") == "differs", Scripts: f.one("scripts")}, err
 }
 
 // Restart starts the live version again without a break. If it does not work with its
 // settings, the one that runs goes on, and the error says why. In it is a *remote.Failed with
-// the exit code of remote.sh: 2 is refused, 3 is that nothing runs.
+// the exit code of remote.sh: 2 is refused, such as when the web server has other settings
+// than .env, and 3 is that nothing runs.
 func (a *Account) Restart(ctx context.Context) error {
 	_, err := a.call(ctx, "restart")
 	return err

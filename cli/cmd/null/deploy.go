@@ -73,6 +73,9 @@ func (c *serverCommand) deploy() error {
 		finding{mark: fine, what: "Server", text: "this commit is live already, there is nothing to deploy"}.write(c.out)
 		return d.addressShows(d.version, true)
 	}
+	if why := needsSetup(d.before.Scripts, d.before.WebServerDiffers); why != "" {
+		return errors.New("nothing was sent to the server. " + sentence(why) + ".\nThen null deploy")
+	}
 	if err := d.show(); err != nil {
 		return err
 	}
@@ -574,6 +577,8 @@ func (d *deployment) failed(step string, err error, todo string) error {
 		todo = "Wait until null status shows only one version, and then null deploy again"
 	case !isRefusedOrFailed(err):
 		todo = "This step was not done. When the reason is solved: null deploy"
+	case failedWith(err, 2, "null setup changes both"):
+		todo = "Run null setup, and then null deploy"
 	case failedWith(err, 2, "this key may"):
 		todo = "The scripts on the server are older than this null: null setup brings them up to date. Then null deploy"
 	}

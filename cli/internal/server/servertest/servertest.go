@@ -189,10 +189,10 @@ func App(t testing.TB, version, broken string) []byte {
 }
 
 // GoLive makes a version of the stand-in the live one, past ssh. base is the folder of the
-// app, which already has the scripts and its .env.
-func (s *Server) GoLive(base, version string) {
+// app, which already has the scripts and its .env. broken is as for App.
+func (s *Server) GoLive(base, version, broken string) {
 	s.t.Helper()
-	app := App(s.t, version, "")
+	app := App(s.t, version, broken)
 	run := func(stdin []byte, asked string) {
 		s.t.Helper()
 		command(s.t, stdin, "docker", "exec", "-i", "-u", User, "-e", "SSH_ORIGINAL_COMMAND="+asked, s.Name, "bash", base+"/remote.sh", "deploy")

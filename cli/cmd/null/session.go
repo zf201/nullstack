@@ -125,6 +125,21 @@ func (s *session) login() error {
 	return nil
 }
 
+// needsSetup says why the server must not start a version now, or "". Without this check a
+// person would hear it only after the upload, or old scripts would do it in their old way.
+func needsSetup(scripts string, webServerDiffers bool) string {
+	switch {
+	case scripts != server.Scripts():
+		return "the scripts on the server are not those of this null: null setup brings them up to date"
+	case webServerDiffers:
+		return "the web server has another PORT or PROXY_SECRET than the settings of the app, so visitors would get an error: null setup changes both together"
+	}
+	return ""
+}
+
+// sentence begins a reason with a capital letter.
+func sentence(text string) string { return strings.ToUpper(text[:1]) + text[1:] }
+
 func isLost(err error) bool { _, ok := errors.AsType[*remote.Lost](err); return ok }
 
 func failedWith(err error, code int, text string) bool {

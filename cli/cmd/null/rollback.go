@@ -36,6 +36,9 @@ func (c *serverCommand) rollback() error {
 	case before.Previous == "":
 		return fmt.Errorf("the server knows no version before %s: it is the first one, or the one that a rollback has brought back.\nTo get another one, check out its commit and deploy that", before.Live)
 	}
+	if why := needsSetup(before.Scripts, before.WebServerDiffers); why != "" {
+		return errors.New("nothing was changed. " + sentence(why) + ".\nThen null rollback")
+	}
 	target := before.Previous
 	fmt.Fprintf(c.out, "%s\n\n", paint(c.out, bold, "Go back to the version before, on "+s.target.Address))
 	fmt.Fprintf(c.out, "%-12s%s\n%-12s%s\n", "from", s.describe(before.Live), "to", s.describe(target))
@@ -61,6 +64,8 @@ func (c *serverCommand) rollback() error {
 			todo = "Wait until null status shows only one version, and then decide again"
 		case !isRefusedOrFailed(err):
 			todo = "The rollback was not done. When the reason is solved: null rollback"
+		case failedWith(err, 2, "null setup changes both"):
+			todo = "Run null setup, and then null rollback"
 		case failedWith(err, 2, "this key may"):
 			todo = "The scripts on the server are older than this null: null setup brings them up to date"
 		}
@@ -179,12 +184,16 @@ func (c *serverCommand) restart() error {
 		return err
 	}
 	defer end()
-	_, live, err := account.List(c.ctx)
+	now, err := account.Standing(c.ctx)
 	if err != nil {
 		return err
 	}
+	live := now.Live
 	if live == "" {
 		return errors.New("no version is live yet, so there is nothing to restart: null deploy")
+	}
+	if why := needsSetup(now.Scripts, now.WebDiffers); why != "" {
+		return errors.New("the app was not restarted. " + sentence(why) + ".\nIt also restarts the app, if that is needed")
 	}
 	fmt.Fprintf(c.out, "%s\n\n%s\n", paint(c.out, bold, "Restart "+c.name+" on "+s.target.Address), "Live is "+s.describe(live)+".\nIt is first tried with its settings, so visitors do not notice.")
 	// Only a yes, as after null env set: a restart takes nothing away.

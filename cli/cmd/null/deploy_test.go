@@ -59,7 +59,7 @@ type shop struct {
 	names   []string // of the migrations
 }
 
-// newShop prepares the account with null setup, and makes the waits on the server short.
+// newShop prepares the account with null setup. stageServer makes the waits there short.
 func newShop(t *testing.T) *shop {
 	t.Helper()
 	s := &shop{hosted: newHosted(t)}
@@ -82,7 +82,6 @@ func newShop(t *testing.T) *shop {
 	if code := session.End(); code != 0 {
 		t.Fatalf("setup: exit code %d\n%s", code, session.Output())
 	}
-	s.Shell(`cd apps/shop && sed 's/^WATCH_SECONDS=5/WATCH_SECONDS=1/' remote.sh > next && chmod 700 next && mv next remote.sh`)
 	return s
 }
 
@@ -373,7 +372,7 @@ func TestDeploy(t *testing.T) {
 		s.commit("Late")
 		session := s.terminal("deploy")
 		session.Expect("Type shop to ")
-		s.GoLive(appFolder, "20270101-120000-abcdef1")
+		s.GoLive(appFolder, "20270101-120000-abcdef1", "")
 		session.Type("shop")
 		session.Answer("Enter passphrase", passphrase)
 		s.ends(session, 1, "20270101-120000-abcdef1 is live now, and you have agreed to replace "+second, "Live is now 20270101-120000-abcdef1", "has not changed the database")
@@ -408,14 +407,41 @@ func TestDeploy(t *testing.T) {
 		}
 		s.smooth("rollback and restart", stop)
 
-		s.Shell(`cd apps/shop && cp -p .env .env.good && sed -i 's/^PROXY_SECRET=.*/PROXY_SECRET=short/' .env`)
+		s.Shell(`cd apps/shop && cp -p .env .env.good && echo SMTP_URL=unusable >> .env`)
 		session = s.terminal("restart")
 		session.Answer("Restart it now? Type yes:", "no")
 		s.ends(session, 1, "nothing was changed")
 		session = s.terminal("restart")
 		session.Answer("Restart it now? Type yes:", "yes")
-		s.ends(session, 1, "at least 32 characters", "null env set")
+		s.ends(session, 1, "SMTP_URL is not an address", "null env set")
 		s.Shell(`cd apps/shop && mv .env.good .env`)
+	})
+	step("a server that null setup has to bring up to date first", func(t *testing.T) {
+		pid := s.Shell(`pgrep -xf './app serve'`)
+		s.commit("Not yet")
+		for _, test := range []struct{ change, undo, says string }{
+			{`cp -p .env good; sed -i 's/^PROXY_SECRET=.*/PROXY_SECRET=another-secret-another-secret-another/' .env`, `mv good .env`, "null setup changes both together"},
+			{`cp -p run.sh good; echo '# older' >> run.sh`, `mv good run.sh`, "null setup brings them up to date"},
+		} {
+			s.Shell(`cd apps/shop; ` + test.change + `; echo ` + second + ` > previous.good; mv previous previous.was 2> /dev/null; ls releases | grep -v ` + second + ` | tail -n 1 > previous`)
+			before := s.Shell(`ls apps/shop/releases`)
+			for command, says := range map[string]string{"deploy": "othing was sent", "rollback": "othing was changed", "restart": "was not restarted"} {
+				session := s.terminal(command)
+				s.ends(session, 1, says, test.says)
+				s.doesNotSay(session, "another-secret", "Type ")
+			}
+			code, stdout, _ := finish(t, s.null("status"))
+			if code != 0 || !strings.Contains(stdout, second) || !strings.Contains(stdout, test.says) {
+				t.Errorf("status = %d\n%s", code, stdout)
+			}
+			if code, _, stderr := finish(t, s.null("logs", "1")); code != 0 {
+				t.Errorf("logs = %d, %s", code, stderr)
+			}
+			if s.Shell(`ls apps/shop/releases`) != before || s.Shell(`pgrep -xf './app serve'`) != pid || s.live() != second {
+				t.Error("something was changed")
+			}
+			s.Shell(`cd apps/shop; ` + test.undo + `; rm -f previous previous.good; mv previous.was previous 2> /dev/null || true`)
+		}
 	})
 
 	step("the same version with other content", func(t *testing.T) {
@@ -427,7 +453,7 @@ func TestDeploy(t *testing.T) {
 	})
 
 	step("after a version whose commit is not here", func(t *testing.T) {
-		s.GoLive(appFolder, "20270202-120000-abcdef1")
+		s.GoLive(appFolder, "20270202-120000-abcdef1", "")
 		version := s.commit("Afterwards")
 		session := s.terminal("deploy")
 		session.Expect("not known yet")
@@ -442,7 +468,7 @@ func TestDeploy(t *testing.T) {
 		s.ends(session, 0, "Live: "+version)
 
 		// Reading may take longer than the login lives, so it needs the passphrase again.
-		s.GoLive(appFolder, "20270203-120000-abcdef2")
+		s.GoLive(appFolder, "20270203-120000-abcdef2", "")
 		s.migration("00005_more.sql", "")
 		version = s.commit("More")
 		session = s.terminal("deploy")
@@ -549,7 +575,7 @@ func TestSomebodyElseDuringTheWait(t *testing.T) {
 	s.ready()
 	const first, second, third, fourth = "20270101-120000-abcdef1", "20270102-120000-abcdef2", "20270103-120000-abcdef3", "20270104-120000-abcdef4"
 	for _, version := range []string{first, second} {
-		s.GoLive(appFolder, version)
+		s.GoLive(appFolder, version, "")
 	}
 	// It has the lock until the file is gone, and then leaves another version live.
 	deploys := func(version, before string) {

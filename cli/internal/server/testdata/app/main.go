@@ -102,6 +102,9 @@ func settings() (port, secret string) {
 	if len(values["PROXY_SECRET"]) < 32 {
 		fail("PROXY_SECRET must have at least 32 characters")
 	}
+	if strings.Contains(values["SMTP_URL"], "unusable") {
+		fail("SMTP_URL is not an address")
+	}
 	// What PHP or a caller leaves in the environment must not reach the app.
 	for _, v := range os.Environ() {
 		if name, _, _ := strings.Cut(v, "="); !slices.Contains([]string{"PATH", "HOME", "LC_ALL", "LOG_FILE", "PORT", "PWD", "SHLVL", "OLDPWD", "_"}, name) {
@@ -190,7 +193,11 @@ func serve(jobs bool) {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		given := r.Header.Values("X-Proxy-Secret")
 		if len(given) == 0 || given[len(given)-1] != secret {
-			http.Error(w, "not through the web server", http.StatusForbidden)
+			http.Error(w, "This app only answers through its web server.", http.StatusForbidden)
+			return
+		}
+		if broken == "private" {
+			http.Error(w, "nobody may see this", http.StatusForbidden)
 			return
 		}
 		if r.URL.Path == "/slow" {

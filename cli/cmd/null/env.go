@@ -119,9 +119,9 @@ func (c *serverCommand) listSettings() error {
 	defer end()
 	done := during(c.out, "asking the server")
 	present, _, err := account.List(c.ctx)
-	due := false
+	var now setup.Standing
 	if err == nil {
-		due, err = account.RestartDue(c.ctx)
+		now, err = account.Standing(c.ctx)
 	}
 	done()
 	if err != nil {
@@ -159,9 +159,13 @@ func (c *serverCommand) listSettings() error {
 	for _, name := range unknown {
 		c.setting(warn, name, "is on the server, but this version of the app does not know it")
 	}
-	if due {
+	why := needsSetup(now.Scripts, now.WebDiffers)
+	if why == "" && now.Due {
+		why = "the app still runs with settings from before the last change: null restart"
+	}
+	if why != "" {
 		fmt.Fprintln(c.out)
-		finding{mark: warn, text: "The app still runs with settings from before the last change: null restart"}.brief(c.out)
+		finding{mark: warn, text: sentence(why)}.brief(c.out)
 	}
 	return nil
 }

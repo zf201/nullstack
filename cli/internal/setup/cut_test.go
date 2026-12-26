@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zf201/nullstack/cli/internal/remote"
+	"github.com/zf201/nullstack/cli/internal/server"
 	"github.com/zf201/nullstack/cli/internal/server/servertest"
 )
 
@@ -33,6 +34,24 @@ func (b *breaking) Run(ctx context.Context, stdin io.Reader, stdout io.Writer, c
 	}
 	b.lost = strings.Contains(string(input), b.after)
 	return b.Runner.Run(ctx, strings.NewReader(string(input)), stdout, command)
+}
+
+// meanwhile is a connection on which something else happens right before such a call.
+type meanwhile struct {
+	Runner
+	before string
+	do     func()
+}
+
+func (m meanwhile) Run(ctx context.Context, stdin io.Reader, stdout io.Writer, command string) error {
+	input, err := io.ReadAll(stdin)
+	if err != nil {
+		return err
+	}
+	if strings.Contains(string(input), m.before) {
+		m.do()
+	}
+	return m.Runner.Run(ctx, strings.NewReader(string(input)), stdout, command)
 }
 
 // upTo does the steps before the one with this name.
@@ -264,7 +283,7 @@ func TestSiteStays(t *testing.T) {
 	}
 	r.target.WebFolder = servertest.WebFolder
 
-	r.GoLive(r.base, "20261226-120000-abcdef1")
+	r.GoLive(r.base, "20261226-120000-abcdef1", "")
 	if s = later(); s.Later {
 		t.Error("with a live version it still waits")
 	}
@@ -357,7 +376,7 @@ func newSettingIsCutOff(t *testing.T, cuts [][2]string) {
 	const v = "20261226-120000-abcdef1"
 	r := newRig(t, servertest.Home+"/apps/shop")
 	a := r.setup().Account
-	r.GoLive(r.base, v)
+	r.GoLive(r.base, v, "")
 	r.Shell(`printf 'DATABASE_URL=x\nSMTP_URL=x\n' >> apps/shop/.env`)
 	works := func(name string) {
 		t.Helper()
@@ -376,6 +395,14 @@ func newSettingIsCutOff(t *testing.T, cuts [][2]string) {
 		}
 		if status, _ := r.get("/"); status != 200 {
 			t.Errorf("%v: after the cut visitors get %d", c, status)
+		}
+		// A restart alone would take the site from them.
+		wantError(t, a.Restart(t.Context()), "null setup changes both together")
+		if now, err := a.Standing(t.Context()); err != nil || !now.WebDiffers || !now.Due || now.Live != v || now.Scripts != server.Scripts() {
+			t.Errorf("Standing = %+v, %v", now, err)
+		}
+		if status, _ := r.get("/"); status != 200 {
+			t.Errorf("%v: after the refused restart visitors get %d", c, status)
 		}
 		var bad time.Duration
 		over, counted := make(chan struct{}), make(chan struct{})
@@ -410,6 +437,58 @@ func newSettingIsCutOff(t *testing.T, cuts [][2]string) {
 	must(t, err)
 	if notes := fmt.Sprint(s.Notes()); !strings.Contains(notes, "another PROXY_SECRET") || len(steps) == 0 || steps[0].Name != "Restart" {
 		t.Errorf("notes = %s, steps = %v", notes, steps)
+	}
+}
+
+// TestSwitchOfBoth: what can happen while connect restarts the app and changes .htaccess.
+func TestSwitchOfBoth(t *testing.T) {
+	v := "20261226-120000-abcdef1"
+	r := newRig(t, servertest.Home+"/apps/shop")
+	a := r.setup().Account
+	r.GoLive(r.base, v, "")
+	r.Shell(`printf 'DATABASE_URL=x\nSMTP_URL=x\n' >> apps/shop/.env`)
+	works := func(when string) {
+		t.Helper()
+		if status, body := r.get("/"); status != 200 || !strings.Contains(body, v) {
+			t.Errorf("%s: visitors get %d %q", when, status, body)
+		}
+	}
+	change := func(do func()) error {
+		_, err := a.Remove(t.Context(), "PROXY_SECRET")
+		must(t, err)
+		s := r.look()
+		s.Account.Conn = meanwhile{r.conn, "'connect'", do}
+		return apply(t.Context(), s, -1)
+	}
+
+	r.Root(`printf '#!/bin/bash\n[[ $1 != */public_html/.htaccess-null-* || ! -e /home/site/full ]] || exit 1\nexec /usr/bin/mktemp "$@"\n' > /usr/local/bin/mktemp; chmod 755 /usr/local/bin/mktemp`)
+	wantError(t, change(func() { r.Shell(`touch full`) }), "is the disk full")
+	works("with a full disk")
+	r.Shell(`rm full`)
+
+	// The server has ended the try, so nobody knows whose mode the web folder has.
+	wantError(t, change(func() { time.Sleep(9 * time.Second); r.look() }), "took too long")
+	works("after a try that took too long")
+	r.setup()
+
+	// The app needs 4 seconds to start.
+	v = "20261226-123000-abcdef3"
+	r.GoLive(r.base, v, "slow-start")
+	must(t, change(func() { r.Shell(`(sleep 2; echo '# added' >> public_html/.htaccess) > /dev/null 2>&1 &`) }))
+	works("after a change of .htaccess")
+	if got := r.Shell(`grep -c '# added' public_html/.htaccess; ls -A public_html | grep -c htaccess-null || true`); got != "1\n0\n" {
+		t.Errorf("the added line, files left behind = %q", got)
+	}
+	r.wantDone()
+
+	// An app that lets nobody in has the right secret all the same.
+	r.GoLive(r.base, "20261226-130000-abcdef2", "private")
+	if status, _ := r.get("/"); status != 403 {
+		t.Fatalf("the private app answers %d", status)
+	}
+	r.wantDone()
+	if notes := fmt.Sprint(r.look().Notes()); strings.Contains(notes, "PROXY_SECRET") {
+		t.Errorf("notes = %s", notes)
 	}
 }
 

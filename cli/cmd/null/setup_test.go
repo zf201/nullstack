@@ -14,6 +14,7 @@ import (
 
 	"github.com/zf201/nullstack/cli/internal/ptytest"
 	"github.com/zf201/nullstack/cli/internal/remote"
+	"github.com/zf201/nullstack/cli/internal/server"
 	"github.com/zf201/nullstack/cli/internal/server/servertest"
 )
 
@@ -23,7 +24,8 @@ func stageServer() {
 	remote.ConfigFile = os.DevNull
 	if file := os.Getenv("SSH_CONFIG_OF_TEST"); file != "" {
 		remote.ConfigFile = file
-		visitor.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} // the test server made its own
+		server.RemoteSh = strings.Replace(server.RemoteSh, "\nWATCH_SECONDS=5", "\nWATCH_SECONDS=1", 1) // null setup installs it so
+		visitor.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}     // the test server made its own
 	}
 }
 
@@ -411,7 +413,7 @@ func TestEnv(t *testing.T) {
 	}
 
 	// With a version that is live: a value from a pipe, and a restart.
-	h.GoLive(appFolder, "20261226-120000-abcdef1")
+	h.GoLive(appFolder, "20261226-120000-abcdef1", "")
 	pid := h.Shell(`pgrep -xf './app serve'`)
 	cmd = h.null("env", "set", "SMTP_URL")
 	cmd.Stdin = strings.NewReader("smtp://not-now\n")
@@ -426,6 +428,7 @@ func TestEnv(t *testing.T) {
 	s = ptytest.Start(t, cmd)
 	s.Answer("Restart it now? Type yes:", "yes")
 	s.Expect("✓ Restart")
+	s.Expect("shows it")
 	if code := s.End(); code != 0 {
 		t.Errorf("exit code %d\n%s", code, s.Output())
 	}
@@ -450,6 +453,55 @@ func TestEnv(t *testing.T) {
 	if code := s.End(); code != 1 {
 		t.Errorf("exit code %d", code)
 	}
+
+	// A new secret, but the web server keeps the old one, because the app does not start. Then
+	// a restart alone would leave visitors with 403.
+	visitors := func(when string) {
+		t.Helper()
+		res, err := h.Client.Get(h.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Errorf("%s visitors get %s", when, res.Status)
+		}
+	}
+	cmd = h.null("env", "set", "SMTP_URL")
+	cmd.Stdin = strings.NewReader("smtp://unusable\n")
+	s = ptytest.Start(t, cmd)
+	s.Answer("Restart it now? Type yes:", "no")
+	s.End()
+	s = h.terminal("env", "remove", "PROXY_SECRET")
+	s.Answer("Remove PROXY_SECRET from the server? Type yes:", "yes")
+	s.End()
+	s = h.terminal("setup")
+	s.Answer("Is this right?", "yes")
+	s.Answer("Do all of this?", "yes")
+	s.Expect("SMTP_URL is not an address")
+	if code := s.End(); code != 1 {
+		t.Errorf("setup: exit code %d\n%s", code, s.Output())
+	}
+	visitors("after the setup that failed")
+	s = h.terminal("env")
+	s.Expect("null setup changes both together")
+	if s.End(); strings.Contains(s.Output(), "null restart") {
+		t.Errorf("null env recommends a restart\n%s", s.Output())
+	}
+	cmd = h.null("env", "set", "SMTP_URL")
+	cmd.Stdin = strings.NewReader("smtp://good\n")
+	s = ptytest.Start(t, cmd)
+	s.Expect("null setup changes both together")
+	if code := s.End(); code != 0 || strings.Contains(s.Output(), "Restart it now") {
+		t.Errorf("exit code %d\n%s", code, s.Output())
+	}
+	visitors("after null env set")
+	s = h.terminal("restart")
+	s.Expect("null setup changes both together")
+	if code := s.End(); code != 1 {
+		t.Errorf("restart: exit code %d", code)
+	}
+	visitors("after null restart")
 
 	// Another secret for the web server.
 	s = h.terminal("env", "remove", "PROXY_SECRET")

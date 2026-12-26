@@ -97,6 +97,9 @@ func (s *session) table(st deploy.State, addressProblem string) {
 	} else {
 		row(problem, "Address", s.target.Address+" "+addressProblem, "null setup looks at the web server")
 	}
+	if why := needsSetup(st.Scripts, st.WebServerDiffers); why != "" {
+		row(warn, "Server", sentence(why), "")
+	}
 	s.appRows(st.App, row)
 	if st.Previous != "" {
 		row(unchecked, "Before", s.describe(st.Previous), "")

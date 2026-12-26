@@ -28,6 +28,10 @@ type State struct {
 	UptimeSeconds int64    `json:"uptimeSeconds"`
 	MemoryBytes   int64    `json:"memoryBytes"`
 	DiskBytes     int64    `json:"diskBytes"`
+	// WebServerDiffers says that .htaccess has another PORT or PROXY_SECRET than .env. The
+	// server then starts no version, because visitors would not reach it.
+	WebServerDiffers bool   `json:"webServerDiffers"`
+	Scripts          string `json:"scripts"` // of the server, see server.Scripts; older ones do not say it
 }
 
 // App is what the live version says about itself.
@@ -51,7 +55,7 @@ func ParseState(answer string) (s State, err error) {
 		}
 		return append([]string{}, list...) // never null in JSON
 	}
-	s.Live, s.Previous = remote.Printable(s.Live), remote.Printable(s.Previous)
+	s.Live, s.Previous, s.Scripts = remote.Printable(s.Live), remote.Printable(s.Previous), remote.Printable(s.Scripts)
 	s.Releases, s.AlsoRunning = clean(s.Releases), clean(s.AlsoRunning)
 	if a := s.App; a != nil {
 		a.Version, a.Database, a.BackupProblem = remote.Printable(a.Version), remote.Printable(a.Database), remote.Printable(a.BackupProblem)
@@ -80,9 +84,9 @@ func Without(all, some []string) []string {
 	return slices.DeleteFunc(slices.Clone(all), func(s string) bool { return slices.Contains(some, s) })
 }
 
-// refusal is what an app says to a request without the right secret, see httpx/proxy.go in
+// Refusal is what an app says to a request without the right secret, see httpx/proxy.go in
 // the template. A test compares them.
-const refusal = "only answers through its web server"
+const Refusal = "only answers through its web server"
 
 // Sight is what a visitor of the address gets.
 type Sight int
@@ -116,7 +120,7 @@ func Visit(ctx context.Context, client *http.Client, address, version string) (S
 		// Every answer of the app has this header, and that of a web server rarely.
 		fromApp := res.Header.Get("Content-Security-Policy") != ""
 		switch code := res.StatusCode; {
-		case code == http.StatusForbidden && strings.Contains(string(body), refusal):
+		case code == http.StatusForbidden && strings.Contains(string(body), Refusal):
 			return Broken, "answers 403: the web server and the app do not have the same PROXY_SECRET"
 		case code < 400, fromApp && (code == http.StatusUnauthorized || code == http.StatusForbidden):
 			return Shown, ""

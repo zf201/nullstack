@@ -322,10 +322,10 @@ func TestVisit(t *testing.T) {
 	var ofApp bool
 	front := http.StatusOK
 	content, err := os.ReadFile("../../../template/internal/platform/httpx/proxy.go")
-	if err != nil || !strings.Contains(string(content), refusal) {
-		t.Errorf("the template does not say %q: %v", refusal, err)
+	if err != nil || !strings.Contains(string(content), Refusal) {
+		t.Errorf("the template does not say %q: %v", Refusal, err)
 	}
-	const good, noSecret = `{"ok":true,"version":"v"}`, "This app " + refusal + "."
+	const good, noSecret = `{"ok":true,"version":"v"}`, "This app " + Refusal + "."
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			if ofApp {

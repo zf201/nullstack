@@ -74,6 +74,33 @@ version_of() {
   done
 }
 
+# ---- The web server ----
+
+# setting <name> sets REPLY as the app reads it: spaces and quotes may be around it, and the
+# last one counts.
+setting() {
+  REPLY=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" .env 2>/dev/null | tail -n 1)
+  REPLY=${REPLY%"${REPLY##*[![:space:]]}"}
+  if ((${#REPLY} >= 2)) && [[ ${REPLY:0:1} == [\"\'] && ${REPLY:0:1} == "${REPLY: -1}" ]]; then
+    REPLY=${REPLY:1:${#REPLY}-2}
+  fi
+}
+
+# web_differs: the web server would not reach an app that starts with .env as it is now,
+# because its part in .htaccess has another PORT or PROXY_SECRET. null setup writes the folder
+# into web-folder before it connects the web server; without a part there is nothing to
+# compare. Both values stay in this shell, so no list of processes shows them.
+web_differs() {
+  local web part port
+  web=$(cat web-folder 2>/dev/null) || return 1
+  part=$(sed -n '/^# BEGIN nullstack\r*$/,/^# END nullstack\r*$/p' "$web/.htaccess" 2>/dev/null)
+  [ -n "$part" ] || return 1
+  setting PORT
+  port=$REPLY
+  setting PROXY_SECRET
+  [[ $part != *"http://127.0.0.1:$port/"* || $part != *"X-Proxy-Secret \"$REPLY\""* ]]
+}
+
 # seconds counts from the start of the server. SECONDS of bash follows the time of day, so
 # a clock set back would make a wait much longer. It sets $now, to save a process.
 seconds() { read -r now _ 2>/dev/null < /proc/uptime || now=$SECONDS; now=${now%.*}; }
@@ -408,9 +435,12 @@ change() {
   # null writes a new text there before it changes .env.
   due=$(cat restart-due 2>/dev/null)
   hidden='' alone=''
-  # As the app reads it: spaces and quotes may be around it, and the last one counts.
-  PORT=$(sed -n "s/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*[\"']\{0,1\}\([1-9][0-9]\{0,4\}\)[\"']\{0,1\}[[:space:]]*\$/\1/p" .env 2>/dev/null | tail -n 1)
-  [ -n "$PORT" ] || refuse "there is no PORT in .env"
+  if [ "$both" != both ] && web_differs; then
+    refuse "the web server has another PORT or PROXY_SECRET than .env, so visitors would get an error. null setup changes both together"
+  fi
+  setting PORT
+  PORT=$REPLY
+  [[ $PORT =~ ^[1-9][0-9]{0,4}$ ]] || refuse "there is no PORT in .env"
   mkdir -p logs
   # What runs, which is not the live version if a script was killed in the middle.
   # shellcheck disable=SC2046 # one argument for each process
@@ -508,7 +538,7 @@ quote() { if [ -n "$1" ]; then echo "\"$1\""; else echo null; fi; }
 # from the live version. It is empty, except during a deploy or if one was killed: then
 # visitors may get several versions, and repeating the deploy or a rollback ends that.
 status() {
-  local version app=null main='' pid others='' running=false uptime=0 memory=0 disk before
+  local version app=null main='' pid others='' running=false uptime=0 memory=0 disk before differs=false scripts
   version=$(live)
   before=$(previous)
   [ "$before" != "$version" ] || before='' # gone back to it already
@@ -528,8 +558,10 @@ status() {
     read -r uptime memory < <(ps -o etimes=,rss= -p "$main")
   fi
   disk=$(du -sk . 2>/dev/null | cut -f 1)
-  printf '{"app": %s, "running": %s, "live": %s, "previous": %s, "releases": %s, "alsoRunning": %s, "uptimeSeconds": %d, "memoryBytes": %d, "diskBytes": %d}\n' \
-    "$app" "$running" "$(quote "$version")" "$(quote "$before")" "$(releases | list)" "$(list <<< "$others")" "${uptime:-0}" "$((${memory:-0} * 1024))" "$((${disk:-0} * 1024))"
+  if web_differs; then differs=true; fi
+  scripts=$(cat remote.sh run.sh | sha256sum | head -c 12) # null compares them with its own
+  printf '{"app": %s, "running": %s, "live": %s, "previous": %s, "releases": %s, "alsoRunning": %s, "uptimeSeconds": %d, "memoryBytes": %d, "diskBytes": %d, "webServerDiffers": %s, "scripts": "%s"}\n' \
+    "$app" "$running" "$(quote "$version")" "$(quote "$before")" "$(releases | list)" "$(list <<< "$others")" "${uptime:-0}" "$((${memory:-0} * 1024))" "$((${disk:-0} * 1024))" "$differs" "$scripts"
 }
 
 # logs prints the log, and to standard error what does not get into it: crashes, and
@@ -545,6 +577,7 @@ logs() {
 # The whole file is read before anything runs, so replacing it does no harm.
 main() {
   local asked=${SSH_ORIGINAL_COMMAND-} tool missing=''
+  both=${2-} # null setup says so, which changes .htaccess in the same moment. No key can
   case ${1-} in read | deploy) ;; *) refuse "remote.sh needs read or deploy" ;; esac
   for tool in $TOOLS; do
     command -v "$tool" > /dev/null || missing+=" $tool"
@@ -553,13 +586,15 @@ main() {
 
   if [[ $asked == status ]]; then
     status
+  elif [[ $asked == web ]]; then
+    if web_differs; then echo differs; else echo fits; fi
   elif [[ $asked =~ ^logs\ ([1-9][0-9]{0,3})$ ]] && ((BASH_REMATCH[1] <= 5000)); then
     logs "${BASH_REMATCH[1]}"
   elif [[ $asked =~ ^pending\ $VERSION$ ]]; then
     need "${BASH_REMATCH[1]}"
     app 60 "${BASH_REMATCH[1]}" migrate --status || exit 1
   elif [ "$1" = read ]; then
-    refuse "this key may: status, logs <1 to 5000>, pending <version>"
+    refuse "this key may: status, web, logs <1 to 5000>, pending <version>"
   elif [[ $asked =~ ^put\ $VERSION\ ([0-9a-f]{64})$ ]]; then
     put "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
   elif [[ $asked =~ ^(check|backup|migrate|activate)\ $VERSION$ ]]; then
@@ -583,7 +618,7 @@ main() {
     lock 0
     rollback "$expected"
   else
-    refuse "this key may: status, logs <1 to 5000>, pending, check, backup, migrate or activate <version>, put <version> <sha256>, rollback; activate and rollback also with the version that must be live now"
+    refuse "this key may: status, web, logs <1 to 5000>, pending, check, backup, migrate or activate <version>, put <version> <sha256>, rollback; activate and rollback also with the version that must be live now"
   fi
 }
 main "$@"

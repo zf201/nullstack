@@ -482,7 +482,7 @@ func secretsStay(names []string) string {
 }
 
 func (s *Setup) webReady() bool {
-	return slices.Contains(s.seen["part"], "same") && s.seen.one("page") == "same" && !s.seen.yes("exposed")
+	return slices.Contains(s.seen["part"], "same") && s.seen.one("page") == "same" && s.seen.yes("web_known") && !s.seen.yes("exposed")
 }
 
 func (s *Setup) webChanges() (changes []string, loses string) {

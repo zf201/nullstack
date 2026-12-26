@@ -577,6 +577,14 @@ func (c *serverCommand) offerRestart(a *setup.Account, live string) error {
 		fmt.Fprintln(c.out, "No version is live yet, so the first deploy will use it.")
 		return nil
 	}
+	now, err := a.Standing(c.ctx)
+	if err != nil {
+		return err
+	}
+	if why := needsSetup(now.Scripts, now.WebDiffers); why != "" {
+		finding{mark: warn, text: "The app reads it only after a restart, which is not possible now: " + why}.brief(c.out)
+		return nil
+	}
 	if c.terminal == nil {
 		fmt.Fprintln(c.out, "The app reads it only after a restart.")
 		return nil
@@ -601,7 +609,12 @@ func (c *serverCommand) offerRestart(a *setup.Account, live string) error {
 		return fmt.Errorf("the settings are saved, but %w", restartProblem(err))
 	}
 	finished(c.out, "Restart", live, begin).write(c.out)
-	return nil
+	s, err := c.session()
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	return s.addressShows(live, true) // the web server may still wait for a second null setup
 }
 
 func (c *serverCommand) finish(s *setup.Setup) error {

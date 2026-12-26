@@ -233,7 +233,7 @@ func TestSetupStopsAnywhere(t *testing.T) {
 	}
 
 	// An app, a new version of the scripts, a new secret.
-	r.GoLive(r.base, "20261226-120000-abcdef1")
+	r.GoLive(r.base, "20261226-120000-abcdef1", "")
 	r.Shell(`echo '# old' >> "$1/run.sh"; sed -i '/^PROXY_SECRET/d; /^PORT/d' "$1/.env"; chmod 644 "$1/.env"; sed -i 's/^DirectoryIndex.*//' public_html/.htaccess`, r.base)
 	s := r.setup()
 	if len(s.todo)+len(s.address) > 0 {
@@ -558,7 +558,7 @@ func TestRestart(t *testing.T) {
 		t.Error("restarts without a version")
 	}
 	const v = "20261226-120000-abcdef1"
-	r.GoLive(r.base, v)
+	r.GoLive(r.base, v, "")
 	pid := r.Shell(`pgrep -xf './app serve'`)
 	live, err := a.Set(t.Context(), "SMTP_URL", "smtp://x")
 	if err != nil || live != v {
@@ -566,8 +566,8 @@ func TestRestart(t *testing.T) {
 	}
 	due := func(want bool) {
 		t.Helper()
-		if got, err := a.RestartDue(t.Context()); err != nil || got != want {
-			t.Errorf("RestartDue = %v, %v; want %v", got, err, want)
+		if got, err := a.Standing(t.Context()); err != nil || got.Due != want || got.WebDiffers || got.Live != v {
+			t.Errorf("Standing = %+v, %v; want %v", got, err, want)
 		}
 	}
 	due(true)
@@ -592,8 +592,8 @@ func TestRestart(t *testing.T) {
 		}
 	}
 
-	// It cannot work without this, so the one that runs goes on.
-	if _, err := a.Remove(t.Context(), "PROXY_SECRET"); err != nil {
+	// It cannot work with this, so the one that runs goes on.
+	if _, err := a.Set(t.Context(), "SMTP_URL", "unusable"); err != nil {
 		t.Fatal(err)
 	}
 	code := func() int {
@@ -603,7 +603,7 @@ func TestRestart(t *testing.T) {
 		}
 		return failed.Code
 	}
-	if err = a.Restart(t.Context()); err == nil || !strings.Contains(err.Error(), "PROXY_SECRET must have") || code() != 1 {
+	if err = a.Restart(t.Context()); err == nil || !strings.Contains(err.Error(), "SMTP_URL is not an address") || code() != 1 {
 		t.Errorf("Restart = %d, %v", code(), err)
 	}
 	due(true)

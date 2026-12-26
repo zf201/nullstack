@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zf201/nullstack/cli/internal/deploy"
 	"github.com/zf201/nullstack/cli/internal/remote"
 )
 
@@ -131,6 +132,13 @@ func (s *Setup) proveAddress(ctx context.Context) (string, error) {
 // then puts the app in the place of what visitors see. Everything is tried in a folder of
 // its own first, so a server on which it does not work keeps its site as it is.
 func (s *Setup) connect(ctx context.Context) (text string, err error) {
+	// Visitors do not see the app yet, so this can come first: later the try could end while
+	// it waits. If they see the app already, connect restarts it.
+	if s.mustRestart() && len(s.seen["part"]) == 0 {
+		if err := s.Account.Restart(ctx); err != nil {
+			return "", fmt.Errorf("the app was not restarted, so the web server was not changed. The server says:\n%w", err)
+		}
+	}
 	name, end, err := s.try(ctx)
 	if err != nil {
 		return "", err
@@ -166,13 +174,6 @@ func (s *Setup) connect(ctx context.Context) (text string, err error) {
 		}
 		if passed.status != http.StatusBadGateway && passed.status != http.StatusServiceUnavailable {
 			return "", fmt.Errorf("the web server does not pass requests on to a program (it answers %d): ask the host for mod_proxy and mod_proxy_http in .htaccess", passed.status)
-		}
-		// After all that can fail. If the app does not start with its settings, visitors keep
-		// what they have. If they see the app already, connect restarts it.
-		if s.mustRestart() && len(s.seen["part"]) == 0 {
-			if err := s.Account.Restart(ctx); err != nil {
-				return "", fmt.Errorf("the app was not restarted, so the web server was not changed. The server says:\n%w", err)
-			}
 		}
 		return s.replaceSite(ctx, name, way)
 	}
@@ -217,6 +218,12 @@ func (s *Setup) replaceSite(ctx context.Context, name string, w way) (string, er
 			what = ".htaccess"
 		}
 		text += "\na copy of the old " + what + ": " + copied
+	}
+	switch f.one("changed") {
+	case "yes":
+		text += "\nsomebody has changed .htaccess meanwhile; that change is still in it"
+	case "lost":
+		text += "\nsomebody has changed .htaccess meanwhile, and null could not keep that: look at the file"
 	}
 	return text, nil
 }
@@ -307,14 +314,10 @@ func (s *Setup) visit(ctx context.Context, patience time.Duration) (good, broken
 
 // refused reports whether the app turns visitors away because the web server does not send
 // the right secret; /health does not need one. A page of the app may answer 403 for a reason
-// of its own, but not also an address that does not exist.
+// of its own, with another text.
 func (s *Setup) refused(ctx context.Context) (bool, error) {
-	for _, place := range []string{"/", "/null-" + token()} {
-		if a, err := s.get(ctx, place); err != nil || a.status != http.StatusForbidden {
-			return false, err
-		}
-	}
-	return true, nil
+	a, err := s.get(ctx, "/")
+	return err == nil && a.status == http.StatusForbidden && strings.Contains(a.body, deploy.Refusal), err
 }
 
 // checkPHP finds out whether start.php can start the app. visit has made sure that nobody

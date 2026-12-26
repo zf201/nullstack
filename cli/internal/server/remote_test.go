@@ -757,6 +757,49 @@ func TestRestartDue(t *testing.T) {
 	}
 }
 
+// TestWebServerDiffers: with another PORT or PROXY_SECRET than the web server, no version may
+// start, because visitors would not reach it. The secret is in no answer.
+func TestWebServerDiffers(t *testing.T) {
+	s := newSite(t, oddBase, quick)
+	s.runs(version(1), version(2))
+	s.Write(s.base+"/web-folder", servertest.WebFolder+"\n", "600")
+	const other = "another-secret-another-secret-another"
+	differs := func(want bool) {
+		t.Helper()
+		stdout, _, code := s.ask(s.read, nil, "status")
+		if code != 0 || !strings.Contains(stdout, fmt.Sprintf(`"webServerDiffers": %v,`, want)) || strings.Contains(stdout, other) || strings.Contains(stdout, testSecret) {
+			t.Errorf("status, want %v: %s", want, stdout)
+		}
+	}
+	differs(false) // also with spaces and quotes in .env
+	s.want(0, "live: ", nil, "activate "+version(1))
+	good := s.Shell(`cat "$1/.env"`, s.base)
+	pid := s.processes()
+	for _, bad := range []string{strings.Replace(good, testSecret, other, 1), strings.Replace(good, appPort, "28188", 1), strings.Replace(good, "PROXY_SECRET=", "X=", 1)} {
+		s.Write(s.base+"/.env", bad, "600")
+		differs(true)
+		for _, command := range []string{"activate " + version(1), "activate " + version(2), "rollback"} {
+			_, stderr, code := s.ask(s.deploy, nil, command)
+			if code != 2 || !strings.Contains(stderr, "null setup changes both together") || strings.Contains(stderr, other) || strings.Contains(stderr, testSecret) {
+				t.Errorf("%s = %d, %s", command, code, stderr)
+			}
+		}
+		if s.processes() != pid {
+			t.Error("another process runs")
+		}
+		s.wantLive(version(1), version(2))
+		s.visit("/")
+	}
+	// Without null's part in .htaccess there is nothing to compare, and no visitor to lose.
+	htaccess := s.Shell(`cat public_html/.htaccess`)
+	s.Write(servertest.WebFolder+"/.htaccess", "# mine\n", "644")
+	differs(false)
+	s.Write(servertest.WebFolder+"/.htaccess", htaccess, "644")
+	s.Write(s.base+"/.env", good, "600")
+	s.want(0, "live: ", nil, "rollback")
+	s.waitFor(version(2))
+}
+
 func TestHangsAtStop(t *testing.T) {
 	s := newSite(t, "/home/site/app", quick+" STOP_SECONDS=5")
 	s.put(version(1), "hang")

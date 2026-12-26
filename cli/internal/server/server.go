@@ -7,6 +7,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
 	"errors"
@@ -45,6 +46,9 @@ func Tools() []string {
 	slices.Sort(tools)
 	return slices.Compact(tools)
 }
+
+// Scripts is a short hash of both scripts, as remote.sh gives its own in status.
+func Scripts() string { return fmt.Sprintf("%x", sha256.Sum256([]byte(RemoteSh+RunSh)))[:12] }
 
 // Mode is what a key may do.
 type Mode string
