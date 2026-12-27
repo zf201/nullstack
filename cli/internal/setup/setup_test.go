@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -33,6 +34,7 @@ func TestMain(m *testing.M) {
 	people = dir
 	// Shorter waits: for null to say something, and for PHP to start the app.
 	script = strings.NewReplacer("TRY_SECONDS=45", "TRY_SECONDS=6", "{1..20}", "{1..8}").Replace(script)
+	lateFor = 3 * time.Second
 	// One config for all tests: %p is the port, and each server has its own.
 	remote.ConfigFile = filepath.Join(dir, "config")
 	config := "IdentityFile " + dir + "/%p\nIdentitiesOnly yes\nIdentityAgent none\n"
@@ -381,6 +383,38 @@ func TestNeighbours(t *testing.T) {
 	r.setup()
 	if reads("colleague") {
 		t.Error("somebody in the group of the account can read the secret")
+	}
+}
+
+// late answers like a web server that notices a new .htaccess only after a while.
+type late struct {
+	http.RoundTripper
+	since map[string]time.Time
+}
+
+func (l late) RoundTrip(req *http.Request) (*http.Response, error) {
+	path := req.URL.Path
+	if _, known := l.since[path]; !known {
+		l.since[path] = time.Now()
+	}
+	if time.Since(l.since[path]) < 1500*time.Millisecond && !strings.HasSuffix(path, "/plain.txt") {
+		return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("as before")), Request: req}, nil
+	}
+	return l.RoundTripper.RoundTrip(req)
+}
+
+func TestWebServerThatIsLate(t *testing.T) {
+	r := newRig(t, servertest.Home+"/apps/shop")
+	r.reset()
+	s := r.look()
+	client := *s.HTTP
+	client.Transport = late{client.Transport, map[string]time.Time{}}
+	s.HTTP = &client
+	if err := apply(t.Context(), s, -1); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Shell(`cat public_html/.htaccess`); !strings.Contains(got, "BEGIN nullstack") {
+		t.Errorf(".htaccess is %q", got)
 	}
 }
 
