@@ -25,8 +25,8 @@ type Service struct {
 	jobs *jobs.Client
 	key  []byte // see keyed
 
-	// SignUpDomains are the domains whose addresses can make an account; none means all.
-	SignUpDomains []string
+	// AllowedDomains are the domains whose addresses can sign up and sign in; none means all.
+	AllowedDomains []string
 }
 
 // NewService returns a service that stores users in pool, and saves its jobs with j.

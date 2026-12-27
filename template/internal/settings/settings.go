@@ -232,9 +232,10 @@ const (
 	SignInCleanInterval = time.Hour
 )
 
-// SignUpDomains are the domains whose addresses can make an account, such as
-// "example.com" for a tool of one company. If it is empty, everybody can.
-var SignUpDomains []string
+// AllowedEmailDomains makes this an internal app: only addresses at these domains, such as
+// "example.com", can sign up and sign in. If it is empty, everybody can. A subdomain needs
+// its own entry. Who is signed in when a domain is taken out stays so until the session ends.
+var AllowedEmailDomains = []string{}
 
 // Lists
 const (

@@ -10,7 +10,7 @@ export function ProfilePage() {
   const { data: user } = useSession();
   if (!user) return null;
   return (
-    <div class="grid max-w-120 gap-8">
+    <div class="grid gap-8">
       <PageHead title={texts.account.title} />
       <ProfileForm user={user} />
       <SignOut />

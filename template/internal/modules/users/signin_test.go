@@ -433,14 +433,19 @@ func TestCookies(t *testing.T) {
 	}
 }
 
-func TestOnlyTheDomainsOfTheSettingSignUp(t *testing.T) {
+func TestOnlyAllowedDomainsSignUpAndIn(t *testing.T) {
 	r := newRig(t)
-	r.SignUpDomains = []string{"example.com"}
+	r.AllowedDomains = []string{"example.com"}
 	for _, email := range []string{"ana@example.org", "ana@sub.example.com", "ana@example.com.example.org"} {
 		_, err := r.SignUp(t.Context(), users.NewUser{Name: "Ana", Email: email}, users.Origin{})
 		testkit.WantError(t, err, apperr.KindInvalid, "invalid", "email")
+		_, err = r.SignIn(t.Context(), email, users.Origin{})
+		testkit.WantError(t, err, apperr.KindInvalid, "invalid", "email")
 	}
 	if _, err := r.SignUp(t.Context(), users.NewUser{Name: "Ana", Email: "Ana@Example.com"}, users.Origin{}); err != nil {
+		t.Error(err)
+	}
+	if _, err := r.SignIn(t.Context(), "Ana@Example.com", users.Origin{}); err != nil {
 		t.Error(err)
 	}
 }

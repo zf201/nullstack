@@ -17,11 +17,11 @@ type browser struct {
 	app serving
 }
 
-// addressOf returns an address that can sign up, whatever settings.SignUpDomains says.
+// addressOf returns an address that can sign up, whatever settings.AllowedEmailDomains says.
 func addressOf(name string) string {
 	domain := "example.com"
-	if len(settings.SignUpDomains) > 0 {
-		domain = settings.SignUpDomains[0]
+	if len(settings.AllowedEmailDomains) > 0 {
+		domain = settings.AllowedEmailDomains[0]
 	}
 	return strings.ToLower(name) + "@" + domain
 }

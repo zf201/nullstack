@@ -302,6 +302,23 @@
   }
 }
 
+/* On paper, or in a PDF: always light, with the colours of the graphs. */
+@page {
+  size: A4;
+  margin: 16mm;
+}
+@media print {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+    print-color-adjust: exact;
+  }
+  section,
+  tr {
+    break-inside: avoid;
+  }
+}
+
 /* High contrast, where the system takes away backgrounds and shadows. It is in no
    layer, so that no class wins over it. */
 @media (forced-colors: active) {

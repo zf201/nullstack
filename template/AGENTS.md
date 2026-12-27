@@ -60,7 +60,7 @@ web/src/test/            helpers for web tests, such as serve, which answers req
 
 A new module: commit, then `null make module projects --fields "title:string due:date?"
 --owner user` does all of this. `--owner everyone` shows the records to all who sign in, and
-anyone can sign up, unless `SignUpDomains` in `settings.go` says who: ask if you are not sure. `--belongs-to <module>` connects it to another.
+anyone can sign up, unless `AllowedEmailDomains` in `settings.go` says who: ask if you are not sure. `--belongs-to <module>` connects it to another.
 Then add its rules, those of the input in `clean`. By hand, follow what it writes.
 
 ## Recipes

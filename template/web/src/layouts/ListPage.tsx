@@ -26,6 +26,8 @@ type ListPageProps<Row, Name extends string> = Omit<TableProps<Row>, "label" | "
   filters: Filters<"search" | Name>;
   /** Filters with a few fixed values. "all" is the text of no choice: "All statuses". */
   choices?: { name: Name; label: string; all: string; options: readonly Option[] }[];
+  /** Between the title and the search, such as numbers about the whole list. */
+  intro?: ComponentChildren;
   empty: { icon?: IconName; title: string; text?: string };
 };
 
@@ -43,7 +45,7 @@ type ListPageProps<Row, Name extends string> = Omit<TableProps<Row>, "label" | "
  * );
  */
 export function ListPage<Row extends { id: string }, Name extends string = never>(props: ListPageProps<Row, Name>) {
-  const { title, noun, action, list, filters, choices = [], empty, ...table } = props;
+  const { title, noun, action, list, filters, choices = [], intro, empty, ...table } = props;
   const search = filters.values.search;
   const isEmpty = list.rows?.length === 0;
   const isUnused = isEmpty && !filters.isActive && !list.isOld && !list.hasError; // nothing to search in
@@ -96,6 +98,7 @@ export function ListPage<Row extends { id: string }, Name extends string = never
   return (
     <>
       <PageHead title={title} actions={!isUnused && action} />
+      {!isUnused && intro && <div class="mt-4">{intro}</div>}
       {!isUnused && (
         <div ref={toolbar} class="mt-4 mb-3 flex flex-wrap items-center gap-2">
           <SearchInput

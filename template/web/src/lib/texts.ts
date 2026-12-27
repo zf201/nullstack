@@ -8,6 +8,8 @@ export const locale = "en-GB";
 export const texts = {
   account: {
     title: "Profile",
+    details: "Your details",
+    detailsText: "How others here see you.",
     name: "Name",
     email: "Email",
     emailHint: "Codes to sign in go to this address. It cannot be changed.",

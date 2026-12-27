@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/preact-query";
 import { useState } from "preact/hooks";
 import type { User } from "../../api";
 import { updateProfileMutation } from "../../api/@tanstack/preact-query.gen";
+import { PageSection } from "../../layouts/PageSection";
 import { useForm } from "../../lib/form";
 import { useAskToLeave } from "../../lib/leave";
 import { setSession } from "../../lib/session";
@@ -35,17 +36,19 @@ export function ProfileForm({ user }: { user: User }) {
   }
 
   return (
-    <form {...form.props} class="grid gap-4">
-      {form.notice && <Notice tone={form.notice.tone}>{form.notice.text}</Notice>}
-      <Field label={texts.account.name} error={form.errors.name}>
-        <Input {...form.field("name")} autocomplete="name" maxLength={100} />
-      </Field>
-      <Field label={texts.account.email} hint={texts.account.emailHint}>
-        <Input value={user.email} onValue={() => {}} disabled />
-      </Field>
-      <Button type="submit" variant="primary" busy={form.isBusy} class="justify-self-start">
-        {texts.account.save}
-      </Button>
-    </form>
+    <PageSection aside title={texts.account.details} text={texts.account.detailsText}>
+      <form {...form.props} class="grid max-w-120 gap-4">
+        {form.notice && <Notice tone={form.notice.tone}>{form.notice.text}</Notice>}
+        <Field label={texts.account.name} error={form.errors.name}>
+          <Input {...form.field("name")} autocomplete="name" maxLength={100} />
+        </Field>
+        <Field label={texts.account.email} hint={texts.account.emailHint}>
+          <Input value={user.email} onValue={() => {}} disabled />
+        </Field>
+        <Button type="submit" variant="primary" busy={form.isBusy} class="justify-self-start">
+          {texts.account.save}
+        </Button>
+      </form>
+    </PageSection>
   );
 }

@@ -14,6 +14,7 @@ import { Confirmer } from "../ui/Confirm";
 import { Icon } from "../ui/Icon";
 import type { IconName } from "../ui/icons";
 import { Kbd } from "../ui/Kbd";
+import { Logo } from "../ui/Logo";
 import { Menu } from "../ui/Menu";
 import { Modal } from "../ui/Modal";
 import { Notice } from "../ui/Notice";
@@ -71,21 +72,21 @@ export function AppShell({ nav, user, onSignOut, children }: AppShellProps) {
       </a>
       <div
         class={cx(
-          "min-h-dvh transition-[grid-template-columns] duration-(--slow) ease-out md:grid",
+          "min-h-dvh transition-[grid-template-columns] duration-(--slow) ease-out md:grid print:block",
           isRail ? "md:grid-cols-[var(--rail-w)_minmax(0,1fr)]" : "md:grid-cols-[var(--sidebar-w)_minmax(0,1fr)]",
         )}
       >
-        <aside class="sticky top-0 h-dvh overflow-hidden border-r border-line bg-panel max-md:hidden">
+        <aside class="sticky top-0 h-dvh overflow-hidden border-r border-line bg-panel max-md:hidden print:hidden">
           <Sidebar nav={nav} account={account} path={path} isRail={isRail} onToggle={toggleRail} onGoTo={goTo} />
         </aside>
         <div class="min-w-0">
-          <header class="sticky top-0 z-20 flex h-[calc(48px+env(safe-area-inset-top))] items-center gap-1 border-b border-line bg-[color-mix(in_oklab,var(--color-page)_88%,transparent)] px-1 pt-[env(safe-area-inset-top)] backdrop-blur-md md:hidden">
+          <header class="sticky top-0 z-20 flex h-[calc(48px+env(safe-area-inset-top))] items-center gap-1 border-b border-line bg-[color-mix(in_oklab,var(--color-page)_88%,transparent)] px-1 pt-[env(safe-area-inset-top)] backdrop-blur-md md:hidden print:hidden">
             <Button variant="ghost" icon="menu" label={texts.shell.openNavigation} onClick={() => setOpen("drawer")} />
             <Brand />
             <Button variant="ghost" icon="search" label={texts.goTo.title} onClick={goTo} class="ml-auto" />
             <AccountMenu {...account} look="avatar" side="bottom" />
           </header>
-          <main ref={main} id="content" tabIndex={-1} class="mx-auto max-w-280 px-8 pt-6 pb-24 outline-none max-md:px-4 max-md:pt-4">
+          <main ref={main} id="content" tabIndex={-1} class="mx-auto max-w-280 px-8 pt-6 pb-24 outline-none max-md:px-4 max-md:pt-4 print:p-0">
             <Boundary path={path}>{children}</Boundary>
           </main>
         </div>
@@ -253,9 +254,7 @@ function Sidebar({ nav, account, path, isRail = false, onToggle, onFollow, onGoT
 function Brand({ isRail = false, onFollow }: { isRail?: boolean; onFollow?: () => void }) {
   return (
     <a href="/" onClick={onFollow} aria-label={appName} class="flex min-w-0 items-center gap-2 rounded-md p-0.5 font-semibold tracking-[-0.01em]">
-      <span aria-hidden="true" class="grid size-6 shrink-0 place-items-center rounded-md bg-accent text-xs font-bold text-on-accent">
-        {appName.charAt(0)}
-      </span>
+      <Logo class="size-6 text-accent" />
       {!isRail && <span class="truncate">{appName}</span>}
     </a>
   );
