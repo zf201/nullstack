@@ -47,13 +47,15 @@ with a first commit, and the packages of the web app.
   --no-install      do not install the packages of the web app
 
   null new shop --module github.com/you/shop`},
-	{group: serverGroup, name: "setup", summary: "prepare a hosting account for this project", flags: []string{"--dry-run"}, run: setupCommand, help: `
+	{group: serverGroup, name: "setup", summary: "prepare a hosting account for this project", flags: []string{"--dry-run", "--unattended"}, run: setupCommand, help: `
 Asks where the server is, looks at it, and shows everything that it would change.
 Nothing changes before you agree. It can run again at any time, such as after an
 update of null or on the computer of a colleague: it only does what is missing.
 It uses your normal access with ssh, and needs a person at a terminal.
 
-  --dry-run   end after the list of changes
+  --dry-run      end after the list of changes
+  --unattended   make the deploy key without a passphrase, for null deploy --unattended.
+                 Every program that runs as you can then deploy without asking you
 
   null setup --dry-run`},
 	{group: serverGroup, name: "env", summary: "list, set or remove the settings on the server", takes: "[set|remove NAME]", run: envCommand, help: `
@@ -64,14 +66,17 @@ through ssh into the file .env on the server, and stays nowhere else.
   null env
   null env set SMTP_URL
   null env remove REDIS_URL`},
-	{group: serverGroup, name: "deploy", summary: "put the last commit online", run: deployCommand, help: `
+	{group: serverGroup, name: "deploy", summary: "put the last commit online", flags: []string{"--unattended"}, run: deployCommand, help: `
 Runs null check, builds the commit, and shows what is new and which migrations
 it has. After you have typed the name of the app, it uploads the build, checks it
 there, makes a backup if the database changes, and tries the new version before
 visitors get it. If something fails, the version that runs stays.
 
-Everything must be committed. It needs a person at a terminal: no flag skips that.
-If it breaks off, run it again.
+Everything must be committed. It needs a person at a terminal, unless one has allowed
+otherwise with null setup --unattended. If it breaks off, run it again.
+
+  --unattended   ask nobody, such as for a coding agent. It works only with a deploy key
+                 without a passphrase, and stops at every warning
 
   null deploy`},
 	{group: serverGroup, name: "rollback", summary: "go back to the version before", run: rollbackCommand, help: `

@@ -335,9 +335,26 @@ func (c *Connection) Unlimited(ctx context.Context) (bool, error) {
 // is one login that offers both. The deploy key comes first: ssh sees whether the server
 // takes it, but cannot use it without its passphrase, and goes on with the read key. A login
 // with the deploy key alone would fail each time, and servers lock out whoever fails often.
+// Without a passphrase it gets in at once, so then each key has a login of its own.
 func Accepted(ctx context.Context, t Target, keys Keys) (accepted map[server.Mode]bool, status string, err error) {
-	c := WithKey(t, keys, server.Read)
-	args := []string{"-o", "LogLevel=DEBUG1", "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-S", "none", "-o", "ControlMaster=no", "-i", keys.File(server.Deploy)}
+	if !keys.Open(ctx, server.Deploy) {
+		return offer(ctx, t, keys, server.Read, "-i", keys.File(server.Deploy))
+	}
+	deploy, _, err := offer(ctx, t, keys, server.Deploy)
+	if err != nil {
+		return nil, "", err
+	}
+	accepted, status, err = offer(ctx, t, keys, server.Read)
+	if err == nil && deploy[server.Deploy] {
+		accepted[server.Deploy] = true
+	}
+	return accepted, status, err
+}
+
+// offer logs in with the key for a mode, after others in options, and asks for the status.
+func offer(ctx context.Context, t Target, keys Keys, mode server.Mode, options ...string) (accepted map[server.Mode]bool, status string, err error) {
+	c := WithKey(t, keys, mode)
+	args := append([]string{"-o", "LogLevel=DEBUG1", "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-S", "none", "-o", "ControlMaster=no"}, options...)
 	limited, stop := context.WithCancel(ctx)
 	defer stop()
 	cmd := exec.CommandContext(limited, "ssh", append(append(append(args, c.options...), c.dest...), "status")...)

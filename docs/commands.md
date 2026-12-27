@@ -71,6 +71,8 @@ Prepares a hosting account for the project: it asks where the server is, looks a
 
 It needs a person at a terminal, also with the flag, and ends with exit code 2 if there is none. No flag says yes for you.
 
+`--unattended` makes the deploy key without a passphrase, so that `null deploy --unattended` works. Read [what that means](deploy.md#two-keys) first.
+
 ### `null env`
 
 Lists the settings on the server by name, and says whether each is set. It never shows a value.
@@ -87,6 +89,8 @@ Changing something needs a person at a terminal; without one the exit code is 2.
 ### `null deploy`
 
 Puts the last commit online. It runs `null check`, builds the commit, shows what is new, and asks you to type the name of the app. Then it uploads the build, checks it there, makes a backup and applies the migrations if there are any, tries the new version, and switches to it. If a step fails, the version that runs stays.
+
+`--unattended` asks nobody, such as for a coding agent, and stops at every warning. It works only after a person has [allowed it](deploy.md#two-keys).
 
 ```text
 ✓ Upload           31 MB                                           12.4 s

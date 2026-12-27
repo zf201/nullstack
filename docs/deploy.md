@@ -127,6 +127,14 @@ The first deploy adds the rest:
 
 On the server, both can only run `remote.sh`, which knows a short list of commands. They open no shell and copy no files. The passphrase of the deploy key keeps other programs on your computer from deploying on their own, so `null setup` does not accept an empty one. It cannot protect you while you deploy: until `null` ends, and up to a minute longer if it is killed, a program that runs as you can use the open connection. So deploy from a computer that you trust, and let no agent work there at that moment that you would not let deploy. Nobody can recover it: if you lose it, delete the files `deploy` and `deploy.pub` in the folder of the keys, and run `null setup` again.
 
+**To let a coding agent deploy without you,** run `null setup --unattended`. You still confirm the list in a terminal, but the deploy key gets no passphrase. From then on this works without a terminal:
+
+```sh
+null deploy --unattended
+```
+
+It does the same checks, backup and trial as `null deploy`. It stops at every warning, such as when a person has stopped the app or the live version has commits that this one lacks. It cannot go back, restart, restore or change settings. The price: every program that runs as you on this computer can put any version online, and a version can read all data of the app. So use it only for an app and a computer where that is fine. If the deploy key has a passphrase already, delete the files `deploy` and `deploy.pub` first. To take it back, delete them again, take the line of the old key out of `~/.ssh/authorized_keys` on the server, and run `null setup`.
+
 Each person has their own keys. A colleague gets the project, asks you for `deploy.json` or answers the questions again, and runs `null setup` with their own access to the account.
 
 To take the access of somebody away, delete their two lines in `~/.ssh/authorized_keys` on the server. At the end of each line stand the kind of key, the project, and the user and computer for which it was made. If they could also log in to the account, take that away too.
