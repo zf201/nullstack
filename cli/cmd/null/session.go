@@ -42,6 +42,7 @@ type session struct {
 	reader *remote.Connection // status, logs, pending: without a passphrase
 	writer *remote.Connection // nil until the person has logged in
 	losses int
+	doubts int // warnings so far
 	// agreed reports whether the server is still as the person has seen it. It is asked
 	// before each command of the deploy key, also after waiting; nil if nothing was agreed.
 	agreed func() error
@@ -120,7 +121,7 @@ func (s *session) login() error {
 	}
 	fmt.Fprintln(s.out)
 	writer := remote.WithKey(s.target, s.keys, server.Deploy)
-	if err := writer.Open(s.ctx, true, deployIdle); err != nil {
+	if err := writer.Open(s.ctx, !s.unattended, deployIdle); err != nil {
 		return s.keyProblem(err)
 	}
 	fmt.Fprintln(s.out)
@@ -185,7 +186,10 @@ func (s *session) sleep(d time.Duration) error {
 	}
 }
 
-func (s *session) warn(text string) { finding{mark: warn, text: text}.brief(s.out) }
+func (s *session) warn(text string) {
+	s.doubts++
+	finding{mark: warn, text: text}.brief(s.out)
+}
 
 // patient repeats a call while the server is busy with another deploy, up to a limit. busy
 // starts the moving line of a call. While it waits there is one line for all of the waiting,
@@ -296,7 +300,9 @@ func (s *session) order(busy func() (done func()), command string, stdin func() 
 				return "", "", doneErr
 			}
 		}
-		s.warn("The server answers again. To go on, it needs your passphrase once more.")
+		if !s.unattended {
+			s.warn("The server answers again. To go on, it needs your passphrase once more.")
+		}
 	}
 }
 
@@ -343,9 +349,17 @@ func (s *session) settled() (st deploy.State, err error) {
 	return st, nil
 }
 
-// confirm asks the person to type the name of the app. Nothing else agrees.
+// confirm asks the person to type the name of the app. Nothing else agrees, except the key
+// without a passphrase that a person has made for unattended deploys, and that only as long
+// as there is nothing to think about.
 func (s *session) confirm(what string) error {
 	fmt.Fprintln(s.out)
+	if s.unattended {
+		if s.doubts > 0 {
+			return errors.New("a person has to look at the warning above, so nothing was sent to the server: null deploy, in a terminal")
+		}
+		return nil
+	}
 	agreed, err := s.terminal.Word(s.ctx, fmt.Sprintf("Type %s to %s", paint(s.out, bold, s.name), what), s.name)
 	if err != nil {
 		return err

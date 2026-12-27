@@ -75,8 +75,9 @@ func (k Keys) Remember(h HostKey) error {
 var ErrNoPassphrase = errors.New("the deploy key needs a passphrase: without one, every program on this computer could deploy")
 
 // Make makes the key for a mode. For the deploy key ssh-keygen itself asks the person for a
-// passphrase, so null never knows it. Nothing is left of a key without one.
-func (k Keys) Make(ctx context.Context, mode server.Mode, project string, terminal *Terminal) error {
+// passphrase, so null never knows it. Nothing is left of a key without one, unless it is
+// open: then it has none on purpose, and a program can use it.
+func (k Keys) Make(ctx context.Context, mode server.Mode, project string, open bool, terminal *Terminal) error {
 	if err := os.MkdirAll(k.Folder, 0o700); err != nil {
 		return err
 	}
@@ -89,12 +90,13 @@ func (k Keys) Make(ctx context.Context, mode server.Mode, project string, termin
 	file := filepath.Join(work, "key")
 	// The comment is what tells the keys of a team apart in authorized_keys on the server.
 	args := []string{"-q", "-t", "ed25519", "-f", file, "-C", "null-" + string(mode) + " " + project + " " + whoami()}
-	if mode == server.Read {
+	asks := mode == server.Deploy && !open
+	if !asks {
 		args = append(args, "-N", "")
 	}
 	cmd := exec.CommandContext(ctx, "ssh-keygen", args...)
 	cmd.Env = withoutAskpass()
-	if mode == server.Deploy {
+	if asks {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal.file, terminal.file, terminal.file
 		err = cmd.Run()
 	} else {
@@ -109,11 +111,18 @@ func (k Keys) Make(ctx context.Context, mode server.Mode, project string, termin
 	if err != nil {
 		return fmt.Errorf("ssh-keygen made no key: %w", err)
 	}
-	if mode == server.Deploy && exec.CommandContext(ctx, "ssh-keygen", "-y", "-P", "", "-f", file).Run() == nil {
+	if asks && isOpen(ctx, file) {
 		return ErrNoPassphrase
 	}
 	// The private part last: without it the key counts as missing.
 	return errors.Join(os.Rename(file+".pub", k.File(mode)+".pub"), os.Rename(file, k.File(mode)))
+}
+
+// Open reports whether the key for a mode has no passphrase.
+func (k Keys) Open(ctx context.Context, mode server.Mode) bool { return isOpen(ctx, k.File(mode)) }
+
+func isOpen(ctx context.Context, file string) bool {
+	return exec.CommandContext(ctx, "ssh-keygen", "-y", "-P", "", "-f", file).Run() == nil
 }
 
 // withoutAskpass is the environment without a program that could answer in place of the

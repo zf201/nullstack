@@ -19,10 +19,16 @@ import (
 )
 
 func deployCommand(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 {
-		return refuse(stderr, "deploy", args[0])
+	unattended := len(args) == 1 && args[0] == "--unattended"
+	if len(args) > 0 && !unattended {
+		return refuse(stderr, "deploy", args[len(args)-1])
 	}
-	return onServer("deploy", stdout, stderr, true, (*serverCommand).deploy)
+	return onServer("deploy", stdout, stderr, !unattended, func(c *serverCommand) error {
+		if unattended {
+			c.unattended, c.terminal = true, nil
+		}
+		return c.deploy()
+	})
 }
 
 // deployment is one call of null deploy.
@@ -50,6 +56,9 @@ func (c *serverCommand) deploy() error {
 		return err
 	}
 	defer s.close()
+	if c.unattended && !s.keys.Open(c.ctx, server.Deploy) {
+		return errors.New("the deploy key has a passphrase, so a person has to deploy, in a terminal: null deploy.\nOnly a person can allow deploys without one: null setup --unattended")
+	}
 	fmt.Fprintf(c.out, "%s\n\n", paint(c.out, bold, "Deploy "+c.name+" to "+s.target.Address))
 	d := &deployment{session: s, database: notTouched}
 	if err := d.prepare(); err != nil {
@@ -516,6 +525,9 @@ func (d *deployment) askAboutMore() error {
 	fmt.Fprintf(d.out, "\nThe database also needs %d %s, which null could not know before:\n", len(more), plural(len(more), "migration", "migrations"))
 	if err := d.listMigrations(more); err != nil {
 		return err
+	}
+	if d.unattended {
+		return errors.New("a person has to agree to these migrations, so the version that runs stays: null deploy, in a terminal")
 	}
 	d.logout() // it would end by itself while the person reads
 	err = d.confirm("apply them too, after a backup. The server then needs your passphrase again")

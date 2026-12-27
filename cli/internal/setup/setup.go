@@ -69,6 +69,10 @@ type Setup struct {
 	Terminal *remote.Terminal
 	HTTP     *http.Client // for the address of the app; it must not follow redirects
 
+	// Unattended makes the deploy key without a passphrase, so that null deploy --unattended
+	// works. Only a person can want that.
+	Unattended bool
+
 	// Later leaves what visitors see for another run, after the first deploy: see ShowsSite.
 	Later bool
 
@@ -383,11 +387,14 @@ func (s *Setup) Steps() (steps []Step, err error) {
 		}
 		step := Step{Name: "Read key", Where: Here, Changes: []string{"make a key that may only read the status and the log"}}
 		if mode == server.Deploy {
-			step.Name, step.Asks = "Deploy key", true
+			step.Name, step.Asks = "Deploy key", !s.Unattended
 			step.Changes = []string{"make a key that may deploy; you give it a passphrase, which each deploy asks for"}
+			if s.Unattended {
+				step.Changes = []string{"make a key that may deploy WITHOUT a passphrase: every program that runs as you on this computer, such as a coding agent, can then put a version online without asking you"}
+			}
 		}
 		step.Run = func(ctx context.Context) (string, error) {
-			return tilde(s.Keys.File(mode)), s.Keys.Make(ctx, mode, s.Name, s.Terminal)
+			return tilde(s.Keys.File(mode)), s.Keys.Make(ctx, mode, s.Name, s.Unattended, s.Terminal)
 		}
 		steps = append(steps, step)
 	}

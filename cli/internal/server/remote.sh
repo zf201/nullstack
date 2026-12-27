@@ -14,6 +14,9 @@
 # Exit codes: 0 good, 1 failed and what ran before still runs, 2 refused, 3 failed and
 # nothing runs. Everything can be repeated after a lost connection.
 set -u
+# The last command of a pipe runs in this shell, so what it sets stays. "< <(...)" would need
+# /dev/fd, which some shared servers do not have.
+shopt -s lastpipe || exit 1
 umask 077
 export LC_ALL=C PATH=/usr/local/bin:/usr/bin:/bin
 unset HOME
@@ -60,9 +63,9 @@ previous() { [[ $(cat previous 2>/dev/null) =~ ^$VERSION$ ]] && echo "${BASH_REM
 # computer that built them, which may be wrong, so they do not decide.
 releases() {
   local name
-  while read -r _ name; do
+  find releases -mindepth 1 -maxdepth 1 -type d -printf '%T@ %f\n' 2>/dev/null | sort -rn | while read -r _ name; do
     [[ $name =~ ^$VERSION$ ]] && echo "$name"
-  done < <(find releases -mindepth 1 -maxdepth 1 -type d -printf '%T@ %f\n' 2>/dev/null | sort -rn)
+  done
 }
 
 # processes prints the IDs of processes of this app: another one may be in the account.
@@ -292,14 +295,14 @@ prune() {
 }
 
 backup() {
-  local dump before
+  local dump before new=''
   mkdir -p backups || fail "cannot make the folder backups; is the disk full?"
   before=$(find backups -name "*-$1.dump")
   step "the backup" 3700 "$1" backup --deploy backups
-  while read -r dump; do
-    [[ $'\n'$before$'\n' == *$'\n'"$dump"$'\n'* ]] || return 0
-  done < <(find backups -name "*-$1.dump" -size +0)
-  fail "the backup failed: there is no new file, or it is empty"
+  find backups -name "*-$1.dump" -size +0 | while read -r dump; do
+    [[ $'\n'$before$'\n' == *$'\n'"$dump"$'\n'* ]] || new=$dump
+  done
+  [ -n "$new" ] || fail "the backup failed: there is no new file, or it is empty"
 }
 
 # launch <version> <port> <file for its output> [NAME=value]: a copy without jobs, whose
@@ -688,7 +691,7 @@ status() {
   done
   if [ -n "$main" ]; then
     running=true
-    read -r uptime memory < <(ps -o etimes=,rss= -p "$main")
+    ps -o etimes=,rss= -p "$main" | read -r uptime memory
   fi
   disk=$(du -sk . 2>/dev/null | cut -f 1)
   if web_differs; then differs=true; fi

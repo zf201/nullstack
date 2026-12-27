@@ -204,6 +204,64 @@ func (s *shop) smooth(what string, stop func() (int64, int64)) {
 	}
 }
 
+// TestUnattendedDeploy is what a coding agent can do after a person has allowed it.
+func TestUnattendedDeploy(t *testing.T) {
+	s := newShop(t)
+	alone := func(want int, says ...string) {
+		t.Helper()
+		cmd := s.null("deploy", "--unattended")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // without a terminal
+		code, stdout, stderr := finish(t, cmd)
+		t.Logf("%s%s", stdout, stderr)
+		if code != want {
+			t.Fatalf("exit code %d, want %d", code, want)
+		}
+		for _, text := range says {
+			if !strings.Contains(stdout+stderr, text) {
+				t.Errorf("it does not say %q", text)
+			}
+		}
+	}
+	s.ready()
+	s.migration("00001_base.sql", "CREATE TABLE a ();\n")
+	first := s.commit("The first version")
+	alone(1, "a person has to deploy")
+	session := s.terminal("setup", "--unattended")
+	session.Answer("Is this right?", "yes")
+	s.ends(session, 1, "has a passphrase")
+
+	folders, err := filepath.Glob(filepath.Join(s.home, ".config/nullstack/*/deploy*"))
+	if err != nil || len(folders) != 2 {
+		t.Fatalf("the deploy key: %v, %v", folders, err)
+	}
+	for _, file := range folders {
+		os.Remove(file)
+	}
+	session = s.terminal("setup", "--unattended")
+	session.Answer("Is this right?", "yes")
+	session.Expect("WITHOUT a passphrase")
+	session.Answer("Do all of this? Type yes:", "yes")
+	session.Answer("SMTP_URL:", "")
+	s.ends(session, 0)
+
+	alone(0, "Live: "+first)
+	s.migration("00002_more.sql", "CREATE TABLE b ();\n")
+	second := s.commit("With a migration")
+	alone(0, "00002_more.sql", "Backup", "Live: "+second)
+	if got := s.live(); got != second {
+		t.Errorf("%s is live, want %s", got, second)
+	}
+
+	session = s.terminal("stop")
+	session.Answer("Stop it now?", "yes")
+	s.ends(session, 0)
+	s.commit("While a person has stopped the app")
+	alone(1, "A person has stopped the app", "nothing was sent to the server")
+	if got := s.live(); got != second {
+		t.Errorf("%s is live, want %s", got, second)
+	}
+}
+
 func TestDeploy(t *testing.T) {
 	s := newShop(t)
 	step := func(name string, f func(t *testing.T)) {

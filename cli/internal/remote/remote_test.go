@@ -171,7 +171,7 @@ func TestKeys(t *testing.T) {
 	if k.Public(server.Read) != "" || k.Knows() {
 		t.Error("there are keys in an empty folder")
 	}
-	if err := k.Make(t.Context(), server.Read, "shop", nil); err != nil {
+	if err := k.Make(t.Context(), server.Read, "shop", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := server.AuthorizedKey("/home/ana/app", server.Read, k.Public(server.Read)); err != nil {

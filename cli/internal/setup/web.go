@@ -26,6 +26,24 @@ type answer struct {
 	location string
 }
 
+// lateFor is how long a web server may take to notice an .htaccess: LiteSpeed looks at the
+// files only every few seconds.
+var lateFor = 8 * time.Second
+
+// getLate is get, again until the answer is good or the web server has had its time.
+func (s *Setup) getLate(ctx context.Context, path string, good func(answer) bool) (a answer, err error) {
+	for deadline := time.Now().Add(lateFor); ; {
+		if a, err = s.get(ctx, path); err != nil || good(a) || time.Now().After(deadline) {
+			return a, err
+		}
+		select {
+		case <-ctx.Done():
+			return a, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
 func (s *Setup) get(ctx context.Context, path string) (a answer, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -157,10 +175,13 @@ func (s *Setup) connect(ctx context.Context) (text string, err error) {
 		if err != nil {
 			return "", err
 		}
-		if last, err = s.get(ctx, "/.well-known/"+name+"/ask"); err != nil {
+		follows := func(a answer) bool { return a.status == http.StatusOK && strings.TrimSpace(a.body) == name }
+		if last, err = s.getLate(ctx, "/.well-known/"+name+"/ask", follows); ctx.Err() != nil {
+			return "", ctx.Err()
+		} else if err != nil {
 			return "", s.unreachable(err)
 		}
-		if last.status != http.StatusOK || strings.TrimSpace(last.body) != name {
+		if !follows(last) {
 			if way.folder != "-" {
 				if _, err := s.Account.call(ctx, "try_back", name); err != nil {
 					return "", err
@@ -168,11 +189,16 @@ func (s *Setup) connect(ctx context.Context) (text string, err error) {
 			}
 			continue
 		}
-		passed, err := s.get(ctx, "/.well-known/"+name+"/app")
-		if err != nil {
+		passes := func(a answer) bool {
+			return a.status == http.StatusBadGateway || a.status == http.StatusServiceUnavailable
+		}
+		passed, err := s.getLate(ctx, "/.well-known/"+name+"/app", passes)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		} else if err != nil {
 			return "", s.unreachable(err)
 		}
-		if passed.status != http.StatusBadGateway && passed.status != http.StatusServiceUnavailable {
+		if !passes(passed) {
 			return "", fmt.Errorf("the web server does not pass requests on to a program (it answers %d): ask the host for mod_proxy and mod_proxy_http in .htaccess", passed.status)
 		}
 		return s.replaceSite(ctx, name, way)
@@ -271,12 +297,16 @@ func (s *Setup) visit(ctx context.Context, patience time.Duration) (good, broken
 	closed := func() bool {
 		return a.status == http.StatusServiceUnavailable && strings.Contains(a.body, deploy.ClosedPage)
 	}
+	// Before the first deploy, start.php answers. Another answer may be from before the change.
+	ready := func() bool {
+		return a.status == http.StatusServiceUnavailable && strings.Contains(a.body, starting) || strings.Contains(a.body, "<?php")
+	}
 	for deadline := time.Now().Add(patience); ; {
 		a, err = s.get(ctx, place)
 		if err == nil && place == "/health" && healthy() {
 			s.refuses, err = s.refused(ctx)
 		}
-		if err == nil && (place == "/" || healthy() && !s.refuses || closed()) || ctx.Err() != nil || time.Now().After(deadline) {
+		if err == nil && (place == "/" && ready() || healthy() && !s.refuses || closed()) || ctx.Err() != nil || time.Now().After(deadline) {
 			break
 		}
 		select {

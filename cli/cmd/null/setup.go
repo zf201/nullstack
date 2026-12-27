@@ -17,6 +17,7 @@ import (
 
 	"github.com/zf201/nullstack/cli/internal/project"
 	"github.com/zf201/nullstack/cli/internal/remote"
+	"github.com/zf201/nullstack/cli/internal/server"
 	"github.com/zf201/nullstack/cli/internal/setup"
 )
 
@@ -38,6 +39,7 @@ type serverCommand struct {
 	settings     project.Settings
 	terminal     *remote.Terminal // nil if there is none
 	out          io.Writer        // what the person reads
+	unattended   bool             // nobody is asked: see null deploy --unattended
 }
 
 // onServer runs a command and says how it ended.
@@ -96,14 +98,21 @@ func onServer(name string, stdout, stderr io.Writer, needsPerson bool, run func(
 }
 
 func setupCommand(args []string, stdout, stderr io.Writer) int {
-	dryRun := len(args) > 0 && args[0] == "--dry-run"
-	if rest := args[min(1, len(args)):]; len(rest) > 0 || len(args) == 1 && !dryRun {
-		return refuse(stderr, "setup", args[len(args)-1])
+	var dryRun, unattended bool
+	for _, arg := range args {
+		switch arg {
+		case "--dry-run":
+			dryRun = true
+		case "--unattended":
+			unattended = true
+		default:
+			return refuse(stderr, "setup", arg)
+		}
 	}
-	return onServer("setup", stdout, stderr, true, func(c *serverCommand) error { return c.setup(dryRun) })
+	return onServer("setup", stdout, stderr, true, func(c *serverCommand) error { return c.setup(dryRun, unattended) })
 }
 
-func (c *serverCommand) setup(dryRun bool) error {
+func (c *serverCommand) setup(dryRun, unattended bool) error {
 	fmt.Fprintf(c.out, "%s\n%s\n\n", paint(c.out, bold, "Prepare a server for "+c.name),
 		"Some questions first. Nothing changes before you have seen the whole list and agreed.")
 	target, known, err := c.askTarget()
@@ -113,6 +122,9 @@ func (c *serverCommand) setup(dryRun bool) error {
 	keys, err := remote.KeysFor(c.module, target)
 	if err != nil {
 		return err
+	}
+	if unattended && keys.Public(server.Deploy) != "" && !keys.Open(c.ctx, server.Deploy) {
+		return fmt.Errorf("the deploy key of this computer has a passphrase, so nothing can deploy unattended with it.\nFor a key without one: delete deploy and deploy.pub in %s, and run null setup --unattended again", keys.Folder)
 	}
 	hostKey, knownHosts, forget, err := c.askHostKey(target, keys)
 	if err != nil {
@@ -146,7 +158,8 @@ func (c *serverCommand) setup(dryRun bool) error {
 	}
 
 	s := &setup.Setup{Root: c.root, Module: c.module, Name: c.name, Target: target, Settings: c.settings, Keys: keys, HostKey: hostKey,
-		Account: &setup.Account{Conn: conn, Folder: target.Folder, Web: target.WebFolder}, Terminal: c.terminal, HTTP: visitor}
+		Account: &setup.Account{Conn: conn, Folder: target.Folder, Web: target.WebFolder}, Terminal: c.terminal, HTTP: visitor,
+		Unattended: unattended}
 	done := during(c.out, "looking at the server")
 	err = s.Look(c.ctx)
 	done()

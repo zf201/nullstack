@@ -11,6 +11,9 @@
 #
 # shellcheck disable=SC2015 # in "a && b || fail", fail ends the script, which is what is meant
 set -u
+# The last command of a pipe runs in this shell, so what it sets stays. "< <(...)" would need
+# /dev/fd, which some shared servers do not have.
+shopt -s lastpipe || exit 1
 umask 077
 export LC_ALL=C PATH=/usr/local/bin:/usr/bin:/bin
 unset HOME BASH_ENV ENV
@@ -109,9 +112,9 @@ setting() {
 value() {
   local line found=''
   slurp "$base/.env"
-  while IFS= read -r line || [ -n "$line" ]; do
+  printf %s "$CONTENT" | while IFS= read -r line || [ -n "$line" ]; do
     setting "$line" && [ "$NAME" = "$1" ] && found=$VALUE
-  done < <(printf %s "$CONTENT")
+  done
   REPLY=$found
 }
 
@@ -120,14 +123,14 @@ put() {
   local line content='' placed=''
   [ ! -L "$base/.env" ] || fail "$base/.env is a link: put the file itself there, so that null does not take its place"
   slurp "$base/.env"
-  while IFS= read -r line || [ -n "$line" ]; do
+  printf %s "$CONTENT" | while IFS= read -r line || [ -n "$line" ]; do
     if setting "$line" && [ "$NAME" = "$1" ]; then
       [ -n "$placed" ] || [ -z "$2" ] || content+=$2$'\n'
       placed=1
     else
       content+=$line$'\n'
     fi
-  done < <(printf %s "$CONTENT")
+  done
   [ -n "$placed" ] || [ -z "$2" ] || content+=$2$'\n'
   replace "$base/.env" 600 "$content"
 }
@@ -142,9 +145,9 @@ tell_settings() {
   local line
   local -A known=()
   slurp "$base/.env"
-  while IFS= read -r line || [ -n "$line" ]; do
+  printf %s "$CONTENT" | while IFS= read -r line || [ -n "$line" ]; do
     setting "$line" && [ -n "$NAME" ] && known[$NAME]=${VALUE:+set}
-  done < <(printf %s "$CONTENT")
+  done
   for line in "${!known[@]}"; do tell setting "$line ${known[$line]:-empty}"; done
 }
 
@@ -205,7 +208,7 @@ shared() {
   if [ "$1" = "$(id -g)" ] && [ "$(id -gn)" != "$me" ]; then return 0; fi
   { getent passwd || cat /etc/passwd; } 2>/dev/null |
     awk -F : -v group="$1" -v me="$me" -v first="$first" '$4 == group && $1 != me && $3 >= first + 0 && $3 < 65534 { found = 1 } END { exit !found }' && return 0
-  IFS=: read -r name _ _ members < <({ getent group "$1" || grep "^[^:]*:[^:]*:$1:" /etc/group; } 2>/dev/null)
+  { getent group "$1" || grep "^[^:]*:[^:]*:$1:" /etc/group; } 2>/dev/null | IFS=: read -r name _ _ members
   for member in ${members//,/ }; do
     id=$(id -u "$member" 2>/dev/null) || continue
     [ "$member" != "$me" ] && ((id >= first && id < 65534)) && return 0
@@ -241,7 +244,7 @@ neighbours() {
 open_to() {
   local dir=$web_real mode group
   while :; do
-    read -r mode group < <(stat -c '%a %g' "$dir")
+    stat -c '%a %g' "$dir" | read -r mode group
     may "$1" 1 "$mode" "$group" || return 1
     [ "$dir" != / ] || return 0
     dir=$(dirname "$dir")
@@ -262,9 +265,9 @@ rights() {
   local mine folder_mode folder_group group='' mode='' who
   intruders=$(for who in $(neighbours); do ! open_to "$who" || echo "$who"; done)
   mine=$(id -g)
-  read -r folder_mode folder_group < <(stat -c '%a %g' "$web_real")
+  stat -c '%a %g' "$web_real" | read -r folder_mode folder_group
   if [ -f "$web/.htaccess" ]; then
-    read -r mode group < <(stat -c '%a %g' "$web/.htaccess")
+    stat -c '%a %g' "$web/.htaccess" | read -r mode group
     exposed "$mode" "$group" && tell exposed yes
     exposed "$mode" "$group" || tell way "$mode $group -"
   fi
@@ -354,8 +357,9 @@ look() {
   tell page_sum "$(sum "$web/start.php")"
   [[ "$base_real/" != "$web_real/"* && "$web_real/" != "$base_real/"* ]] || tell nested yes
   [ -w "$web" ] || tell web_closed yes
-  while IFS= read -r -d '' name; do names+=("$name"); done < <(find "$web_real" -mindepth 1 -maxdepth 1 \
-    ! -name .htaccess ! -name '.htaccess-null-*' ! -name start.php ! -name .well-known ! -name cgi-bin -printf '%f\0' | sort -z)
+  find "$web_real" -mindepth 1 -maxdepth 1 \
+    ! -name .htaccess ! -name '.htaccess-null-*' ! -name start.php ! -name .well-known ! -name cgi-bin -printf '%f\0' | sort -z |
+    while IFS= read -r -d '' name; do names+=("$name"); done
   tell files "${#names[@]}"
   for name in "${names[@]:0:6}"; do tell file "$name"; done
   if [ -e "$web/start.php" ]; then
@@ -380,13 +384,14 @@ look() {
   tell htaccess "$(sum "$web/.htaccess")"
   if [ -e "$web/.htaccess" ]; then
     slurp "$web/.htaccess"
-    split "$begin" "$end" < <(printf %s "$CONTENT")
+    printf %s "$CONTENT" | split "$begin" "$end"
     [ -z "$broken" ] || tell htaccess_broken yes
     [ -z "$part" ] || tell part yes
     if [[ $before$after == *[![:space:]]* ]]; then
       tell other_lines yes
-      while read -r name; do tell directive "$name"; done < <(printf %s "$before$after" |
-        grep -oiE '^[[:space:]]*(RewriteEngine[[:space:]]+off|DirectoryIndex|ErrorDocument|Redirect[a-z]*|Require|Deny|AuthType|RequestHeader|Options)' | tr -s '[:space:]' ' \n' | sed 's/^ //' | sort -u)
+      printf %s "$before$after" |
+        grep -oiE '^[[:space:]]*(RewriteEngine[[:space:]]+off|DirectoryIndex|ErrorDocument|Redirect[a-z]*|Require|Deny|AuthType|RequestHeader|Options)' | tr -s '[:space:]' ' \n' | sed 's/^ //' | sort -u |
+        while read -r name; do tell directive "$name"; done
     fi
     # In a process of its own, because block ends the script if .env is not good.
     if [ -n "$part" ] && [ "$(block "$template" 2>/dev/null && printf %s "$BLOCK")" = "${part%$'\n'}" ]; then tell part same; fi
@@ -692,7 +697,7 @@ connect() {
 # weave sets new to .htaccess with BLOCK in it, and part. It fails if the part is damaged.
 weave() {
   slurp "$web/.htaccess"
-  split "$begin" "$end" < <(printf %s "$CONTENT")
+  printf %s "$CONTENT" | split "$begin" "$end"
   [ -z "$broken" ] || return 1
   # In front of other lines: rules before it could catch the requests.
   if [ -n "$part" ]; then new=$before$BLOCK$after
@@ -732,7 +737,7 @@ disconnect() {
   else
     tell lacking "$copy"
     slurp "$web/.htaccess"
-    split "$begin" "$end" < <(printf %s "$CONTENT")
+    printf %s "$CONTENT" | split "$begin" "$end"
     [ -z "$broken" ] || fail "the part of null in $web/.htaccess is damaged, and the copy of before is missing: $copy"
     if [ -n "$before$after" ]; then replace "$web/.htaccess" 644 "$before${after#$'\n'}"; else rm -f "$web/.htaccess"; fi
   fi
@@ -771,7 +776,7 @@ schedule() {
   local wanted new
   lock
   read_crontab || fail "the crontab cannot be read"
-  split "$cron_begin" "$cron_end" < <([ -z "$crontab" ] || printf '%s\n' "$crontab")
+  { [ -z "$crontab" ] || printf '%s\n' "$crontab"; } | split "$cron_begin" "$cron_end"
   [ -z "$broken" ] || fail "the part of null in the crontab is damaged"
   if [ -n "$crontab" ] && ! kept crontab; then
     mkdir -p "$base/before-setup" || fail "cannot make a copy of the crontab"
@@ -800,13 +805,13 @@ keys() {
     mkdir -p "$base/before-setup" || fail "cannot make a copy of $file"
     replace "$base/before-setup/authorized_keys-$(date -u +%Y%m%d-%H%M%S)-$$" 600 "$CONTENT"
   fi
-  while IFS= read -r line || [ -n "$line" ]; do
+  printf %s "$CONTENT" | while IFS= read -r line || [ -n "$line" ]; do
     for new in "$@"; do
       [[ ${new##*\" } =~ ^[^\ ]+\ ([^\ ]+) ]] && blob=${BASH_REMATCH[1]}
       [[ $line != *"$blob"* ]] || continue 2
     done
     content+=$line$'\n'
-  done < <(printf %s "$CONTENT")
+  done
   [ "$what" = drop ] || for new in "$@"; do content+=$new$'\n'; done
   replace "$file" "$mode" "$content"
 }
@@ -895,7 +900,8 @@ database() {
 # dumps tells the backups that deploys have left here, the newest first.
 dumps() {
   local line
-  while IFS= read -r line; do tell dump "$line"; done < <(find "$base/backups" -maxdepth 1 -type f -name '*.dump' -printf '%T@ %s %f\n' 2>/dev/null | sort -rn)
+  find "$base/backups" -maxdepth 1 -type f -name '*.dump' -printf '%T@ %s %f\n' 2>/dev/null | sort -rn |
+    while IFS= read -r line; do tell dump "$line"; done
 }
 
 # tool sets RESTORE to pg_restore, better the one beside the pg_dump of the app.
@@ -1050,13 +1056,7 @@ fill() {
 # holds a lock. It tells "known" if it has the names, so that no table is missing silently.
 rows() {
   local line i names=() counts=()
-  while IFS= read -r line; do
-    case $line in
-      known) tell known yes ;;
-      '- '*) names+=("${line#- }") ;;
-      *) counts[${line%% *}]=${line#* } ;;
-    esac
-  done < <(reach "$1" && timeout "$3" psql -X -w -A -t -q -v seconds="$2s" 2>/dev/null << 'END'
+  { reach "$1" && timeout "$3" psql -X -w -A -t -q -v seconds="$2s" 2>/dev/null << 'END'
 SET statement_timeout = :'seconds';
 SET lock_timeout = '2s';
 -- The size of a table waits for its lock too, so a locked one counts as the largest.
@@ -1073,7 +1073,13 @@ SELECT command FROM (
   UNION ALL SELECT 2, i, format($$SELECT '%s ' || count(*) FROM %s$$, i, full_name) FROM people) AS steps
 ORDER BY step, i \gexec
 END
-  )
+  } | while IFS= read -r line; do
+    case $line in
+      known) tell known yes ;;
+      '- '*) names+=("${line#- }") ;;
+      *) counts[${line%% *}]=${line#* } ;;
+    esac
+  done
   for i in "${!names[@]}"; do tell rows "${counts[i]:-?} ${names[i]}"; done
 }
 
