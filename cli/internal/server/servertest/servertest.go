@@ -93,6 +93,7 @@ func Start(t testing.TB, args ...string) *Server {
 			t.Fatalf("the test server does not start: %v\n%s", err, command(t, nil, "docker", "logs", s.Name))
 		}
 	}
+	s.Root("rm /dev/fd") // some shared servers do not have it, so the scripts must not need it
 	s.KnownHosts = filepath.Join(s.keys, "known_hosts")
 	host := "[127.0.0.1]:" + s.SSHPort + " " + command(t, nil, "docker", "exec", s.Name, "cat", "/etc/ssh/ssh_host_ed25519_key.pub")
 	if err := os.WriteFile(s.KnownHosts, []byte(host), 0o600); err != nil {

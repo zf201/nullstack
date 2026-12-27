@@ -231,7 +231,7 @@ LINE 1: INSERT secret`: `psql:<stdin>:9: ERROR:  value is out of range for type 
 		"ERROR:  invalid input syntax for type json\nDETAIL:  Token \"secret\" is invalid.": "ERROR:  invalid input syntax for type json",
 		`secret`: `pg_restore did not say a reason that null can show`,
 	} {
-		got := r.Shell(`source <(sed '/^main /d' <<< "$1"); tidy <<< "$2"`, script, said)
+		got := r.Shell(`eval "$(sed '/^main /d' <<< "$1")"; tidy <<< "$2"`, script, said)
 		if strings.TrimSpace(got) != want {
 			t.Errorf("%s\nbecomes\n%s\nwant\n%s", said, got, want)
 		}
@@ -252,7 +252,7 @@ func TestAttend(t *testing.T) {
 		"the work is done":   {`for i in {1..5}; do echo .; sleep 1; done; pkill -xf 'sleep 60'; sleep 9`, "0 5"},
 		"what is no message": {"echo x; sleep 9", "1 0"},
 	} {
-		got := r.Shell(`source <(sed '/^main /d' <<< "$1"); sleep 60 & pid=$!; { `+c.input+`; } | { SECONDS=0; attend "$pid"; echo "$? $SECONDS"; pkill -xf 'sleep 9'; }; kill "$pid" 2>/dev/null; true`, quick)
+		got := r.Shell(`eval "$(sed '/^main /d' <<< "$1")"; sleep 60 & pid=$!; { `+c.input+`; } | { SECONDS=0; attend "$pid"; echo "$? $SECONDS"; pkill -xf 'sleep 9'; }; kill "$pid" 2>/dev/null; true`, quick)
 		var code, seconds, wantCode, wantSeconds int
 		fmt.Sscan(got, &code, &seconds)
 		fmt.Sscan(c.want, &wantCode, &wantSeconds)
