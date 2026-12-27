@@ -4,7 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch: # to test a branch before it is merged
+  workflow_dispatch: # by hand, for any branch
+    inputs:
+      macos:
+        description: Also test the cli on a Mac
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -78,7 +83,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # A Mac only when somebody asks for it: they are few, and in a private repository
+        # they cost ten times as much. By hand: gh workflow run ci.yml --ref <branch> -f macos=true
+        os: ${{ fromJSON(inputs.macos && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     defaults:
       run:
         working-directory: cli
