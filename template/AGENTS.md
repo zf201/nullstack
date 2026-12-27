@@ -32,7 +32,7 @@ cmd/app/                 the binary; app.go connects all modules
 cmd/dev/                 the commands above
 db/migrations/           goose migrations, numbered
 internal/settings/       settings.go: what the app uses, limits, times
-internal/platform/       shared technical code, no business rules
+internal/platform/       shared technical code, no business rules; also what calls other services
 internal/modules/<name>/ one business area each; users is how people sign in
   <name>.go                its types
   service.go               its rules
@@ -60,7 +60,7 @@ web/src/test/            helpers for web tests, such as serve, which answers req
 
 A new module: commit, then `null make module projects --fields "title:string due:date?"
 --owner user` does all of this. `--owner everyone` shows the records to all who sign in, and
-anyone can sign up: ask if you are not sure. `--belongs-to <module>` connects it to another.
+anyone can sign up, unless `SignUpDomains` in `settings.go` says who: ask if you are not sure. `--belongs-to <module>` connects it to another.
 Then add its rules, those of the input in `clean`. By hand, follow what it writes.
 
 ## Recipes
@@ -115,6 +115,7 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
 ## Database
 
 - Postgres 13 must do. IDs are `uuid` from `gen_random_uuid()`, times are `timestamptz`.
+  In `queries.sql` give a parameter its type where it first appears: `@now::timestamptz`.
 - During a deploy the old version runs on the new tables. So add first, with a default if it
   is required. `null check` refuses `DROP`, `RENAME`, new types, new rules for old columns,
   and changes of every row: do them in a later release, with `-- safe: <why>` in a line above.

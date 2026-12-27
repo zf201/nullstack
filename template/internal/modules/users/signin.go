@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -37,7 +38,15 @@ func (s *Service) SignUp(ctx context.Context, in NewUser, from Origin) (token st
 	if err := cmp.Or(nameErr, emailErr); err != nil {
 		return "", err
 	}
+	if !s.maySignUp(email) {
+		return "", apperr.Invalid("email", "must be an address at "+strings.Join(s.SignUpDomains, " or "))
+	}
 	return s.askForCode(ctx, email, &name, from)
+}
+
+func (s *Service) maySignUp(email string) bool {
+	_, domain, _ := strings.Cut(email, "@")
+	return len(s.SignUpDomains) == 0 || slices.ContainsFunc(s.SignUpDomains, func(d string) bool { return strings.EqualFold(d, domain) })
 }
 
 // SignIn asks for a code that signs in. If the address has no account, the mail says

@@ -242,9 +242,9 @@ func TestBackupOfSchemas(t *testing.T) {
 	}
 
 	// Tables of public with the names of the app's own, which the search path would hide.
-	testkit.Exec(t, r.server, `CREATE TABLE public.customers AS SELECT generate_series(1, 500) AS i`)
+	testkit.Exec(t, r.server, `CREATE TABLE public.users AS SELECT generate_series(1, 500) AS i`)
 	r.maker = r.makerFor(t, withPath(`"x.y*?""Z"`))
-	if code, stdout, stderr := runIn(t, project, "backup", "verify", r.backup(t)); code != 0 || !regexp.MustCompile(`(?m)^ *500 +customers$`).MatchString(stdout) || !regexp.MustCompile(`(?m)^ *0 +"x\.y\*\?""Z"\.customers$`).MatchString(stdout) {
+	if code, stdout, stderr := runIn(t, project, "backup", "verify", r.backup(t)); code != 0 || !regexp.MustCompile(`(?m)^ *500 +users$`).MatchString(stdout) || !regexp.MustCompile(`(?m)^ *0 +"x\.y\*\?""Z"\.users$`).MatchString(stdout) {
 		t.Errorf("verify = %d, %q, %q; want each table with its own rows", code, stdout, stderr)
 	}
 

@@ -446,6 +446,7 @@ const form = useForm({
 
 ```tsx
 const list = useList(listCustomersInfiniteOptions({ query: { search } }));
+const list = useList(listOrdersInfiniteOptions(), { refreshEvery: 30_000 }); // what changes by itself
 ```
 
 ## Icons

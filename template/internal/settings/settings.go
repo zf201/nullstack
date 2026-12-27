@@ -232,6 +232,10 @@ const (
 	SignInCleanInterval = time.Hour
 )
 
+// SignUpDomains are the domains whose addresses can make an account, such as
+// "example.com" for a tool of one company. If it is empty, everybody can.
+var SignUpDomains []string
+
 // Lists
 const (
 	// PageSize is how many entries a list returns at a time.

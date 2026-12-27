@@ -22,12 +22,17 @@ export type List<Row> = {
  *
  * @example
  * const list = useList(listCustomersInfiniteOptions({ query: { search } }));
+ * const list = useList(listOrdersInfiniteOptions(), { refreshEvery: 30_000 }); // what changes by itself
  */
-export function useList<Row, Key extends QueryKey, After>(options: { queryKey: Key; queryFn?: QueryFunction<Page<Row>, Key, After> | symbol }): List<Row> {
+export function useList<Row, Key extends QueryKey, After>(
+  options: { queryKey: Key; queryFn?: QueryFunction<Page<Row>, Key, After> | symbol },
+  { refreshEvery = false }: { /** Milliseconds, while the tab is in front. */ refreshEvery?: number | false } = {},
+): List<Row> {
   const query = useInfiniteQuery({
     queryKey: options.queryKey,
     queryFn: options.queryFn as QueryFunction<Page<Row>, Key, After>,
     initialPageParam: {} as After, // the first page starts after nothing
+    refetchInterval: refreshEvery,
     getNextPageParam: (page) => page.next as After | undefined,
     placeholderData: (previous: InfiniteData<Page<Row>, After> | undefined) => previous,
   });

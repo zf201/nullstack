@@ -24,6 +24,9 @@ type Service struct {
 	pool *pgxpool.Pool
 	jobs *jobs.Client
 	key  []byte // see keyed
+
+	// SignUpDomains are the domains whose addresses can make an account; none means all.
+	SignUpDomains []string
 }
 
 // NewService returns a service that stores users in pool, and saves its jobs with j.
