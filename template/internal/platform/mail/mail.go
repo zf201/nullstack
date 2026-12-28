@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// Message is one email to one address. Text is what readers without HTML see, and
-// HTML is optional.
+// Message is one email to one address. New writes both Text and HTML, which say the same.
+// Without HTML, which is optional, the mail is only text.
 type Message struct {
 	To, Subject, Text, HTML string
 }

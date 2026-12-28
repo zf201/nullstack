@@ -27,13 +27,9 @@ func RegisterJobs(j *jobs.Client, m *Maker, sender mail.Sender, l *slog.Logger) 
 
 // TestAlarm sends a mail as an alarm does, to try whether one arrives.
 func TestAlarm(ctx context.Context, c Config, sender mail.Sender) error {
-	return sender.Send(ctx, mail.Message{
-		To:      c.AlertEmail,
-		Subject: settings.BackupName + ": a test of the alarm",
-		Text: fmt.Sprintf(`This is only a test. The app %s at %s sends a mail
-like this one when its backups fail.
-`, settings.BackupName, c.Host),
-	})
+	return sender.Send(ctx, mail.New(c.AlertEmail, settings.BackupName+": a test of the alarm",
+		mail.Title("A test of the alarm"),
+		mail.Text(fmt.Sprintf("This is only a test. The app %s at %s sends a mail like this one when its backups fail.", settings.BackupName, c.Host))))
 }
 
 type dailyJob struct{}
@@ -120,16 +116,9 @@ func (a alarm) ifLast(ctx context.Context, job *rivertype.JobRow, what string, e
 
 func (a alarm) raise(ctx context.Context, what string, reason error) error {
 	a.log.Error("backups need attention", "problem", what, "error", reason)
-	return a.sender.Send(ctx, mail.Message{
-		To:      a.to,
-		Subject: settings.BackupName + ": " + what,
-		Text: fmt.Sprintf(`The app %s at %s has a problem with its backups: %s.
-
-%s
-
-Until this is repaired, newer data would be lost with the database. On the
-server, "app backup" makes a backup at once and says what is wrong, and
-"app backup --status" shows the last good one.
-`, settings.BackupName, a.host, what, log.MaskEmails(reason.Error())),
-	})
+	return a.sender.Send(ctx, mail.New(a.to, settings.BackupName+": "+what,
+		mail.Bad("Backups", "The backups need attention"),
+		mail.Text(fmt.Sprintf("The app %s at %s has a problem with its backups: %s.", settings.BackupName, a.host, what)),
+		mail.Text(log.MaskEmails(reason.Error())),
+		mail.Text(`Until this is repaired, newer data would be lost with the database. On the server, "app backup" makes a backup at once and says what is wrong, and "app backup --status" shows the last good one.`)))
 }

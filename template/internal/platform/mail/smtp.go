@@ -127,6 +127,9 @@ func (s *smtpSender) compose(m Message) (*gomail.Msg, error) {
 	_, domain, _ := strings.Cut(message.GetFrom()[0].Address, "@")
 	message.SetMessageIDWithValue(rand.Text() + "@" + domain)
 	message.Subject(oneLine(m.Subject))
+	// Without these, people who are away would answer with their out-of-office mail.
+	message.SetGenHeader("Auto-Submitted", "auto-generated")
+	message.SetGenHeader("X-Auto-Response-Suppress", "OOF, AutoReply")
 	message.SetBodyString(gomail.TypeTextPlain, m.Text)
 	if m.HTML != "" {
 		message.AddAlternativeString(gomail.TypeTextHTML, m.HTML)

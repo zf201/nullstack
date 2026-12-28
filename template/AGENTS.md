@@ -77,6 +77,8 @@ Then add its rules, those of the input in `clean`. By hand, follow what it write
   may be missing: a nullable column, a `*string` without `omitempty`, `ParseOptional`.
 - **Money:** whole cents, as `bigint` and `int64`; `web/src/lib/money.ts` reads and shows them.
   In a mail, from 0 up: `fmt.Sprintf("%d.%02d EUR", total/100, total%100)`.
+- **A mail:** `mail.New(to, subject, mail.Title(…), mail.Text(…), mail.Button(…))`, sent from a
+  job. It writes the text and the HTML. The parts are in `internal/platform/mail/content.go`.
 - **A number that the app gives**, such as 2026-001: the `DEFAULT` of its column is a SQL function
   that counts in a table; never `max + 1`. Only for records of everyone: for those of a user, the
   service counts per `(user_id, year)` in the same transaction, with `UNIQUE (user_id, number)`.

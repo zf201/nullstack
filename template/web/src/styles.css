@@ -1,6 +1,7 @@
 /* The look of the app: every colour, size and duration is here and nowhere else.
    To change the accent of a project, change the three accent lines and run
-   null check: src/ui/tokens.test.ts says when something becomes hard to read. */
+   null check: src/ui/tokens.test.ts says when something becomes hard to read. Mails have
+   some of these colours in internal/platform/mail/content.go, and a test compares them. */
 @import "tailwindcss";
 @source not "./**/*.{test.tsx,test.ts,md}";
 
