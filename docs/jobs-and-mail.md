@@ -31,7 +31,7 @@ type createdWorker struct {
 func (w *createdWorker) Work(ctx context.Context, job *river.Job[createdJob]) error {
 	customer, err := w.service.Get(ctx, job.Args.CustomerID)
 	// ...
-	return w.sender.Send(ctx, mail.Message{To: w.to, Subject: "New customer: " + customer.Name, Text: "..."})
+	return w.sender.Send(ctx, mail.New(w.to, "New customer: "+customer.Name, mail.Title("New customer"), ...))
 }
 ```
 
@@ -174,7 +174,8 @@ func (w *dueMailWorker) Work(ctx context.Context, job *river.Job[dueMailJob]) er
 	if err != nil || len(titles) == 0 { // none if all were done in the meantime
 		return err
 	}
-	return w.sender.Send(ctx, mail.Message{To: user.Email, Subject: "Your tasks for today", Text: strings.Join(titles, "\n")})
+	return w.sender.Send(ctx, mail.New(user.Email, "Your tasks for today",
+		mail.Title("Your tasks for today"), mail.Text(strings.Join(titles, "\n"))))
 }
 ```
 
@@ -208,13 +209,38 @@ In a test, `testkit.RunJob(t, client, "customers.created")` does the same. If a 
 Send mail from a job, not from a request, so that a slow mail server does not make the user wait. Use the `mail.Sender` that `addModules` passes on:
 
 ```go
-err := sender.Send(ctx, mail.Message{
-	To:      "ana@example.com",
-	Subject: "Welcome",
-	Text:    "Hello Ana",
-	HTML:    "<p>Hello Ana</p>", // optional
-})
+err := sender.Send(ctx, mail.New("ana@example.com", "Your invoice",
+	mail.Title("Your invoice is ready"),
+	mail.Text("Please pay it by Friday."),
+	mail.Facts(mail.Fact{Name: "Number", Value: "2026-001"}, mail.Fact{Name: "Total", Value: "120.00 EUR"}),
+	mail.Button("See the invoice", baseURL+"/invoices/"+id)))
 ```
+
+`mail.New` writes the mail twice, as plain text and as HTML in the look of the app, so the two always say the same. These are its parts:
+
+| Part | What it is |
+|---|---|
+| `Title` | a heading |
+| `Bad`, `Good` | a heading below a red or green label, such as `mail.Bad("Down", "Our shop")` |
+| `Text`, `Note` | a paragraph, and one in small print |
+| `Facts` | a table of names and values |
+| `Button` | a link that stands out; one in each mail is best |
+| `Code` | something to copy, such as the code to sign in |
+| `Line` | a line between two topics |
+| `Preview` | what a list of mails shows after the subject; without it, the first `Text`. Phones show it while they are locked, so never put a code in it |
+
+The parts are plain text. What users typed is safe in them, and HTML has no effect.
+
+The layout is `internal/platform/mail/template.html`, and the colours are in `content.go` beside it. The template works around what mail programs cannot do, so keep to these rules when you change it:
+
+- Tables for the layout, and styles on each element: some programs ignore `<style>`. Only the dark theme and small screens are in there, and a mail must be readable without them.
+- No pictures, scripts or fonts from the internet. Many programs block them, and they tell the sender who reads the mail.
+- Text has the contrast of the web app, and a colour never says something that no word says.
+- Keep a mail below 100 KB, or Gmail cuts it off.
+
+The headers of each mail also say that it is automatic, so that nobody's out-of-office mail answers it. For a newsletter this is not enough: that needs consent and a way to unsubscribe.
+
+To write a mail without all this, fill in a `mail.Message` yourself. Its `HTML` is optional.
 
 An amount is in cents. From 0 up, write it with `fmt.Sprintf("%d.%02d EUR", total/100, total%100)`.
 
@@ -224,6 +250,8 @@ Without `SMTP_URL`, nothing is sent. `null dev` prints the mail instead, but onl
 --- mail ---
 To: Shop <app@example.com>
 Subject: New customer: Ana Novak
+
+New customer
 
 Name: Ana Novak
 Email: ana@example.com

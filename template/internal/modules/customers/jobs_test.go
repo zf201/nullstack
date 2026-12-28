@@ -2,11 +2,10 @@ package customers_test
 
 import (
 	"errors"
-	"slices"
+	"strings"
 	"testing"
 
 	"example.com/app/internal/modules/customers"
-	"example.com/app/internal/platform/mail"
 	"example.com/app/internal/platform/testkit"
 )
 
@@ -14,9 +13,9 @@ func TestNewCustomerIsAnnounced(t *testing.T) {
 	r := newRig(t)
 	r.create(t, "ana")
 	testkit.RunJob(t, r.jobs, "customers.created")
-	want := mail.Message{To: "app@example.com", Subject: "New customer: ana", Text: "Name: ana\nEmail: ana@example.com\n"}
-	if got := r.mail.Sent(); !slices.Equal(got, []mail.Message{want}) {
-		t.Errorf("sent %+v, want %+v", got, want)
+	sent := r.mail.Sent()
+	if len(sent) != 1 || sent[0].To != "app@example.com" || sent[0].Subject != "New customer: ana" || !strings.Contains(sent[0].Text, "Name: ana\nEmail: ana@example.com\n") {
+		t.Errorf("sent %+v, want one mail about ana", sent)
 	}
 
 	// The error makes the job run again later.

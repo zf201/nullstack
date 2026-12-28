@@ -7,12 +7,23 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"example.com/app/internal/settings"
 )
 
 // browser calls a running app, and keeps its cookies.
 type browser struct {
 	http.Client
 	app serving
+}
+
+// addressOf returns an address that can sign up, whatever settings.AllowedEmailDomains says.
+func addressOf(name string) string {
+	domain := "example.com"
+	if len(settings.AllowedEmailDomains) > 0 {
+		domain = settings.AllowedEmailDomains[0]
+	}
+	return strings.ToLower(name) + "@" + domain
 }
 
 // signUp makes an account as a person does, with the code from the printed mail.
@@ -23,7 +34,7 @@ func (s serving) signUp(t *testing.T, name string) *browser {
 		t.Fatal(err)
 	}
 	b := &browser{http.Client{Jar: jar}, s}
-	email := strings.ToLower(name) + "@example.com"
+	email := addressOf(name)
 	b.call(t, "POST", "/api/sign-up", `{"name":"`+name+`","email":"`+email+`"}`, http.StatusNoContent)
 	mail := regexp.MustCompile(`To: ` + regexp.QuoteMeta(email) + `\n[^-]*\n([A-Z2-9]{4}-[A-Z2-9]{4})\n`)
 	var code []string
@@ -67,7 +78,7 @@ func TestSessionOutlivesARestart(t *testing.T) {
 
 	second := startServe(t)
 	ana.app = second // cookies do not depend on the port
-	if got := ana.call(t, "GET", "/api/profile", "", http.StatusOK); !strings.Contains(got, "ana@example.com") {
+	if got := ana.call(t, "GET", "/api/profile", "", http.StatusOK); !strings.Contains(got, addressOf("Ana")) {
 		t.Errorf("profile = %s, want Ana", got)
 	}
 	second.stop()
@@ -79,7 +90,7 @@ func TestCookiesFollowTheAddress(t *testing.T) {
 		setEnv(t, "DATABASE_URL", migratedDatabase(t))
 		t.Setenv("BASE_URL", address)
 		app := startServe(t, "--no-jobs")
-		res, err := http.Post("http://"+app.addr+"/api/sign-in", "application/json", strings.NewReader(`{"email":"ana@example.com"}`))
+		res, err := http.Post("http://"+app.addr+"/api/sign-in", "application/json", strings.NewReader(`{"email":"`+addressOf("Ana")+`"}`))
 		if err != nil {
 			t.Fatal(err)
 		}

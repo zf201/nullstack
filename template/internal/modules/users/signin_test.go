@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"example.com/app/internal/modules/users"
+	"example.com/app/internal/platform/apperr"
 	"example.com/app/internal/platform/testkit"
 	"example.com/app/internal/settings"
 )
@@ -429,5 +430,22 @@ func TestCookies(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	if c := rec.Result().Cookies(); len(c) != 1 || c[0].Name != "nullstack-nullapp_sign_in" || c[0].Secure {
 		t.Errorf("cookies over http = %+v", c)
+	}
+}
+
+func TestOnlyAllowedDomainsSignUpAndIn(t *testing.T) {
+	r := newRig(t)
+	r.AllowedDomains = []string{"example.com"}
+	for _, email := range []string{"ana@example.org", "ana@sub.example.com", "ana@example.com.example.org"} {
+		_, err := r.SignUp(t.Context(), users.NewUser{Name: "Ana", Email: email}, users.Origin{})
+		testkit.WantError(t, err, apperr.KindInvalid, "invalid", "email")
+		_, err = r.SignIn(t.Context(), email, users.Origin{})
+		testkit.WantError(t, err, apperr.KindInvalid, "invalid", "email")
+	}
+	if _, err := r.SignUp(t.Context(), users.NewUser{Name: "Ana", Email: "Ana@Example.com"}, users.Origin{}); err != nil {
+		t.Error(err)
+	}
+	if _, err := r.SignIn(t.Context(), "Ana@Example.com", users.Origin{}); err != nil {
+		t.Error(err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -37,14 +38,27 @@ func (s *Service) SignUp(ctx context.Context, in NewUser, from Origin) (token st
 	if err := cmp.Or(nameErr, emailErr); err != nil {
 		return "", err
 	}
+	if err := s.checkDomain(email); err != nil {
+		return "", err
+	}
 	return s.askForCode(ctx, email, &name, from)
+}
+
+// checkDomain refuses an address outside of AllowedDomains. It looks only at the address,
+// so the answer does not say who has an account.
+func (s *Service) checkDomain(email string) error {
+	_, domain, _ := strings.Cut(email, "@")
+	if len(s.AllowedDomains) == 0 || slices.ContainsFunc(s.AllowedDomains, func(d string) bool { return strings.EqualFold(d, domain) }) {
+		return nil
+	}
+	return apperr.Invalid("email", "must be an address at "+strings.Join(s.AllowedDomains, " or "))
 }
 
 // SignIn asks for a code that signs in. If the address has no account, the mail says
 // that instead.
 func (s *Service) SignIn(ctx context.Context, address string, from Origin) (token string, err error) {
 	email, err := text.Email("email", address)
-	if err != nil {
+	if err := cmp.Or(err, s.checkDomain(email)); err != nil {
 		return "", err
 	}
 	return s.askForCode(ctx, email, nil, from)

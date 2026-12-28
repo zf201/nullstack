@@ -45,6 +45,7 @@ type parts struct {
 // use them here.
 func addModules(api *httpx.API, p parts) {
 	userService := users.NewService(p.pool, p.jobs, p.cfg.AppKey)
+	userService.AllowedDomains = settings.AllowedEmailDomains
 	users.RegisterJobs(p.jobs, userService, p.sender, p.cfg.BaseURL, p.log)
 	users.RegisterHTTP(api, userService, p.cfg.HTTPS())
 

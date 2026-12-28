@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
-import { appName } from "../lib/app";
 import { useTitle } from "../lib/title";
+import { Logo } from "../ui/Logo";
 
 type AuthPageProps = {
   title: string;
@@ -24,9 +24,7 @@ export function AuthPage({ title, text, footer, children }: AuthPageProps) {
   return (
     <main class="mx-auto grid min-h-dvh max-w-90 content-start gap-6 px-4 pt-[max(48px,16dvh)] pb-12">
       <div class="grid gap-1.5">
-        <span aria-hidden="true" class="mb-3 grid size-9 place-items-center rounded-lg bg-accent text-base font-bold text-on-accent">
-          {appName.charAt(0)}
-        </span>
+        <Logo class="mb-3 size-10 text-accent" />
         <h1 class="text-xl font-semibold tracking-[-0.015em] wrap-anywhere">{title}</h1>
         {text && <p class="text-ink-2 wrap-anywhere">{text}</p>}
       </div>

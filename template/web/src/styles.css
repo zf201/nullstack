@@ -1,6 +1,7 @@
 /* The look of the app: every colour, size and duration is here and nowhere else.
    To change the accent of a project, change the three accent lines and run
-   null check: src/ui/tokens.test.ts says when something becomes hard to read. */
+   null check: src/ui/tokens.test.ts says when something becomes hard to read. Mails have
+   some of these colours in internal/platform/mail/content.go, and a test compares them. */
 @import "tailwindcss";
 @source not "./**/*.{test.tsx,test.ts,md}";
 
@@ -299,6 +300,23 @@
       opacity: 0;
       translate: 0 8px;
     }
+  }
+}
+
+/* On paper, or in a PDF: always light, with the colours of the graphs. */
+@page {
+  size: A4;
+  margin: 16mm;
+}
+@media print {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+    print-color-adjust: exact;
+  }
+  section,
+  tr {
+    break-inside: avoid;
   }
 }
 

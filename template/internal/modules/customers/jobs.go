@@ -45,9 +45,8 @@ func (w *createdWorker) Work(ctx context.Context, job *river.Job[createdJob]) er
 	}
 	// If the app stops right after this, the job runs again and sends a second
 	// message. That is better than none.
-	return w.sender.Send(ctx, mail.Message{
-		To:      w.to,
-		Subject: "New customer: " + customer.Name,
-		Text:    "Name: " + customer.Name + "\nEmail: " + customer.Email + "\n",
-	})
+	return w.sender.Send(ctx, mail.New(w.to, "New customer: "+customer.Name,
+		mail.Preview(customer.Email),
+		mail.Title("New customer"),
+		mail.Facts(mail.Fact{Name: "Name", Value: customer.Name}, mail.Fact{Name: "Email", Value: customer.Email})))
 }

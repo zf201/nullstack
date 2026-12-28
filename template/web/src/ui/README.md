@@ -166,6 +166,15 @@ if (query.isError) return <LoadError what="The report" error={query.error} isLoa
 <PageHead title="Settings" actions={<Button variant="primary">Save</Button>} />
 ```
 
+### PageSection
+
+`src/layouts/PageSection`: A part of a page with its own title. With aside, narrow things such as a form fill the width that all pages have.
+
+```tsx
+<PageSection title="Outages">{table}</PageSection>
+<PageSection aside title="Your details" text="Others see your name.">{form}</PageSection>
+```
+
 ### useDelete
 
 `src/layouts/useDelete`: Deletes a record after a question. In a list, the row goes at once, and comes back if the server refuses. On the page of the record, pass where to go once it is deleted.
@@ -293,6 +302,14 @@ remove({ id: order.id, name: order.number }, () => route("/orders"));
 ```tsx
 <Link href={customer.website} />
 <Link email={customer.email} />
+```
+
+### Logo
+
+`src/ui/Logo`: The mark of the app, at the top of the sidebar and of the sign-in. Until a project has its own it is the first letter of the name. Replace what is inside the <svg>, here and in public/icon.svg. A mask or gradient needs an ID from useId, because the mark can be on a page twice.
+
+```tsx
+<Logo class="size-6 text-accent" />
 ```
 
 ### Menu
@@ -446,6 +463,7 @@ const form = useForm({
 
 ```tsx
 const list = useList(listCustomersInfiniteOptions({ query: { search } }));
+const list = useList(listOrdersInfiniteOptions(), { refreshEvery: 30_000 }); // what changes by itself
 ```
 
 ## Icons

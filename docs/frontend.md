@@ -164,9 +164,9 @@ The accent is three lines in `web/src/styles.css`, each with a value for the lig
 --color-accent-soft: light-dark(#e2f4f4, #0e3236);
 ```
 
-`on-accent` is the text on a filled button, and `accent-soft` the background of a badge. Change the colour in `web/public/icon.svg` too. Then run `null check`: a test computes the contrast of the colours in both themes, and names each pair that is hard to read.
+`on-accent` is the text on a filled button, and `accent-soft` the background of a badge. Change the colour in `web/public/icon.svg` too, and `Accent` and `OnAccent` in `internal/platform/mail/content.go`, from which [mails](jobs-and-mail.md#send-mail) get their look. Then run `null check`: a test computes the contrast of the colours in both themes, and names each pair that is hard to read. Another one says when the colours of the mails differ.
 
-The name of the app is in `web/src/lib/app.ts`, `web/index.html` and `web/public/icon.svg`, which shows its first letter. `null new` fills them in.
+The name of the app is in `web/src/lib/app.ts`, `web/index.html` and `web/public/icon.svg`, which shows its first letter. A logo of your own goes into `web/src/ui/Logo.tsx` and `icon.svg`. `null new` fills them in.
 
 Icons are in `web/src/ui/icons.tsx`. The first lines say how to add one.
 

@@ -7,7 +7,7 @@ const Code = ({ children }: { children: string }) => <code class="font-mono text
 /** What "/" shows during development, until the app has a page of its own there. The build leaves it out. */
 export function StartPage() {
   return (
-    <div class="grid max-w-180 gap-5">
+    <div class="grid gap-5">
       <PageHead title={`${appName} is running`} note="Only you see this page. In production, this address leads to the first page of the app." />
       <Details
         items={[

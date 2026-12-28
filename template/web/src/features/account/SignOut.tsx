@@ -1,3 +1,4 @@
+import { PageSection } from "../../layouts/PageSection";
 import { texts } from "../../lib/texts";
 import { Button } from "../../ui/Button";
 import { useSignOut } from "./useSignOut";
@@ -7,9 +8,7 @@ export function SignOut() {
   const here = useSignOut();
   const everywhere = useSignOut({ everywhere: true });
   return (
-    <section class="grid gap-3 border-t border-line pt-6">
-      <h2 class="font-semibold">{texts.account.signOut}</h2>
-      <p class="text-ink-2">{texts.account.signOutText}</p>
+    <PageSection aside title={texts.account.signOut} text={texts.account.signOutText}>
       <div class="flex flex-wrap gap-2">
         <Button icon="log-out" busy={here.isBusy} onClick={here.signOut}>
           {texts.account.signOut}
@@ -18,6 +17,6 @@ export function SignOut() {
           {texts.account.everywhere}
         </Button>
       </div>
-    </section>
+    </PageSection>
   );
 }

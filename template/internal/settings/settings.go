@@ -232,6 +232,11 @@ const (
 	SignInCleanInterval = time.Hour
 )
 
+// AllowedEmailDomains makes this an internal app: only addresses at these domains, such as
+// "example.com", can sign up and sign in. If it is empty, everybody can. A subdomain needs
+// its own entry. Who is signed in when a domain is taken out stays so until the session ends.
+var AllowedEmailDomains = []string{}
+
 // Lists
 const (
 	// PageSize is how many entries a list returns at a time.

@@ -26,6 +26,16 @@ If you tried so often that the app asks you to wait:
 echo 'DELETE FROM sign_in_limits' | null db shell
 ```
 
+## Who can sign up
+
+Everybody with an email address. For a tool of one company, name its domains in `internal/settings/settings.go`:
+
+```go
+var AllowedEmailDomains = []string{"example.com"}
+```
+
+Then only addresses at exactly these domains can sign up and sign in, and others are told so. A subdomain counts as another domain. If you take a domain out later, whoever is signed in stays so until the session ends, after 30 days at most.
+
 ## What happens
 
 1. Somebody types an address at `/sign-in`, or a name and an address at `/sign-up`. The browser gets a cookie for this request.

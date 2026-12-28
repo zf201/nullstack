@@ -49,8 +49,8 @@ export function DetailPage<Item>({ back, query, title, note, actions, children }
   };
 
   return (
-    <div class="max-w-180">
-      <a href={back.href} class="mb-2 inline-flex items-center gap-1.5 rounded-sm text-ink-2 hover:text-ink touch:min-h-11">
+    <>
+      <a href={back.href} class="mb-2 inline-flex print:hidden items-center gap-1.5 rounded-sm text-ink-2 hover:text-ink touch:min-h-11">
         <Icon name="arrow-left" />
         {back.label}
       </a>
@@ -60,6 +60,6 @@ export function DetailPage<Item>({ back, query, title, note, actions, children }
         <PageHead title={title(data)} note={note?.(data)} actions={actions?.(data)} />
       )}
       <div class="mt-4 grid gap-6">{content()}</div>
-    </div>
+    </>
   );
 }

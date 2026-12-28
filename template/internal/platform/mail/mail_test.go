@@ -81,6 +81,10 @@ func TestSMTPDelivers(t *testing.T) {
 		t.Errorf("header = %v, want Date, and Message-ID with the domain of the sender", m.Header)
 	}
 
+	if m.Header.Get("Auto-Submitted") != "auto-generated" {
+		t.Errorf("header = %v, want no automatic answers", m.Header)
+	}
+
 	kind, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))
 	if err != nil || kind != "multipart/alternative" {
 		t.Fatalf("Content-Type = %q, %v", kind, err)

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no, url=no">
+<meta name="x-apple-disable-message-reformatting">
+<title>{{.Subject}}</title>
+<style>
+:root { color-scheme: light dark; }
+@media (max-width: 480px) {
+  .card { padding: 24px 20px 8px !important; }
+}
+@media (prefers-color-scheme: dark) {
+  .page { background-color: {{.Dark.Page}} !important; }
+  .card { background-color: {{.Dark.Card}} !important; border-color: {{.Dark.Line}} !important; }
+  .line { border-color: {{.Dark.Line}} !important; }
+  .soft { background-color: {{.Dark.Page}} !important; }
+  .ink { color: {{.Dark.Ink}} !important; }
+  .ink2 { color: {{.Dark.Ink2}} !important; }
+  .accent { color: {{.Dark.Accent}} !important; }
+  .button { background-color: {{.Dark.Accent}} !important; }
+  .on-accent { color: {{.Dark.OnAccent}} !important; }
+  .bad { background-color: {{.Dark.BadSoft}} !important; color: {{.Dark.BadInk}} !important; }
+  .good { background-color: {{.Dark.GoodSoft}} !important; color: {{.Dark.GoodInk}} !important; }
+}
+</style>
+</head>
+<body class="page" style="margin:0;padding:0;background-color:{{.Light.Page}};-webkit-text-size-adjust:100%;">
+<div style="display:none;max-height:0;overflow:hidden;">{{.Preview}}{{.PreviewEnd}}</div>
+<table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:{{.Light.Page}};">
+<tr><td align="center" style="padding:32px 12px;font-family:{{.Font}};">
+{{.OutlookStart}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
+<tr><td class="accent" style="padding:0 4px 16px;font-family:{{.Font}};font-size:16px;line-height:24px;font-weight:600;color:{{.Light.Accent}};">{{.App}}</td></tr>
+<tr><td class="card" style="padding:32px 32px 16px;background-color:{{.Light.Card}};border:1px solid {{.Light.Line}};border-radius:12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+{{- range $i, $p := .Parts}}
+{{- if eq .Kind "title"}}
+<tr><td style="padding:0 0 16px;font-family:{{$.Font}};">
+{{- if .Label}}<div style="padding:0 0 8px;"><span class="{{.Tone}}" style="display:inline-block;padding:2px 10px;border-radius:12px;font-size:13px;line-height:20px;font-weight:600;{{if eq .Tone "bad"}}background-color:{{$.Light.BadSoft}};color:{{$.Light.BadInk}};{{else}}background-color:{{$.Light.GoodSoft}};color:{{$.Light.GoodInk}};{{end}}">{{.Label}}</span></div>{{end -}}
+<h1 class="ink" style="margin:0;font-size:20px;line-height:28px;font-weight:600;color:{{$.Light.Ink}};word-break:break-word;">{{.Text}}</h1></td></tr>
+{{- else if eq .Kind "text"}}
+<tr><td class="ink" style="padding:0 0 16px;font-family:{{$.Font}};font-size:16px;line-height:24px;color:{{$.Light.Ink}};word-break:break-word;">{{range $n, $line := .Lines}}{{if $n}}<br>{{end}}{{$line}}{{end}}</td></tr>
+{{- else if eq .Kind "note"}}
+<tr><td class="ink2" style="padding:0 0 16px;font-family:{{$.Font}};font-size:14px;line-height:20px;color:{{$.Light.Ink2}};word-break:break-word;">{{range $n, $line := .Lines}}{{if $n}}<br>{{end}}{{$line}}{{end}}</td></tr>
+{{- else if eq .Kind "code"}}
+<tr><td style="padding:4px 0 20px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="soft ink" align="center" style="padding:18px 8px;background-color:{{$.Light.Page}};border-radius:8px;font-family:Menlo,Consolas,'Courier New',monospace;font-size:28px;line-height:36px;font-weight:600;letter-spacing:2px;white-space:nowrap;color:{{$.Light.Ink}};">{{.Text}}</td></tr></table></td></tr>
+{{- else if eq .Kind "facts"}}
+<tr><td style="padding:0 0 20px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+{{- range .Facts}}
+<tr><td class="ink2 line" valign="top" width="110" style="padding:8px 12px 8px 0;border-top:1px solid {{$.Light.Line}};font-family:{{$.Font}};font-size:14px;line-height:20px;color:{{$.Light.Ink2}};">{{.Name}}</td><td class="ink line" valign="top" style="padding:8px 0;border-top:1px solid {{$.Light.Line}};font-family:{{$.Font}};font-size:14px;line-height:20px;color:{{$.Light.Ink}};word-break:break-word;">{{.Value}}</td></tr>
+{{- end}}
+</table></td></tr>
+{{- else if eq .Kind "button"}}
+<tr><td style="padding:4px 0 20px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td class="button" bgcolor="{{$.Light.Accent}}" style="background-color:{{$.Light.Accent}};border-radius:6px;"><a class="on-accent" href="{{.URL}}" style="display:inline-block;padding:12px 20px;font-family:{{$.Font}};font-size:16px;line-height:20px;font-weight:600;color:{{$.Light.OnAccent}};text-decoration:none;">{{.Text}}</a></td></tr></table></td></tr>
+{{- else if eq .Kind "line"}}
+<tr><td style="padding:4px 0 24px;"><div class="line" style="border-top:1px solid {{$.Light.Line}};font-size:0;line-height:0;">&nbsp;</div></td></tr>
+{{- end}}
+{{- end}}
+</table>
+</td></tr>
+<tr><td class="ink2" style="padding:16px 4px 0;font-family:{{.Font}};font-size:13px;line-height:20px;color:{{.Light.Ink2}};">{{.Footer}}</td></tr>
+</table>
+{{.OutlookEnd}}
+</td></tr>
+</table>
+</body>
+</html>
